@@ -60,7 +60,7 @@ Use `t3_thread_launch` (a top-level conversation) **only when the human explicit
 Record the taskId **and childThreadId** in the ledger (fix rounds need it), then commit and push. **End the turn.** Don't poll, because the completion notification wakes you.
 
 ## D. On completion
-1. Read the final message and the return handoff or acknowledgement (`git show orch/K-<slug>:<path>`). Worktrees share local refs. Record the worktree path in the ledger.
+1. Read the final message, then read the return handoff or acknowledgement **at the head SHA it reports** (`git show <head sha>:<path>`). Worktrees share local refs. Don't read it by branch name, because a replacement child may have worked on a different local branch. Record the worktree path, the branch it actually used, and the head SHA in the ledger.
 2. **Check the outcome first.**
    - **Blocked** (there may be no PR yet): set the ledger to `blocked`. Answer the questions yourself, or take them to the human. Write the answers in a handoff on `$MAIN`, then commit and push it. **Resume the same implementer** (see "Resuming an implementer" below) with: "Answers are in `git show <sha>:<path>`. Continue the original handoff." Don't assume a PR exists.
    - **Done or partial with a PR**: call **`link_pull_request`** with the PR URL, record the URL in the ledger, set the ledger to `in-review`, then commit and push.
@@ -68,7 +68,11 @@ Record the taskId **and childThreadId** in the ledger (fix rounds need it), then
 ### Resuming an implementer (blocked answers and fix rounds)
 Send the follow-up to the implementer's own child thread: `t3_thread_send` to the `childThreadId` you recorded. The implementer keeps its worktree, its branch, and its context. Record any new run or task ID it returns. This applies to **implementation** children only. Reviews always use a fresh `delegate_task` (see E).
 
-If the child thread is gone, make a fresh `delegate_task` with `isolation:"worktree"`. Its brief says: `git fetch $REMOTE && git switch -c orch/K-<slug>-rN $REMOTE/orch/K-<slug>`, then work, then `git push $REMOTE HEAD:orch/K-<slug>`. You can't check out the original branch name, because the old worktree still has it.
+If the child thread is gone, make a fresh `delegate_task` with `isolation:"worktree"` (replacement round `rN`). Work out its start point first:
+- If the branch was pushed (`git ls-remote $REMOTE orch/K-<slug>` is non-empty), start from `$REMOTE/orch/K-<slug>`.
+- Otherwise start from the last head SHA recorded in the ledger, which is the local `orch/K-<slug>`.
+
+Its brief says: `git fetch $REMOTE; git switch -c orch/K-<slug>-rN <start point>`. It then reads the answers or review with `git show <sha>:<path>` (include that SHA and path in the brief), works, and runs `git push $REMOTE HEAD:orch/K-<slug>` (which creates the remote branch and opens the draft PR if neither exists yet). Its final message reports its head SHA. You can't check out the original branch name, because the old worktree still has it. Record `orch/K-<slug>-rN` as the local branch in the ledger. The remote and PR branch stays `orch/K-<slug>`.
 
 ## E. Review rounds (cross-model, on the PR)
 Each review round is a **new** `delegate_task`:
