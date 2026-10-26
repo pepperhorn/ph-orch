@@ -15,7 +15,10 @@ Naming used throughout:
 - **PR title** `K: <title>`
 - **Port** `PORT_BASE + NNNN*10 + N`
 
-`$MAIN`, `$REMOTE`, and `$MERGE` come from `.ph-orch.json`.
+Load the shell variables once per session (commands below use them):
+```bash
+MAIN=$(jq -r .MAIN_BRANCH .ph-orch.json); REMOTE=$(jq -r .REMOTE .ph-orch.json); MERGE=$(jq -r '.MERGE // "squash"' .ph-orch.json)
+```
 
 ## A. Pre-flight
 1. The spec has status `approved` and no open questions. Each plan task declares **Owns**, **Acceptance**, **Verify**, and **Depends on**.
@@ -52,15 +55,20 @@ Final message: outcome, PR URL, branch, worktree path (`git rev-parse --show-top
 ```
 If the call fails or its response is lost, check `task_status` or `t3_thread_list` before retrying, and retry with the **same** `clientRequestId`.
 
-If a task is long-lived or needs the human in the loop, use `t3_thread_launch` with `workspaceStrategy: {type:"worktree", baseRef:"$MAIN", branch:"orch/K-<slug>", startFromOrigin:false}` and put the brief in `message`. The branch already exists there, which is why the brief's branch step is conditional.
+Use `t3_thread_launch` (a top-level conversation) **only when the human explicitly asks** for a separate thread for a task. Then pass `workspaceStrategy: {type:"worktree", baseRef:"$MAIN", branch:"orch/K-<slug>", startFromOrigin:false}` and put the brief in `message`. The branch already exists there, which is why the brief's branch step is conditional.
 
-Record the taskId or threadId in the ledger, then commit and push. **End the turn.** Don't poll, because the completion notification wakes you.
+Record the taskId **and childThreadId** in the ledger (fix rounds need it), then commit and push. **End the turn.** Don't poll, because the completion notification wakes you.
 
 ## D. On completion
-1. Read the final message and the return handoff (`git show orch/K-<slug>:<path>`). Worktrees share refs.
-2. Call **`link_pull_request`** with the PR URL. Record the PR URL and worktree path in the ledger.
-3. If the outcome is `blocked`: answer the questions in a handoff on `$MAIN`, then run a fix round (see E). Or take the questions to the human.
-4. Otherwise, set the ledger to `in-review`, then commit and push.
+1. Read the final message and the return handoff or acknowledgement (`git show orch/K-<slug>:<path>`). Worktrees share local refs. Record the worktree path in the ledger.
+2. **Check the outcome first.**
+   - **Blocked** (there may be no PR yet): set the ledger to `blocked`. Answer the questions yourself, or take them to the human. Write the answers in a handoff on `$MAIN`, then commit and push it. **Resume the same implementer** (see "Resuming an implementer" below) with: "Answers are in `git show <sha>:<path>`. Continue the original handoff." Don't assume a PR exists.
+   - **Done or partial with a PR**: call **`link_pull_request`** with the PR URL, record the URL in the ledger, set the ledger to `in-review`, then commit and push.
+
+### Resuming an implementer (blocked answers and fix rounds)
+Send the follow-up to the implementer's own child thread: `t3_thread_send` to the `childThreadId` you recorded. The implementer keeps its worktree, its branch, and its context. Record any new run or task ID it returns. This applies to **implementation** children only. Reviews always use a fresh `delegate_task` (see E).
+
+If the child thread is gone, make a fresh `delegate_task` with `isolation:"worktree"`. Its brief says: `git fetch $REMOTE && git switch -c orch/K-<slug>-rN $REMOTE/orch/K-<slug>`, then work, then `git push $REMOTE HEAD:orch/K-<slug>`. You can't check out the original branch name, because the old worktree still has it.
 
 ## E. Review rounds (cross-model, on the PR)
 Each review round is a **new** `delegate_task`:
@@ -76,22 +84,24 @@ Review PR <url> against <spec>, <plan task>, <dispatch handoff>, <return handoff
 Post one review: `gh pr review <n> --comment --body-file <tmpfile>`. The body's first line is `Verdict: approve` or `Verdict: changes-requested`, followed by findings ranked by severity with file:line, the problem, and the fix.
 (The shared GitHub account can't approve or request changes on its own PRs, so always use --comment.)
 Prior rounds: <all earlier findings, the implementer's responses, and anything unresolved>. Don't raise again anything already resolved.
-Final message: the verdict plus the review URL.
+Final message: the verdict, the review URL, and the head SHA you reviewed.
 ```
+Record the reviewed head SHA in the ledger, because the merge is gated on it.
 Don't use `t3_thread_send` on a childThreadId to continue a review. Each round is a fresh `delegate_task` with its full history included.
 
 - **Approve**: set the ledger to `ready`, commit, and go to F.
-- **Changes requested**: set the ledger to `changes-requested`. Run a **fix round** in the *existing* worktree: `t3_thread_launch` with `workspaceStrategy: {type:"existing_worktree", worktreePath:"<from ledger>", branch:"orch/K-<slug>"}` and the message "Read AGENTS.md. Address the review on PR <url> (`gh pr view <n> --comments`), push to the same branch, update your return handoff, and reply on the PR with what changed." Don't start a new worktree on that branch, because git refuses to check out a branch that another worktree already has. Then review again in a new round. After 3 rounds, escalate to the human.
+- **Changes requested**: set the ledger to `changes-requested`. **Resume the implementer** (see D, "Resuming an implementer") with: "Address the review on PR <url> (`gh pr view <n> --comments`). Push to the same branch, update your return handoff, and reply on the PR with what changed."  Then review again in a new round. After 3 rounds, escalate to the human.
 
 ## F. Merge
 Merge in the plan's merge order:
 1. `gh pr view <n> --json mergeable,mergeStateStatus`. If the PR is behind `$MAIN`, run `gh pr update-branch <n>` and have the reviewer re-run verify if there was any overlap.
-2. `gh pr ready <n>`. If the repo has CI, call `watch_pull_request` and end the turn. T3 wakes you when checks finish.
-3. `gh pr merge <n> --$MERGE` (don't use `--delete-branch`, because the branch is still checked out in a worktree).
-4. `git pull --ff-only $REMOTE $MAIN`, then run the item's verify on `$MAIN`. If it fails, open a fix item right away. Don't push follow-up fixes to `$MAIN` directly.
-5. Move the ledger row to Done (with the PR URL), add a log line, and set the handoffs to `closed`. Commit and push.
-6. Once the human agrees: `t3_worktree_list`, then `git worktree remove <path>`, `git branch -d orch/K-<slug>`, `git push $REMOTE --delete orch/K-<slug>`. Call `unwatch_pull_request` if you watched it.
-7. Dispatch any tasks that are now unblocked (back to B).
+2. `gh pr ready <n>`. If the repo has CI, call `watch_pull_request` and end the turn. T3 wakes you when checks finish, **whether they pass or fail**.
+3. **Gate on checks for the current head**: `gh pr checks <n>`. Every check must pass, and the head SHA (`gh pr view <n> --json headRefOid`) must be the one that was reviewed. If anything failed, set the ledger to `changes-requested` and resume the implementer with the failing check output. Don't merge. If the head changed after review, run another review round.
+4. `gh pr merge <n> --$MERGE --match-head-commit <reviewed sha>` (don't use `--delete-branch`, because the branch is still checked out in a worktree).
+5. `git pull --ff-only $REMOTE $MAIN`, then run the item's verify on `$MAIN`. If it fails, open a fix item right away. Don't push follow-up fixes to `$MAIN` directly.
+6. Move the ledger row to Done (with the PR URL), add a log line, and set the handoffs to `closed`. Commit and push.
+7. Once the human agrees: `t3_worktree_list`, then `git worktree remove <path>`, `git branch -d orch/K-<slug>`, `git push $REMOTE --delete orch/K-<slug>`. Call `unwatch_pull_request` if you watched it.
+8. Dispatch any tasks that are now unblocked (back to B).
 
 ## G. GBrain write-back (lead only)
 After the item is merged, or when an ADR is accepted, write to GBrain:

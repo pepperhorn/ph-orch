@@ -54,7 +54,7 @@ Rules:
 2. Link to specs, plans, and ADRs instead of copying them. Copy only what's needed to remove ambiguity.
 3. Always fill in: goal, scope (in and out), files owned, acceptance criteria, verification commands, open questions, and the branch, worktree, or PR.
 4. Commit it **before** dispatching. Worktrees are created from the last local commit, so uncommitted docs won't be there.
-5. The receiver's first action is to restate its understanding in the handoff's "Receiver ack" section, or to raise its questions there.
+5. **Acknowledgement depends on your role.** An *implementer* first restates its understanding in the handoff's "Receiver ack" section and commits it on its branch, or writes `Blocked: …` there. A *reviewer* never edits files: its acknowledgement is the opening of its PR review comment. The *lead* acknowledges return handoffs through the ledger.
 6. Finishing work is also a handoff (the "return handoff"): the implementer writes `…--<impl>-to-lead.md` on its branch.
 
 Related words: **"park"** means write a handoff addressed to `future` and set the ledger row to `parked`. **"ledger"** always means `{{LEDGER}}`. **"the brain"** / **"GBrain"** means §8.
@@ -64,6 +64,7 @@ Related words: **"park"** means write a handoff addressed to `future` and set th
 - The main checkout (`{{MAIN_BRANCH}}`) is for the lead, and only for docs and the ledger.
 - Every implementation task runs in its **own worktree on its own branch**: `orch/K-<slug>`. One agent per worktree, always.
 - Parallel tasks must own **disjoint files**, as declared in the plan. If you need to touch a file you don't own, stop and note it in your return handoff. Don't edit it.
+- Every implementer **also owns its own handoff files** for its task key `K`: the ack section of its dispatch handoff, and its `…-K-…--<impl>-to-lead.md` return handoff. It owns no other docs.
 - **Code reaches `{{MAIN_BRANCH}}` only through a PR**: implementer opens it → reviewer reviews it → lead merges it. Docs and ledger commits by the lead go straight to `{{MAIN_BRANCH}}`.
 - Implementers push only their own branch (`git push -u {{REMOTE}} orch/K-<slug>`) and open a **draft PR** against `{{MAIN_BRANCH}}`. Never merge, never push to `{{MAIN_BRANCH}}`, never rebase someone else's branch.
 - All agents share one GitHub account, and GitHub won't let an account approve or request changes on its own PR. Reviewers post `gh pr review --comment` with a verdict line. The verdict is what decides the outcome, not GitHub's approval state.

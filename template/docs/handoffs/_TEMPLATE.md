@@ -36,7 +36,7 @@
 
 ---
 ## Receiver ack
-<!-- The receiver fills this in FIRST: a restatement of the goal in their own words, plus any questions. "Blocked: <q>" is a valid ack. -->
+<!-- Implementer fills this in FIRST and commits it on its branch (reviewers acknowledge in their PR comment instead): a restatement of the goal in their own words, plus any questions. "Blocked: <q>" is a valid ack. -->
 
 ---
 ## Return (implementer → lead; fill in when done, or in a separate …-to-lead.md)
