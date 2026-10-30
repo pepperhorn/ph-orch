@@ -8,6 +8,8 @@ A kit for working with several agents in T3 Code. A **lead** (Claude Opus *or* C
 ```bash
 ./install.sh   # symlinks the same skills into ~/.claude/skills and ~/.codex/skills
 ```
+It also registers a SessionStart hook (`hooks/session-start.sh`) in `~/.claude/settings.json` and `~/.codex/hooks.json`. When you start a session in a git repo with no `.ph-orch.json`, the agent asks once whether to run `orch-init`. To stop it asking in a repo, add `.git/ph-orch-skip` (local) or `.ph-orch.skip` (committed). Codex asks you to trust the hook the first time it runs.
+
 Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-specific notes stay small: `CLAUDE.md` covers Claude, and everything shared lives in `AGENTS.md`, which both read.
 
 ## Skills
