@@ -83,6 +83,27 @@ ph_ledger_needs_lead() {
   ' "$f" 2>/dev/null
 }
 
+# ph_ledger_pr_cells → the PR-column cells of the Active and Done tables, one per line.
+# Only work-item rows count: Suggestions, Log, and prose elsewhere never mark a PR as tracked.
+ph_ledger_pr_cells() {
+  local f="$PH_ROOT/$(ph_ledger)"
+  [ -f "$f" ] || return 0
+  awk '
+    function trim(s) { gsub(/^[ \t]+|[ \t\r]+$/, "", s); return s }
+    /^##[ \t]/ { h = tolower($0); sec = (h ~ /^##[ \t]+(active|done)/); hdr = 0; pi = 0; next }
+    !sec { next }
+    /^[ \t]*\|/ {
+      line = $0; sub(/^[ \t]*\|/, "", line); sub(/\|[ \t\r]*$/, "", line)
+      n = split(line, c, "|")
+      if (!hdr) { hdr = 1; for (i = 1; i <= n; i++) if (tolower(trim(c[i])) == "pr") pi = i; next }
+      if (line ~ /^[ \t:|-]*$/) next
+      if (pi) print trim(c[pi])
+      next
+    }
+    { hdr = 0; pi = 0 }
+  ' "$f" 2>/dev/null
+}
+
 # ph_untracked_prs → "#n<TAB>title" for open PRs not mentioned anywhere in the ledger
 ph_untracked_prs() {
   [ "$(ph_cfg SWEEP_PRS true)" = false ] && return 0
@@ -97,11 +118,11 @@ ph_untracked_prs() {
     printf '%s' "$json" | jq -e 'type == "array"' >/dev/null 2>&1 || return 0
     printf '%s' "$json" > "$cache.tmp.$$" 2>/dev/null && mv -f "$cache.tmp.$$" "$cache" 2>/dev/null
   fi
-  ledger="$PH_ROOT/$(ph_ledger)"
+  ledger="$(ph_ledger_pr_cells)"
   printf '%s' "$json" | jq -r '.[] | "\(.number)\t\(.title)"' 2>/dev/null |
     while IFS=$'\t' read -r n t; do
       [ -n "$n" ] || continue
-      if [ -f "$ledger" ] && grep -qE "(#${n}|/pull/${n})([^0-9A-Za-z_]|$)" "$ledger" 2>/dev/null; then continue; fi
+      if printf '%s\n' "$ledger" | grep -qE "(#${n}|/pull/${n})([^0-9A-Za-z_]|$)" 2>/dev/null; then continue; fi
       printf '#%s\t%s\n' "$n" "$t"
     done
 }

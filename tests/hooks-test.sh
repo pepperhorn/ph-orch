@@ -16,7 +16,10 @@ cat > "$T/bin/gh" <<'EOF'
 echo '[{"number":5,"title":"tracked by hash","url":"https://github.com/o/r/pull/5"},
 {"number":7,"title":"tracked by url","url":"https://github.com/o/r/pull/7"},
 {"number":9,"title":"stray pr","url":"https://github.com/o/r/pull/9"},
-{"number":12,"title":"prefix of 123","url":"https://github.com/o/r/pull/12"}]'
+{"number":12,"title":"prefix of 123","url":"https://github.com/o/r/pull/12"},
+{"number":77,"title":"tracked in done","url":"https://github.com/o/r/pull/77"},
+{"number":99,"title":"only in suggestions","url":"https://github.com/o/r/pull/99"},
+{"number":100,"title":"only in suggestions by url","url":"https://github.com/o/r/pull/100"}]'
 EOF
 chmod +x "$T/bin/gh"
 export PATH="$T/bin:$PATH" PH_ORCH_PR_CACHE_TTL=0
@@ -50,6 +53,16 @@ cat > docs/wip/LEDGER.md <<'EOF'
 | K | Title | PR | Merged | Notes |
 |---|---|---|---|---|
 | 0000 | old | x | | |
+| 0010 | done one | https://github.com/o/r/pull/77 | 2026-11-01 | |
+
+## Suggestions
+
+| S | Kind | Suggestion | Evidence | Effort (S/M/L) | Value | Source | Status |
+|---|---|---|---|---|---|---|---|
+| S1 | efficiency | dedupe loader | see #99 and https://github.com/o/r/pull/100 | S | M | review | new |
+
+## Log
+2026-11-02 0010 merged — see #99
 EOF
 }
 write_ledger
@@ -102,6 +115,49 @@ expect_deny  "guard: git add src && commit denied" "$(j --arg c "$R" '{cwd:$c,to
 expect_allow "guard: git add docs && commit allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Bash",tool_input:{command:"git add docs/specs/a.md && git commit -m x"}}')"
 git reset -q; git checkout -q -- src/app.js; rm -rf docs/specs
 
+# review r1 regressions: git global options, message text, pathspecs, --only, -a vs untracked
+echo d > docs/a.md; git add docs/a.md; git commit -qm 'docs a'
+cmd() { j --arg c "$R" --arg x "$1" '{cwd:$c,tool_name:"Bash",tool_input:{command:$x}}'; }
+echo y > src/app.js; git add src/app.js
+expect_deny  "guard: git -c k=v commit with staged src denied" "$(cmd 'git -c core.hooksPath=/dev/null commit -m fix')"
+expect_deny  "guard: --dry-run inside message text still denied" "$(cmd "git commit -m 'document --dry-run behavior'")"
+expect_deny  "guard: --git-dir/--work-tree commit denied" "$(cmd "git --no-pager --git-dir=.git --work-tree . commit -m x")"
+expect_deny  "guard: env-prefixed commit denied" "$(cmd 'GIT_AUTHOR_NAME=x git commit -m x')"
+expect_deny  "guard: bash -c nested commit denied" "$(cmd "bash -c 'git commit -m x'")"
+echo e > docs/a.md
+expect_allow "guard: commit --only docs pathspec with src staged allowed" "$(cmd 'git commit --only -m docs -- docs/a.md')"
+expect_allow "guard: commit docs pathspec (implicit --only) allowed" "$(cmd 'git commit -m docs docs/a.md')"
+expect_deny  "guard: commit --include docs pathspec with src staged denied" "$(cmd 'git commit -i -m docs -- docs/a.md')"
+o="$(guard "$(j --arg c "$R" --arg u "$U" '{cwd:$c,tool_name:"Bash",tool_input:{command:("git -C "+$u+" commit -m x")}}')")"
+[ -z "$o" ] && ok "guard: git -C another repo ignored" || bad "guard: git -C another repo ignored" "$o"
+git reset -q
+expect_deny  "guard: commit -- src pathspec with empty index denied" "$(cmd 'git commit -m fix -- src/app.js')"
+expect_deny  "guard: cd src && commit relative pathspec denied" "$(cmd 'cd src && git commit -m fix -- app.js')"
+expect_deny  "guard: multi-line command commit denied" "$(cmd $'npm test\ngit commit -am fix')"
+git checkout -q -- src/app.js
+echo u > src/untracked.js
+expect_allow "guard: commit -am docs ignores untracked src" "$(cmd 'git commit -am docs')"
+expect_deny  "guard: add -A && commit picks up untracked src" "$(cmd 'git add -A && git commit -m all')"
+expect_allow "guard: add -u && commit ignores untracked src" "$(cmd 'git add -u && git commit -m docs')"
+rm -f src/untracked.js; git checkout -q -- docs/a.md
+
+echo y > src/app.js; git add src/app.js
+o="$(PH_ORCH_PARSER=legacy guard "$(cmd 'git -c a=b commit -m x')")"; denied "$o" && ok "guard: legacy fallback denies staged src" || bad "guard: legacy fallback denies staged src" "$o"
+o="$(PH_ORCH_PARSER=legacy guard "$(cmd 'git commit --dry-run -m x')")"; [ -z "$o" ] && ok "guard: legacy fallback allows --dry-run" || bad "guard: legacy fallback allows --dry-run" "$o"
+git reset -q; git checkout -q -- src/app.js
+
+# review r1: patch text inside written content is not a patch
+expect_allow "guard: Write docs containing a patch example allowed" "$(j --arg c "$R" --arg p "$P_SRC" '{cwd:$c,tool_name:"Write",tool_input:{file_path:"docs/a.md",content:$p}}')"
+expect_allow "guard: Edit docs with patch in new_string allowed" "$(j --arg c "$R" --arg p "$P_SRC" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:"docs/a.md",old_string:"d",new_string:$p}}')"
+expect_allow "guard: MultiEdit docs with patch text allowed" "$(j --arg c "$R" --arg p "$P_SRC" '{cwd:$c,tool_name:"MultiEdit",tool_input:{file_path:"docs/a.md",edits:[{old_string:"d",new_string:$p}]}}')"
+
+# unborn HEAD repo
+R2="$T/repo2"; mkdir -p "$R2/docs" "$R2/src"; git -C "$R2" init -q -b main
+echo '{"MAIN_BRANCH":"main"}' > "$R2/.ph-orch.json"; echo s > "$R2/src/a.js"; echo d > "$R2/docs/a.md"
+git -C "$R2" add src/a.js docs/a.md
+expect_deny  "guard: unborn HEAD commit with staged src denied" "$(j --arg c "$R2" '{cwd:$c,tool_name:"Bash",tool_input:{command:"git commit -m init"}}')"
+expect_allow "guard: unborn HEAD docs pathspec allowed" "$(j --arg c "$R2" '{cwd:$c,tool_name:"Bash",tool_input:{command:"git commit -m d -- docs/a.md"}}')"
+
 expect_allow "guard: linked worktree silent" "$(j --arg c "$T/wt" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:($c+"/src/app.js")}}')"
 o="$(PH_ORCH_GUARD=0 guard "$(j --arg c "$R" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:"src/app.js"}}')")"
 [ -z "$o" ] && ok "guard: PH_ORCH_GUARD=0 silent" || bad "guard: PH_ORCH_GUARD=0 silent" "$o"
@@ -120,10 +176,10 @@ o="$(printf 'not json' | bash "$H/lead-guard.sh"; echo "rc=$?")"
 stop() { printf '%s' "$(j --arg c "${2:-$R}" --arg s "$1" '{cwd:$c,session_id:$s,stop_hook_active:false}')" | bash "$H/lead-stop.sh"; }
 o="$(stop s1)"; r="$(printf '%s' "$o" | jq -r '.reason // empty' 2>/dev/null)"
 if printf '%s' "$o" | jq -e '.decision == "block"' >/dev/null 2>&1; then ok "stop: blocks with outstanding work"; else bad "stop: blocks with outstanding work" "$o"; fi
-for k in "0002 (in-review)" "0003 (ready): lead: merge it" "0005 (merged)" "PR #9 not in the ledger: stray pr" "PR #12 not in the ledger"; do
+for k in "0002 (in-review)" "0003 (ready): lead: merge it" "0005 (merged)" "PR #9 not in the ledger: stray pr" "PR #12 not in the ledger" "PR #99 not in the ledger" "PR #100 not in the ledger"; do
   case "$r" in *"$k"*) ok "stop: lists $k" ;; *) bad "stop: lists $k" "$r" ;; esac
 done
-for k in "0001" "0004" "0006" "0007" "0008" "0009" "PR #5 " "PR #7 "; do
+for k in "0001" "0004" "0006" "0007" "0008" "0009" "PR #5 " "PR #7 " "PR #77 " "S1"; do
   case "$r" in *"$k"*) bad "stop: omits $k" "$r" ;; *) ok "stop: omits $k" ;; esac
 done
 o="$(stop s1)"; printf '%s' "$o" | jq -e '.decision == "block"' >/dev/null 2>&1 && ok "stop: 2nd identical block" || bad "stop: 2nd identical block" "$o"
@@ -165,7 +221,7 @@ o="$(stop s5 "$T/wt")"; [ -z "$o" ] && ok "stop: linked worktree silent" || bad 
 write_ledger; jq '.SWEEP_PRS=true' .ph-orch.json > .p && mv .p .ph-orch.json
 ss() { printf '%s' "$(j --arg c "$1" --arg s "$2" '{cwd:$c,source:$s}')" | bash "$H/session-start.sh"; }
 o="$(ss "$R" startup)"; m="$(printf '%s' "$o" | jq -r '.hookSpecificOutput.additionalContext // empty')"
-if [[ "$m" == *"3 ledger item(s) need you"* && "$m" == *"2 open PR(s) not in the ledger (#9, #12)"* && "$m" == *orch-sweep* ]]; then ok "session: lead status summary"; else bad "session: lead status summary" "$o"; fi
+if [[ "$m" == *"3 ledger item(s) need you"* && "$m" == *"4 open PR(s) not in the ledger (#9, #12, #99, #100)"* && "$m" == *orch-sweep* ]]; then ok "session: lead status summary"; else bad "session: lead status summary" "$o"; fi
 o="$(ss "$R" resume)"; [ -n "$o" ] && ok "session: resume also reports" || bad "session: resume also reports" "$o"
 o="$(ss "$R" compact)"; [ -z "$o" ] && ok "session: compact silent" || bad "session: compact silent" "$o"
 o="$(ss "$T/wt" startup)"; [ -z "$o" ] && ok "session: worktree silent" || bad "session: worktree silent" "$o"

@@ -46,7 +46,7 @@ Prose rules drift, so the lead's discipline is enforced by hooks. All three are 
 |---|---|---|
 | `session-start.sh` | SessionStart | In a repo without `.ph-orch.json`: asks once whether to run `orch-init` (opt out with `.git/ph-orch-skip` or a committed `.ph-orch.skip`). In the lead's checkout: summarises ledger rows waiting on the lead and open PRs not in the ledger, and asks it to run `orch-sweep` |
 | `lead-guard.sh` | PreToolUse | Denies the lead's file edits and `git commit`s outside the docs, ADRs, ledger, `.ph-orch.json`, `AGENTS.md`, `CLAUDE.md`, `.gitignore`, and any `LEAD_PATHS` globs. Code changes have to be dispatched |
-| `lead-stop.sh` | Stop | Blocks the lead from ending its turn while any ledger row is waiting on it (the `Waiting on` column) or an open PR isn't in the ledger. Lets the turn end after `STOP_MAX_BLOCKS` (default 3) identical blocks, so it can't wedge a session |
+| `lead-stop.sh` | Stop | Blocks the lead from ending its turn while any ledger row is waiting on it (the `Waiting on` column) or an open PR isn't in the ledger (its PR column, in the Active or Done table). Lets the turn end after `STOP_MAX_BLOCKS` (default 3) identical blocks, so it can't wedge a session |
 
 Turn the guard hooks off for one repo with `.git/ph-orch-noguard`, or for one session with `PH_ORCH_GUARD=0`.
 
