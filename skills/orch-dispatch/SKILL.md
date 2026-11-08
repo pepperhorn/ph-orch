@@ -1,11 +1,15 @@
 ---
 name: orch-dispatch
-description: Lead-only playbook (Claude or Codex). Dispatch the planned tasks of a work item (NNNN) to implementers in isolated T3 worktrees, have them open PRs, run cross-model PR reviews, merge, and write back to GBrain. Use on "/orch-dispatch NNNN", "$orch-dispatch NNNN", "dispatch 0007", "send the plan to codex/claude", "kick off implementation", "review 0007", "merge 0007".
+description: Lead-only playbook (Claude or Codex). Dispatch the planned tasks of a work item (NNNN) to implementers in isolated T3 worktrees, have them open PRs, run cross-model PR reviews, merge, and write back to GBrain. Also runs the quick lane for small fixes. Use on "/orch-dispatch NNNN", "$orch-dispatch NNNN", "dispatch 0007", "quick fix", "fix this small thing", "send the plan to codex/claude", "kick off implementation", "review 0007", "merge 0007".
 ---
 
 # orch-dispatch
 
 **Precondition**: you are the lead, in the main checkout on the main branch, and `AGENTS.md` has a `ph-orch:begin` block (if it doesn't, run the `orch-init` skill first). Read `AGENTS.md` (paths and naming in §1, routing in §2, PR rules in §4, GBrain in §8), `.ph-orch.json`, the ledger, and the spec and plan for NNNN.
+
+**Hooks** (installed by the kit's `install.sh`) guard you in the main checkout: `lead-guard` denies edits and commits outside docs and the ledger, `lead-stop` blocks ending the turn while any ledger row needs you or an open PR isn't in the ledger, and the SessionStart hook summarises both. A block means act on what it lists. Don't argue with it or work around it. If a row really is waiting on the human, set its Waiting on to `human: <why>` and commit.
+
+**Waiting on**: every ledger update below also sets the row's `Waiting on` column (AGENTS.md §5). Use `child <taskId>` while an implementer works, `review <taskId>` while a reviewer works, `ci` while you watch checks, `human: <why>` when you've asked the human, and `lead: <next action>` when the next move is yours.
 
 **T3 tools** (`delegate_task`, `task_status`, `t3_thread_launch`, `t3_worktree_list`, `link_pull_request`, `watch_pull_request`, `unwatch_pull_request`) come from the `t3-code` MCP server. They might carry a prefix depending on the client (see AGENTS.md §2).
 
@@ -27,7 +31,7 @@ MAIN=$(jq -r .MAIN_BRANCH .ph-orch.json); REMOTE=$(jq -r .REMOTE .ph-orch.json);
 4. **GBrain**: search it for the project and for related decisions and gotchas. Add anything relevant to the handoff's "Known gotchas" section.
 
 ## B. Write dispatch handoffs, commit, and push
-For each task that's ready (all its dependencies merged), write a handoff from the template with type `dispatch`, plus its branch, port, and base commit. Set the ledger row(s) to `dispatched`. **Commit and push** to `$MAIN`. Worktrees are created from the local commit, and uncommitted edits are not copied.
+For **every** task that's ready (all its dependencies merged), write a handoff from the template with type `dispatch`, plus its branch, port, and base commit. Set the ledger row(s) to `dispatched`, Waiting on `lead: delegate`. **Commit and push** to `$MAIN`. Worktrees are created from the local commit, and uncommitted edits are not copied.
 
 ## C. Delegate (T3 orchestration v2)
 Choose the implementer route from AGENTS.md §2. Make one `delegate_task` per task:
@@ -57,13 +61,13 @@ If the call fails or its response is lost, check `task_status` or `t3_thread_lis
 
 Use `t3_thread_launch` (a top-level conversation) **only when the human explicitly asks** for a separate thread for a task. Then pass `workspaceStrategy: {type:"worktree", baseRef:"$MAIN", branch:"orch/K-<slug>", startFromOrigin:false}` and put the brief in `message`. The branch already exists there, which is why the brief's branch step is conditional.
 
-Record the taskId **and childThreadId** in the ledger (fix rounds need it), then commit and push. **End the turn.** Don't poll, because the completion notification wakes you.
+**Launch every ready task in this one turn**: one `delegate_task` call each, back to back, before you wait for anything. Don't launch one, wait for it, then launch the next. Record each taskId **and childThreadId** in the ledger (fix rounds need it) and set Waiting on to `child <taskId>`, then commit and push. Run the end-of-turn audit (H), then **end the turn.** Don't poll, because the completion notification wakes you.
 
 ## D. On completion
 1. Read the final message, then read the return handoff or acknowledgement **at the head SHA it reports** (`git show <head sha>:<path>`). Worktrees share local refs. Don't read it by branch name, because a replacement child may have worked on a different local branch. Record the worktree path, the branch it actually used, and the head SHA in the ledger.
 2. **Check the outcome first.**
-   - **Blocked** (there may be no PR yet): set the ledger to `blocked`. Answer the questions yourself, or take them to the human. Write the answers in a handoff on `$MAIN`, then commit and push it. **Resume the same implementer** (see "Resuming an implementer" below) with: "Answers are in `git show <sha>:<path>`. Continue the original handoff." Don't assume a PR exists.
-   - **Done or partial with a PR**: call **`link_pull_request`** with the PR URL, record the URL in the ledger, set the ledger to `in-review`, then commit and push.
+   - **Blocked** (there may be no PR yet): set the ledger to `blocked`, Waiting on `human: <question>` if you take it to the human. Answer the questions yourself, or take them to the human. Write the answers in a handoff on `$MAIN`, then commit and push it. **Resume the same implementer** (see "Resuming an implementer" below) with: "Answers are in `git show <sha>:<path>`. Continue the original handoff." Don't assume a PR exists.
+   - **Done or partial with a PR**: call **`link_pull_request`** with the PR URL, record the URL in the ledger, set the ledger to `in-review` with Waiting on `lead: review`, then commit and push. Go straight to E in the same turn.
 
 ### Resuming an implementer (blocked answers and fix rounds)
 Send the follow-up to the implementer's own child thread: `t3_thread_send` to the `childThreadId` you recorded. The implementer keeps its worktree, its branch, and its context. Record any new run or task ID it returns. This applies to **implementation** children only. Reviews always use a fresh `delegate_task` (see E).
@@ -90,22 +94,22 @@ Post one review: `gh pr review <n> --comment --body-file <tmpfile>`. The body's 
 Prior rounds: <all earlier findings, the implementer's responses, and anything unresolved>. Don't raise again anything already resolved.
 Final message: the verdict, the review URL, and the head SHA you reviewed.
 ```
-Record the reviewed head SHA in the ledger, because the merge is gated on it.
+Set Waiting on to `review <taskId>`. When it returns, record the reviewed head SHA in the ledger, because the merge is gated on it.
 Don't use `t3_thread_send` on a childThreadId to continue a review. Each round is a fresh `delegate_task` with its full history included.
 
-- **Approve**: set the ledger to `ready`, commit, and go to F.
-- **Changes requested**: set the ledger to `changes-requested`. **Resume the implementer** (see D, "Resuming an implementer") with: "Address the review on PR <url> (`gh pr view <n> --comments`). Push to the same branch, update your return handoff, and reply on the PR with what changed."  Then review again in a new round. After 3 rounds, escalate to the human.
+- **Approve**: set the ledger to `ready`, Waiting on `lead: merge`, commit, and go to F in the same turn. If AGENTS.md §5a doesn't allow merging without asking, set Waiting on to `human: approve merge` and ask.
+- **Changes requested**: set the ledger to `changes-requested`, Waiting on `child <taskId>` once the implementer is resumed. **Resume the implementer** (see D, "Resuming an implementer") with: "Address the review on PR <url> (`gh pr view <n> --comments`). Push to the same branch, update your return handoff, and reply on the PR with what changed."  Then review again in a new round. After 3 rounds, escalate to the human.
 
 ## F. Merge
 Merge in the plan's merge order:
 1. `gh pr view <n> --json mergeable,mergeStateStatus`. If the PR is behind `$MAIN`, run `gh pr update-branch <n>` and have the reviewer re-run verify if there was any overlap.
-2. `gh pr ready <n>`. If the repo has CI, call `watch_pull_request` and end the turn. T3 wakes you when checks finish, **whether they pass or fail**.
+2. `gh pr ready <n>`. If the repo has CI, call `watch_pull_request`, set Waiting on to `ci`, commit, and end the turn. T3 wakes you when checks finish, **whether they pass or fail**.
 3. **Gate on checks for the current head**: `gh pr checks <n>`. Every check must pass, and the head SHA (`gh pr view <n> --json headRefOid`) must be the one that was reviewed. If anything failed, set the ledger to `changes-requested` and resume the implementer with the failing check output. Don't merge. If the head changed after review, run another review round.
 4. `gh pr merge <n> --$MERGE --match-head-commit <reviewed sha>` (don't use `--delete-branch`, because the branch is still checked out in a worktree).
 5. `git pull --ff-only $REMOTE $MAIN`, then run the item's verify on `$MAIN`. If it fails, open a fix item right away. Don't push follow-up fixes to `$MAIN` directly.
-6. Move the ledger row to Done (with the PR URL), add a log line, and set the handoffs to `closed`. Commit and push.
+6. Move the ledger row to Done (with the PR URL), add a log line, and set the handoffs to `closed`. Commit and push. Until this is done the row is `merged` with Waiting on `lead: close`, and the Stop hook will hold you to it.
 7. Once the human agrees: `t3_worktree_list`, then `git worktree remove <path>`, `git branch -d orch/K-<slug>`, `git push $REMOTE --delete orch/K-<slug>`. Call `unwatch_pull_request` if you watched it.
-8. Dispatch any tasks that are now unblocked (back to B).
+8. Dispatch every task that's now unblocked, in this turn (back to B).
 
 ## G. GBrain write-back (lead only)
 After the item is merged, or when an ADR is accepted, write to GBrain:
@@ -115,5 +119,23 @@ After the item is merged, or when an ADR is accepted, write to GBrain:
 
 One page per idea. Link back to repo paths. Never include secrets. If GBrain isn't available, add `GBrain: pending write-back` to the ledger log so the next session does it.
 
+## Q. Quick lane (small fixes)
+
+Use it for one small concern that needs no spec: a bug fix, a typo, a failing test, a lint error, a small follow-up from a return handoff or an issue. It isn't for anything touching schema or migrations, public APIs, dependencies, CI or infra, or auth; anything needing a design choice; or more than one concern. Those become normal items (a `proposed` row for the human).
+
+1. Add a ledger row: next `NNNN`, title `[quick] <title>`, status `dispatched`, Waiting on `lead: delegate`.
+2. Write a short handoff from the template with type `quick`. Fill in only Goal, Files you own, Acceptance criteria, and Verify with (plus the branch `orch/NNNN-<slug>`, base commit, and port if needed). Commit and push.
+3. Delegate it exactly as in C (`clientRequestId: "NNNN-impl-r1"`). Batch it with any other ready work in the same turn.
+4. From there it's the normal path: D (draft PR) → E (cross-model review) → F (merge, per AGENTS.md §5a) → G only if there's something worth remembering.
+
+Never do a quick fix yourself in the main checkout, however small. That's what the lane is for.
+
+## H. Before ending your turn or reporting
+
+1. Reread the human's latest request and the ledger.
+2. Every Active row must have a Waiting on that isn't `lead…`. If one is yours, do it now (dispatch, review, merge, close) instead of ending the turn.
+3. Everything the human asked for is either done, in a ledger row, or answered.
+4. Report with counts you just re-measured from the ledger and `gh pr list`: done this turn, in flight (and who it's waiting on), blocked or waiting on the human. Never say "done" while any row is waiting on you.
+
 ## Ledger discipline
-You are the only writer. Every status change gets a row update plus a log line, committed and pushed on `$MAIN`.
+You are the only writer. Every status change gets a row update (Status and Waiting on) plus a log line, committed and pushed on `$MAIN`.

@@ -1,0 +1,141 @@
+# shellcheck shell=bash
+# Shared helpers for ph-orch hooks (Claude Code + Codex). Sourced, never executed.
+# Every helper fails soft: hooks must never break a session.
+
+PH_INPUT=""
+PH_ROOT=""
+PH_COMMON=""
+PH_CFG=""
+
+ph_read_input() { PH_INPUT="$(cat 2>/dev/null || true)"; }
+
+# ph_in <jq path> → value from the hook input JSON, or empty
+ph_in() { printf '%s' "$PH_INPUT" | jq -r "($1) // empty" 2>/dev/null; }
+
+# ph_cfg <KEY> [default] → value from .ph-orch.json (false/0 kept), else default
+ph_cfg() {
+  local v
+  v="$(jq -r --arg k "$1" 'if has($k) and .[$k] != null then .[$k] | tostring else empty end' "$PH_CFG" 2>/dev/null)"
+  printf '%s' "${v:-${2:-}}"
+}
+
+_ph_trim_path() { local p="${1#./}"; printf '%s' "${p%/}"; }
+ph_docs()      { _ph_trim_path "$(ph_cfg DOCS docs)"; }
+ph_decisions() { _ph_trim_path "$(ph_cfg DECISIONS "$(ph_docs)/decisions")"; }
+ph_ledger()    { _ph_trim_path "$(ph_cfg LEDGER "$(ph_docs)/wip/LEDGER.md")"; }
+
+# ph_lead_context: cd to the hook's cwd and return 0 only when this session is the lead:
+# configured repo, main checkout (not a linked worktree), on MAIN_BRANCH, guard not disabled.
+# Sets PH_ROOT, PH_COMMON, PH_CFG.
+ph_lead_context() {
+  [ "${PH_ORCH_GUARD:-1}" = 0 ] && return 1
+  command -v jq >/dev/null 2>&1 || return 1
+  local cwd gd main
+  cwd="$(ph_in .cwd)"
+  cd "${cwd:-$PWD}" 2>/dev/null || return 1
+  PH_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1
+  [ -f "$PH_ROOT/.ph-orch.json" ] || return 1
+  PH_CFG="$PH_ROOT/.ph-orch.json"
+  gd="$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 1
+  PH_COMMON="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  [ "$gd" = "$PH_COMMON" ] || return 1
+  [ -e "$PH_COMMON/ph-orch-noguard" ] && return 1
+  main="$(ph_cfg MAIN_BRANCH main)"
+  [ "$(git branch --show-current 2>/dev/null)" = "$main" ] || return 1
+  return 0
+}
+
+# ph_ledger_needs_lead → one line per Active row that needs the lead: "K (status): waiting"
+ph_ledger_needs_lead() {
+  local f="$PH_ROOT/$(ph_ledger)"
+  [ -f "$f" ] || return 0
+  awk '
+    function trim(s) { gsub(/^[ \t]+|[ \t\r]+$/, "", s); return s }
+    /^##[ \t]/ { active = ($0 ~ /^##[ \t]+Active[ \t]*$/); hdr = 0; next }
+    !active { next }
+    /^[ \t]*\|/ {
+      line = $0; sub(/^[ \t]*\|/, "", line); sub(/\|[ \t\r]*$/, "", line)
+      n = split(line, c, "|")
+      if (!hdr) {
+        hdr = 1; ki = si = wi = 0
+        for (i = 1; i <= n; i++) {
+          h = tolower(trim(c[i]))
+          if (h == "k" || h == "id") ki = i
+          else if (h == "status") si = i
+          else if (h == "waiting on") wi = i
+        }
+        next
+      }
+      if (line ~ /^[ \t:|-]*$/) next
+      if (!si) next
+      k = ki ? trim(c[ki]) : "?"
+      st = tolower(trim(c[si])); sub(/[ \t].*/, "", st)
+      w = wi ? trim(c[wi]) : ""
+      if (k == "" && st == "") next
+      if (st == "blocked" || st == "parked") next
+      wl = tolower(w)
+      empty = (w == "" || w == "-" || w == "—" || w == "–")
+      if (wl ~ /^lead/) need = 1
+      else if (empty && st ~ /^(dispatched|in-review|changes-requested|ready|merged)$/) need = 1
+      else need = 0
+      if (need) printf "%s (%s): %s\n", k, st, (empty ? "no Waiting on recorded" : w)
+    }
+  ' "$f" 2>/dev/null
+}
+
+# ph_untracked_prs → "#n<TAB>title" for open PRs not mentioned anywhere in the ledger
+ph_untracked_prs() {
+  [ "$(ph_cfg SWEEP_PRS true)" = false ] && return 0
+  command -v gh >/dev/null 2>&1 || return 0
+  local cache="$PH_COMMON/ph-orch-prs.json" ttl="${PH_ORCH_PR_CACHE_TTL:-300}" json="" age ledger n t
+  if [ -f "$cache" ]; then
+    age=$(( $(date +%s) - $(stat -c %Y "$cache" 2>/dev/null || echo 0) ))
+    [ "$age" -lt "$ttl" ] && json="$(cat "$cache" 2>/dev/null)"
+  fi
+  if ! printf '%s' "$json" | jq -e 'type == "array"' >/dev/null 2>&1; then
+    json="$(cd "$PH_ROOT" && timeout 3 gh pr list --state open --json number,title,url --limit 50 2>/dev/null)" || return 0
+    printf '%s' "$json" | jq -e 'type == "array"' >/dev/null 2>&1 || return 0
+    printf '%s' "$json" > "$cache.tmp.$$" 2>/dev/null && mv -f "$cache.tmp.$$" "$cache" 2>/dev/null
+  fi
+  ledger="$PH_ROOT/$(ph_ledger)"
+  printf '%s' "$json" | jq -r '.[] | "\(.number)\t\(.title)"' 2>/dev/null |
+    while IFS=$'\t' read -r n t; do
+      [ -n "$n" ] || continue
+      if [ -f "$ledger" ] && grep -qE "(#${n}|/pull/${n})([^0-9A-Za-z_]|$)" "$ledger" 2>/dev/null; then continue; fi
+      printf '#%s\t%s\n' "$n" "$t"
+    done
+}
+
+# ph_lead_writable <path> <base dir> → 0 if the lead may write it
+ph_lead_writable() {
+  local p="$1" base="$2" root rel g
+  case "$p" in
+    /*) ;;
+    "~"|"~/"*) p="$HOME${p#\~}" ;;
+    *) p="$base/$p" ;;
+  esac
+  p="$(realpath -m "$p" 2>/dev/null || printf '%s' "$p")"
+  root="$(realpath -m "$PH_ROOT" 2>/dev/null || printf '%s' "$PH_ROOT")"
+  case "$p" in
+    "$root"/*) rel="${p#"$root"/}" ;;
+    *) return 0 ;;   # outside the repo (scratchpad, memory, …)
+  esac
+  case "$rel" in
+    .ph-orch.json|AGENTS.md|CLAUDE.md|.gitignore|.git/*) return 0 ;;
+  esac
+  [ "$rel" = "$(ph_ledger)" ] && return 0
+  case "$rel" in "$(ph_docs)"/*|"$(ph_decisions)"/*) return 0 ;; esac
+  while IFS= read -r g; do
+    [ -n "$g" ] || continue
+    # shellcheck disable=SC2254
+    case "$rel" in $g) return 0 ;; esac
+  done < <(jq -r '.LEAD_PATHS[]? // empty' "$PH_CFG" 2>/dev/null)
+  return 1
+}
+
+# ph_rel <path> <base> → repo-relative display form
+ph_rel() {
+  local p="$1"; case "$p" in /*) ;; *) p="$2/$p" ;; esac
+  p="$(realpath -m "$p" 2>/dev/null || printf '%s' "$p")"
+  printf '%s' "${p#"$(realpath -m "$PH_ROOT")"/}"
+}

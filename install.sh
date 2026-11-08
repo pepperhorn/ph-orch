@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Symlink ph-orch skills into Claude Code and Codex (the same files serve both),
-# and register the SessionStart hook that offers orch-init in repos without .ph-orch.json.
+# and register the hooks: SessionStart (orch-init offer / lead status), PreToolUse (lead guard),
+# and Stop (outstanding lead work).
 # Refuses to replace a real (non-symlink) directory; pass --backup to move it aside first.
 set -euo pipefail
 KIT="$(cd "$(dirname "$0")" && pwd)"
@@ -19,26 +20,33 @@ link() {
   fi
   ln -sfn "$src" "$dest"; echo "linked $dest"
 }
-for s in orch-init orch-dispatch handoff; do
+for s in orch-init orch-dispatch orch-sweep handoff; do
   link "$s" "$HOME/.claude/skills"
   link "$s" "$HOME/.codex/skills"
 done
 
-# Register the SessionStart hook (idempotent; appended last so existing Codex hook trust indices don't shift).
-HOOK="bash '$KIT/hooks/session-start.sh'"
+# Register the hooks (idempotent by exact command; appended last so existing Codex hook trust indices don't shift).
 register() {
-  local file="$1" root="$2"
+  local file="$1" event="$2" cmd="$3" timeout="$4"
   [ -f "$file" ] || echo '{}' > "$file"
-  if jq -e --arg c "$HOOK" "[$root.SessionStart[]?.hooks[]?.command] | index(\$c)" "$file" >/dev/null; then
-    echo "hook already in $file"; return 0
+  if jq -e --arg e "$event" --arg c "$cmd" '[.hooks[$e][]?.hooks[]?.command] | index($c)' "$file" >/dev/null; then
+    echo "$event hook already in $file"; return 0
   fi
   cp "$file" "$file.bak.$(date +%Y%m%d%H%M%S)"
-  jq --arg c "$HOOK" "$root.SessionStart += [{hooks:[{type:\"command\",command:\$c,timeout:5}]}]" "$file" > "$file.tmp" \
-    && mv "$file.tmp" "$file" && echo "registered hook in $file"
+  jq --arg e "$event" --arg c "$cmd" --argjson t "$timeout" \
+    '.hooks[$e] = ((.hooks[$e] // []) + [{hooks:[{type:"command",command:$c,timeout:$t}]}])' "$file" > "$file.tmp" \
+    && mv "$file.tmp" "$file" && echo "registered $event hook in $file"
 }
-command -v jq >/dev/null || { echo "jq is required to register the hook" >&2; exit 1; }
-chmod +x "$KIT/hooks/session-start.sh"
-register "$HOME/.claude/settings.json" ".hooks"
-[ -d "$HOME/.codex" ] && register "$HOME/.codex/hooks.json" ".hooks" \
-  && echo "Codex: approve the new ph-orch hook when Codex asks you to trust it."
+register_all() {
+  register "$1" SessionStart "bash '$KIT/hooks/session-start.sh'" 5
+  register "$1" PreToolUse "bash '$KIT/hooks/lead-guard.sh'" 10
+  register "$1" Stop "bash '$KIT/hooks/lead-stop.sh'" 10
+}
+command -v jq >/dev/null || { echo "jq is required to register the hooks" >&2; exit 1; }
+chmod +x "$KIT"/hooks/*.sh
+register_all "$HOME/.claude/settings.json"
+if [ -d "$HOME/.codex" ]; then
+  register_all "$HOME/.codex/hooks.json"
+  echo "Codex: approve the new ph-orch hooks when Codex asks you to trust them."
+fi
 exit $fail
