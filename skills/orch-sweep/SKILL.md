@@ -20,9 +20,9 @@ Skip this if `.ph-orch.json` has `"SWEEP_PRS": false`.
 ```bash
 gh pr list --state open --json number,title,author,headRefName,isDraft,labels,url
 ```
-A PR is tracked when `#<n>` or `/pull/<n>` appears in the ledger. For each untracked PR:
-1. **Skip** PRs labelled `do-not-merge` or `wip`. Add a row with Waiting on `human: labelled <label>` so the hook stops flagging them.
-2. **Add a ledger row**: next `NNNN`, title `[pr] <title>` (or `[quick] <title>` if it's small), status `in-review`, owner = the author or `unknown`, branch = its head branch, the PR URL.
+A PR is tracked when `#<n>` or `/pull/<n>` appears in the **PR column** of an Active or Done row. Mentions in Suggestions, the Log, or anywhere else don't count, so always record the PR in that column. For each untracked PR:
+1. **Skip** PRs labelled `do-not-merge` or `wip`. Add a row with Waiting on `human: labelled <label>` (PR in the PR column) so the hook stops flagging them.
+2. **Add a ledger row**: next `NNNN`, title `[pr] <title>` (or `[quick] <title>` if it's small), status `in-review`, owner = the author or `unknown`, branch = its head branch, and the PR URL in the PR column.
 3. **Check it**: `gh pr view <n> --json mergeable,mergeStateStatus,additions,deletions,files` and `gh pr checks <n>`.
 4. **Review it**: a new `delegate_task` with the brief from `orch-dispatch` E. Pick the reviewer family opposite to the author's (if unknown, use the review route for Codex-family work). With no spec or handoff, review against the PR's own description and the repo's conventions. Set Waiting on to `review <taskId>`.
 5. **Follow through**: on changes requested, resume the author's thread if the ledger knows it; otherwise dispatch a fresh implementer on the PR branch (`orch-dispatch` D, "If the child thread is gone"). Merge per AGENTS.md §5a. A draft PR opened by a human gets a review only. Don't mark it ready or merge it unless they ask.
@@ -37,8 +37,21 @@ Also read "Follow-ups" and "Out-of-scope issues found" in recent return handoffs
 - **Bigger or unclear**: add a `proposed` row with Waiting on `human: needs spec` and list it in your report. Don't spec it unasked.
 - Skip anything already in the ledger.
 
-## 4. Batch, commit, report
-- Dispatch everything from 1-3 in **this one turn** (all `delegate_task` calls before waiting on any).
+## 4. Health scan (at most every `SCAN_DAYS`, default 7)
+Skip if the ledger's `Last health scan:` date is newer than `SCAN_DAYS` days, or `SCAN_DAYS` is `0`. Otherwise dispatch **one read-only research task** (a native read-only subagent, or `delegate_task` with `role:"review"` and `isolation:"worktree"` on a cheaper route) in parallel with the rest of the sweep. Brief:
+```
+Read-only. Do not edit files. Survey this repo and report at most 8 findings, ranked by value/effort, each with evidence (file:line, command output, or a doc/changelog link):
+- outdated or vulnerable dependencies (e.g. `npm outdated`, `npm audit --omit=dev`, or the stack's equivalent)
+- duplicated or dead code, needlessly slow paths, slow or flaky tests
+- a better-supported library, framework feature, or stack choice for something hand-rolled here
+- risks: missing tests on critical paths, error handling gaps, config drift
+Skip anything listed in the ledger's Suggestions table, including declined rows: <paste the table>.
+Final message: a markdown table | Kind | Suggestion | Evidence | Effort S/M/L | Value |.
+```
+When it returns, add its findings to the Suggestions table (`Source: scan YYYY-MM-DD`), update `Last health scan:`, and route any that fit the quick lane to step 3. The rest wait for the human.
+
+## 5. Batch, commit, report
+- Dispatch everything from 1-4 in **this one turn** (all `delegate_task` calls before waiting on any).
 - Commit and push the ledger once: `docs(ledger): sweep YYYY-MM-DD`.
 - Run the end-of-turn audit (`orch-dispatch` H).
 - Report one compact table with re-measured counts:
@@ -46,4 +59,4 @@ Also read "Follow-ups" and "Out-of-scope issues found" in recent return handoffs
 | K | Title | Action taken | Waiting on |
 |---|---|---|---|
 
-Then one line each for: merged this sweep, in flight, waiting on the human.
+Then one line each for: merged this sweep, in flight, waiting on the human. Finish with **Next steps**: up to 3 suggestions from the Suggestions table, each with why and your recommendation (accept, quick-fix, or decline).

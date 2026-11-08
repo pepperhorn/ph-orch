@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Symlink ph-orch skills into Claude Code and Codex (the same files serve both),
-# and register the hooks: SessionStart (orch-init offer / lead status), PreToolUse (lead guard),
+# and register the hooks: SessionStart (orch-init offer / lead status), PreToolUse (lead guard), PostToolUse (lead post-check),
 # and Stop (outstanding lead work).
 # Refuses to replace a real (non-symlink) directory; pass --backup to move it aside first.
 set -euo pipefail
@@ -40,11 +40,14 @@ register() {
 register_all() {
   register "$1" SessionStart "bash '$KIT/hooks/session-start.sh'" 5
   register "$1" PreToolUse "bash '$KIT/hooks/lead-guard.sh'" 10
+  register "$1" PostToolUse "bash '$KIT/hooks/lead-post.sh'" 10
   register "$1" Stop "bash '$KIT/hooks/lead-stop.sh'" 10
 }
 command -v jq >/dev/null || { echo "jq is required to register the hooks" >&2; exit 1; }
 chmod +x "$KIT"/hooks/*.sh
 register_all "$HOME/.claude/settings.json"
+# Claude routes failed tool calls to PostToolUseFailure, so lead-post needs that event too (Codex has no such event).
+register "$HOME/.claude/settings.json" PostToolUseFailure "bash '$KIT/hooks/lead-post.sh'" 10
 if [ -d "$HOME/.codex" ]; then
   register_all "$HOME/.codex/hooks.json"
   echo "Codex: approve the new ph-orch hooks when Codex asks you to trust them."

@@ -12,6 +12,11 @@ printf '%s' "$cur" | jq -e 'type == "object"' >/dev/null 2>&1 || cur='{}'
 save() { printf '%s' "$cur" | jq "$@" > "$state.tmp.$$" 2>/dev/null && mv -f "$state.tmp.$$" "$state" 2>/dev/null; }
 
 items="$(ph_ledger_needs_lead)"
+mapfile -t up < <(ph_bad_unpushed)
+if [ "${#up[@]}" -gt 0 ]; then
+  items="code commits on $(ph_cfg MAIN_BRANCH main) not on $(ph_remote_main): $(ph_list "${up[@]}"). Undo with git reset --soft $(ph_remote_main) and dispatch the code${items:+
+$items}"
+fi
 prs="$(ph_untracked_prs)"
 if [ -z "$items" ] && [ -z "$prs" ]; then
   [ -f "$state" ] && save --arg s "$sid" 'del(.[$s])'

@@ -83,6 +83,27 @@ ph_ledger_needs_lead() {
   ' "$f" 2>/dev/null
 }
 
+# ph_ledger_pr_cells → the PR-column cells of the Active and Done tables, one per line.
+# Only work-item rows count: Suggestions, Log, and prose elsewhere never mark a PR as tracked.
+ph_ledger_pr_cells() {
+  local f="$PH_ROOT/$(ph_ledger)"
+  [ -f "$f" ] || return 0
+  awk '
+    function trim(s) { gsub(/^[ \t]+|[ \t\r]+$/, "", s); return s }
+    /^##[ \t]/ { h = tolower($0); sec = (h ~ /^##[ \t]+(active|done)/); hdr = 0; pi = 0; next }
+    !sec { next }
+    /^[ \t]*\|/ {
+      line = $0; sub(/^[ \t]*\|/, "", line); sub(/\|[ \t\r]*$/, "", line)
+      n = split(line, c, "|")
+      if (!hdr) { hdr = 1; for (i = 1; i <= n; i++) if (tolower(trim(c[i])) == "pr") pi = i; next }
+      if (line ~ /^[ \t:|-]*$/) next
+      if (pi) print trim(c[pi])
+      next
+    }
+    { hdr = 0; pi = 0 }
+  ' "$f" 2>/dev/null
+}
+
 # ph_untracked_prs → "#n<TAB>title" for open PRs not mentioned anywhere in the ledger
 ph_untracked_prs() {
   [ "$(ph_cfg SWEEP_PRS true)" = false ] && return 0
@@ -97,11 +118,11 @@ ph_untracked_prs() {
     printf '%s' "$json" | jq -e 'type == "array"' >/dev/null 2>&1 || return 0
     printf '%s' "$json" > "$cache.tmp.$$" 2>/dev/null && mv -f "$cache.tmp.$$" "$cache" 2>/dev/null
   fi
-  ledger="$PH_ROOT/$(ph_ledger)"
+  ledger="$(ph_ledger_pr_cells)"
   printf '%s' "$json" | jq -r '.[] | "\(.number)\t\(.title)"' 2>/dev/null |
     while IFS=$'\t' read -r n t; do
       [ -n "$n" ] || continue
-      if [ -f "$ledger" ] && grep -qE "(#${n}|/pull/${n})([^0-9A-Za-z_]|$)" "$ledger" 2>/dev/null; then continue; fi
+      if printf '%s\n' "$ledger" | grep -qE "(#${n}|/pull/${n})([^0-9A-Za-z_]|$)" 2>/dev/null; then continue; fi
       printf '#%s\t%s\n' "$n" "$t"
     done
 }
@@ -120,16 +141,27 @@ ph_lead_writable() {
     "$root"/*) rel="${p#"$root"/}" ;;
     *) return 0 ;;   # outside the repo (scratchpad, memory, …)
   esac
+  _ph_rel_writable "$rel"
+}
+
+# _ph_rel_writable <normalised repo-relative path> → 0 if the lead may write it (no subprocesses
+# after the first call, so it's cheap to run over many paths)
+_ph_rel_writable() {
+  local rel="$1" g
   case "$rel" in
     .ph-orch.json|AGENTS.md|CLAUDE.md|.gitignore|.git/*) return 0 ;;
   esac
-  [ "$rel" = "$(ph_ledger)" ] && return 0
-  case "$rel" in "$(ph_docs)"/*|"$(ph_decisions)"/*) return 0 ;; esac
-  while IFS= read -r g; do
+  if [ -z "${_PH_LW_INIT:-}" ]; then   # look the config up once per hook run
+    _PH_LW_INIT=1; _PH_LW_LEDGER="$(ph_ledger)"; _PH_LW_DOCS="$(ph_docs)"; _PH_LW_DEC="$(ph_decisions)"
+    mapfile -t _PH_LW_GLOBS < <(jq -r '.LEAD_PATHS[]? // empty' "$PH_CFG" 2>/dev/null)
+  fi
+  [ "$rel" = "$_PH_LW_LEDGER" ] && return 0
+  case "$rel" in "$_PH_LW_DOCS"/*|"$_PH_LW_DEC"/*) return 0 ;; esac
+  for g in "${_PH_LW_GLOBS[@]}"; do
     [ -n "$g" ] || continue
     # shellcheck disable=SC2254
     case "$rel" in $g) return 0 ;; esac
-  done < <(jq -r '.LEAD_PATHS[]? // empty' "$PH_CFG" 2>/dev/null)
+  done
   return 1
 }
 
@@ -138,4 +170,58 @@ ph_rel() {
   local p="$1"; case "$p" in /*) ;; *) p="$2/$p" ;; esac
   p="$(realpath -m "$p" 2>/dev/null || printf '%s' "$p")"
   printf '%s' "${p#"$(realpath -m "$PH_ROOT")"/}"
+}
+
+# ph_code_only (stdin: repo-relative paths) → the ones the lead may not write, sorted, unique
+ph_code_only() {
+  local p
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    _ph_rel_writable "$p" || printf '%s\n' "$p"   # git emits normalised root-relative paths
+  done | sort -u
+}
+
+# ph_remote_main → "<REMOTE>/<MAIN>" when that remote-tracking ref exists, else nothing
+ph_remote_main() {
+  local r m
+  r="$(ph_cfg REMOTE origin)"; m="$(ph_cfg MAIN_BRANCH main)"
+  git -C "$PH_ROOT" rev-parse -q --verify "refs/remotes/$r/$m" >/dev/null 2>&1 && printf '%s/%s' "$r" "$m"
+}
+
+# ph_bad_unpushed → non-lead paths touched by local commits on MAIN that the remote doesn't have.
+# Reads what git actually recorded, so it needs no parsing of the shell command that made them.
+ph_bad_unpushed() {
+  local ref; ref="$(ph_remote_main)"; [ -n "$ref" ] || return 0
+  git -C "$PH_ROOT" -c core.quotepath=off log --no-renames --name-only --format= "$ref..HEAD" 2>/dev/null | ph_code_only
+}
+
+# ph_dirty_code → tracked non-lead paths with uncommitted changes (worktree or index)
+ph_dirty_code() {
+  if git -C "$PH_ROOT" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+    git -C "$PH_ROOT" -c core.quotepath=off diff --no-renames --name-only HEAD 2>/dev/null
+    git -C "$PH_ROOT" -c core.quotepath=off diff --no-renames --cached --name-only 2>/dev/null
+  else
+    git -C "$PH_ROOT" -c core.quotepath=off ls-files --cached 2>/dev/null
+  fi | ph_code_only
+}
+
+# ph_snapshot_file → per-session file holding the dirty-code snapshot taken before a shell call
+ph_snapshot_file() {
+  local sid; sid="$(ph_in .session_id)"; sid="$(printf '%s' "$sid" | tr -c 'A-Za-z0-9_.-' '_')"
+  printf '%s/ph-orch-dirty.%s' "$PH_COMMON" "${sid:-default}"
+}
+
+# ph_is_shell_tool / ph_is_patch_tool: classify the current tool call
+ph_is_patch_tool() { case "$(ph_in .tool_name | tr '[:upper:]' '[:lower:]')" in *apply_patch*|*applypatch*) return 0 ;; esac; return 1; }
+ph_is_shell_tool() {
+  case "$(ph_in .tool_name | tr '[:upper:]' '[:lower:]')" in edit|write|multiedit|notebookedit) return 1 ;; esac
+  printf '%s' "$PH_INPUT" | jq -e '.tool_input.command != null' >/dev/null 2>&1
+}
+
+# ph_list <paths…> → "a, b, c (+N more)"
+ph_list() {
+  local n=$# s
+  s="$(printf '%s, ' "${@:1:3}")"; s="${s%, }"
+  [ "$n" -gt 3 ] && s="$s (+$((n - 3)) more)"
+  printf '%s' "$s"
 }

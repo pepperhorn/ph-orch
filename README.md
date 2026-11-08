@@ -8,7 +8,7 @@ A kit for working with several agents in T3 Code. A **lead** (Claude Opus *or* C
 ```bash
 ./install.sh   # symlinks the same skills into ~/.claude/skills and ~/.codex/skills
 ```
-It also registers three hooks (SessionStart, PreToolUse, and Stop) in `~/.claude/settings.json` and `~/.codex/hooks.json`. It's idempotent, so re-run it after pulling kit updates. Codex asks you to trust each new hook the first time it runs. See [Hooks](#hooks).
+It also registers four hooks (SessionStart, PreToolUse, PostToolUse, and Stop) in `~/.claude/settings.json` and `~/.codex/hooks.json`. It's idempotent, so re-run it after pulling kit updates. Codex asks you to trust each new hook the first time it runs. See [Hooks](#hooks).
 
 Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-specific notes stay small: `CLAUDE.md` covers Claude, and everything shared lives in `AGENTS.md`, which both read.
 
@@ -45,14 +45,16 @@ Prose rules drift, so the lead's discipline is enforced by hooks. All three are 
 | Hook | Event | What it does |
 |---|---|---|
 | `session-start.sh` | SessionStart | In a repo without `.ph-orch.json`: asks once whether to run `orch-init` (opt out with `.git/ph-orch-skip` or a committed `.ph-orch.skip`). In the lead's checkout: summarises ledger rows waiting on the lead and open PRs not in the ledger, and asks it to run `orch-sweep` |
-| `lead-guard.sh` | PreToolUse | Denies the lead's file edits and `git commit`s outside the docs, ADRs, ledger, `.ph-orch.json`, `AGENTS.md`, `CLAUDE.md`, `.gitignore`, and any `LEAD_PATHS` globs. Code changes have to be dispatched |
-| `lead-stop.sh` | Stop | Blocks the lead from ending its turn while any ledger row is waiting on it (the `Waiting on` column) or an open PR isn't in the ledger. Lets the turn end after `STOP_MAX_BLOCKS` (default 3) identical blocks, so it can't wedge a session |
+| `lead-guard.sh` | PreToolUse | Denies the lead's file edits (edit tools and `apply_patch`) outside the docs, ADRs, ledger, `.ph-orch.json`, `AGENTS.md`, `CLAUDE.md`, `.gitignore`, and any `LEAD_PATHS` globs, and denies `git push` while local commits on main touch code. Code changes have to be dispatched |
+| `lead-post.sh` | PostToolUse (+ PostToolUseFailure in Claude) | After each shell or `apply_patch` call, checks git's actual state rather than parsing the command: blocks with undo steps if a local commit on main touches code, or if the call changed tracked code files (renames count both paths). After a failed call it reports the same as added context |
+| `lead-stop.sh` | Stop | Blocks the lead from ending its turn while any ledger row is waiting on it (the `Waiting on` column) or an open PR isn't in the ledger (its PR column, in the Active or Done table). Lets the turn end after `STOP_MAX_BLOCKS` (default 3) identical blocks, so it can't wedge a session |
 
 Turn the guard hooks off for one repo with `.git/ph-orch-noguard`, or for one session with `PH_ORCH_GUARD=0`.
 
 ## Quick lane and autonomy
 - **Quick lane**: small, single-concern fixes skip the spec and plan. They get a `[quick]` ledger row and a short handoff, but still go worktree → draft PR → cross-model review → merge. The lead never fixes things in the main checkout.
 - **Proactive sweep**: `orch-sweep` runs at session start (prompted by the hook) and whenever nothing is in flight.
+- **Suggestions**: the lead keeps a Suggestions table in the ledger (next steps, improvements, code efficiencies, stack, risks), each with evidence. Reviewers add non-blocking suggestions, `orch-sweep` runs a read-only health scan every `SCAN_DAYS` (default 7), and reports end with up to 3 next steps. Nothing beyond a quick-lane fix gets built without your OK.
 - **Merging without asking**: allowed only when `AUTO_MERGE` is `small`, the review approves, checks are green on the reviewed head, the diff is at most `AUTO_MERGE_MAX_LINES` (default 50) lines, and it doesn't touch schema, public APIs, dependencies, CI or infra, or auth. Otherwise the lead asks.
 
 ## Rules worth knowing

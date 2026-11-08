@@ -39,6 +39,7 @@ If `.ph-orch.json` exists, load the values from it and only ask about keys that 
 | `AUTO_MERGE` | `small`: the lead merges approved, green, small PRs without asking (AGENTS.md §5a). `off`: always ask |
 | `AUTO_MERGE_MAX_LINES` | `50` (changed lines, additions + deletions) |
 | `SWEEP_PRS` | `true`: `lead-stop` and `orch-sweep` treat open PRs that aren't in the ledger as work for the lead |
+| `SCAN_DAYS` | `7`: how often `orch-sweep` runs its read-only health scan for suggestions (`0` turns it off) |
 | `STOP_MAX_BLOCKS` | `3`: `lead-stop` lets the turn end after this many identical blocks in a row |
 | `LEAD_PATHS` | optional JSON array of extra globs the lead may edit and commit, e.g. `["scripts/release-notes.md"]`. Not a placeholder; the hooks read it |
 
@@ -66,7 +67,7 @@ Each row has `_PROVIDER`, `_MODEL`, and `_OPTIONS` (inline JSON). Show the propo
    - If it has a marker, replace only the content between the markers. Your values come from `.ph-orch.json`, so nothing is lost.
    - If `CLAUDE.md` already imports `@AGENTS.md` outside the block, remove the import from the block so it appears exactly once.
 4. `.claude/agents/orch-*.md`: copy them unless they already exist.
-4a. **Ledger upgrade** (from v2): if the existing ledger's Active table has no `Waiting on` column, show the user the change and, with their OK, add it right after `Status` (header, separator, and an extra cell in every row). Fill it for each Active row: `child <taskId>` or `review <taskId>` if a task is in flight, `ci` if you're watching checks, `human: <why>` if it waits on them, otherwise `lead: <next action>`. Add the `Waiting on` and `Type` legend lines from the template under the Status line.
+4a. **Ledger upgrade** (from v2): if the existing ledger's Active table has no `Waiting on` column, show the user the change and, with their OK, add it right after `Status` (header, separator, and an extra cell in every row). Fill it for each Active row: `child <taskId>` or `review <taskId>` if a task is in flight, `ci` if you're watching checks, `human: <why>` if it waits on them, otherwise `lead: <next action>`. Add the `Waiting on` and `Type` legend lines from the template under the Status line. If there's no `## Suggestions` section, add it (with `Last health scan: never`) above `## Log`.
 5. `.gitignore`: make sure worktree folders the project might create (e.g. `.worktrees/`) are ignored, without duplicating lines.
 6. **Remote**: `gh auth status` must pass. If `REMOTE` uses SSH and `git ls-remote` fails, offer to run `gh auth setup-git` and switch the remote to HTTPS.
 
@@ -88,6 +89,7 @@ If GBrain is available, create or update the project page (`GBRAIN_PROJECT`) wit
 - The routing table
 - The flow: PR → cross-model review → merge, and GBrain is read by everyone and written by the lead
 - How to start: describe a feature → the lead (Opus or Codex) specs and plans it → `orch-dispatch NNNN`
+- The lead keeps a Suggestions table (next steps, improvements, efficiencies, stack) with evidence, runs a health scan every `SCAN_DAYS`, and ends reports with up to 3 next steps. Suggestions wait for your OK unless they're quick-lane fixes
 - Small fixes go through the quick lane, and `orch-sweep` picks up outstanding ledger rows, untracked PRs, and small issues
-- The hooks: run `$KIT/install.sh` once per machine (it's idempotent) to get `lead-guard`, `lead-stop`, and the SessionStart summary in Claude and Codex. Codex asks you to trust new hooks. Opt out per repo with `.git/ph-orch-noguard`, or per session with `PH_ORCH_GUARD=0`
+- The hooks: run `$KIT/install.sh` once per machine (it's idempotent) to get `lead-guard`, `lead-post`, `lead-stop`, and the SessionStart summary in Claude and Codex. Codex asks you to trust new hooks. Opt out per repo with `.git/ph-orch-noguard`, or per session with `PH_ORCH_GUARD=0`
 - The autonomy rules (`AUTO_MERGE`, `AUTO_MERGE_MAX_LINES`)
