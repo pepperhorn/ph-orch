@@ -8,7 +8,7 @@ A kit for working with several agents in T3 Code. A **lead** (Claude Opus *or* C
 ```bash
 ./install.sh   # symlinks the same skills into ~/.claude/skills and ~/.codex/skills
 ```
-It also registers a SessionStart hook (`hooks/session-start.sh`) in `~/.claude/settings.json` and `~/.codex/hooks.json`. When you start a session in a git repo with no `.ph-orch.json`, the agent asks once whether to run `orch-init`. To stop it asking in a repo, add `.git/ph-orch-skip` (local) or `.ph-orch.skip` (committed). Codex asks you to trust the hook the first time it runs.
+It also registers three hooks (SessionStart, PreToolUse, and Stop) in `~/.claude/settings.json` and `~/.codex/hooks.json`. It's idempotent, so re-run it after pulling kit updates. Codex asks you to trust each new hook the first time it runs. See [Hooks](#hooks).
 
 Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-specific notes stay small: `CLAUDE.md` covers Claude, and everything shared lives in `AGENTS.md`, which both read.
 
@@ -17,6 +17,7 @@ Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-sp
 |---|---|---|
 | `orch-init` | lead | Scaffold or upgrade a new or existing project: AGENTS.md, CLAUDE.md, docs tree, ledger, routing, `.ph-orch.json` |
 | `orch-dispatch NNNN` | lead | Handoffs → commit → `delegate_task` per task → draft PRs → cross-model PR review rounds → merge → GBrain write-back |
+| `orch-sweep` | lead | Finds and acts on outstanding work: ledger rows waiting on the lead, open PRs not in the ledger (adopt → review → merge), and small issues or follow-ups (quick lane) |
 | `handoff` | anyone | Auto-triggers on "hand over" / "handoff to" / "park this" and writes a handoff doc |
 
 ## What a project gets
@@ -27,7 +28,7 @@ CLAUDE.md                  # @AGENTS.md + Claude-specific notes
 .claude/agents/orch-implementer.md, orch-reviewer.md
 docs/README.md             # doc index
 docs/specs/ plans/ handoffs/ decisions/   # each with _TEMPLATE.md
-docs/wip/LEDGER.md         # the WIP ledger (lead is the only writer)
+docs/wip/LEDGER.md         # the WIP ledger (lead is the only writer; Waiting on says who moves next)
 ```
 
 ## Flow
@@ -37,6 +38,22 @@ docs/wip/LEDGER.md         # the WIP ledger (lead is the only writer)
 4. The implementer pushes and opens a **draft PR**, plus a return handoff.
 5. The other model family reviews the PR (`gh pr review --comment` with a `Verdict:` line). Fix rounds happen in the same worktree.
 6. The lead merges (`gh pr merge --squash`), updates the ledger, cleans up the worktree, and writes the outcome and decisions to GBrain.
+
+## Hooks
+Prose rules drift, so the lead's discipline is enforced by hooks. All three are no-ops outside a ph-orch repo's main checkout on its main branch, so implementer and reviewer worktrees aren't affected.
+
+| Hook | Event | What it does |
+|---|---|---|
+| `session-start.sh` | SessionStart | In a repo without `.ph-orch.json`: asks once whether to run `orch-init` (opt out with `.git/ph-orch-skip` or a committed `.ph-orch.skip`). In the lead's checkout: summarises ledger rows waiting on the lead and open PRs not in the ledger, and asks it to run `orch-sweep` |
+| `lead-guard.sh` | PreToolUse | Denies the lead's file edits and `git commit`s outside the docs, ADRs, ledger, `.ph-orch.json`, `AGENTS.md`, `CLAUDE.md`, `.gitignore`, and any `LEAD_PATHS` globs. Code changes have to be dispatched |
+| `lead-stop.sh` | Stop | Blocks the lead from ending its turn while any ledger row is waiting on it (the `Waiting on` column) or an open PR isn't in the ledger. Lets the turn end after `STOP_MAX_BLOCKS` (default 3) identical blocks, so it can't wedge a session |
+
+Turn the guard hooks off for one repo with `.git/ph-orch-noguard`, or for one session with `PH_ORCH_GUARD=0`.
+
+## Quick lane and autonomy
+- **Quick lane**: small, single-concern fixes skip the spec and plan. They get a `[quick]` ledger row and a short handoff, but still go worktree → draft PR → cross-model review → merge. The lead never fixes things in the main checkout.
+- **Proactive sweep**: `orch-sweep` runs at session start (prompted by the hook) and whenever nothing is in flight.
+- **Merging without asking**: allowed only when `AUTO_MERGE` is `small`, the review approves, checks are green on the reviewed head, the diff is at most `AUTO_MERGE_MAX_LINES` (default 50) lines, and it doesn't touch schema, public APIs, dependencies, CI or infra, or auth. Otherwise the lead asks.
 
 ## Rules worth knowing
 - Uncommitted files never reach worktrees, so the lead commits the spec, plan, and handoffs before dispatching.
