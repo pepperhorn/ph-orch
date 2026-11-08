@@ -53,6 +53,7 @@ Turn the guard hooks off for one repo with `.git/ph-orch-noguard`, or for one se
 ## Quick lane and autonomy
 - **Quick lane**: small, single-concern fixes skip the spec and plan. They get a `[quick]` ledger row and a short handoff, but still go worktree → draft PR → cross-model review → merge. The lead never fixes things in the main checkout.
 - **Proactive sweep**: `orch-sweep` runs at session start (prompted by the hook) and whenever nothing is in flight.
+- **Suggestions**: the lead keeps a Suggestions table in the ledger (next steps, improvements, code efficiencies, stack, risks), each with evidence. Reviewers add non-blocking suggestions, `orch-sweep` runs a read-only health scan every `SCAN_DAYS` (default 7), and reports end with up to 3 next steps. Nothing beyond a quick-lane fix gets built without your OK.
 - **Merging without asking**: allowed only when `AUTO_MERGE` is `small`, the review approves, checks are green on the reviewed head, the diff is at most `AUTO_MERGE_MAX_LINES` (default 50) lines, and it doesn't touch schema, public APIs, dependencies, CI or infra, or auth. Otherwise the lead asks.
 
 ## Rules worth knowing

@@ -37,8 +37,21 @@ Also read "Follow-ups" and "Out-of-scope issues found" in recent return handoffs
 - **Bigger or unclear**: add a `proposed` row with Waiting on `human: needs spec` and list it in your report. Don't spec it unasked.
 - Skip anything already in the ledger.
 
-## 4. Batch, commit, report
-- Dispatch everything from 1-3 in **this one turn** (all `delegate_task` calls before waiting on any).
+## 4. Health scan (at most every `SCAN_DAYS`, default 7)
+Skip if the ledger's `Last health scan:` date is newer than `SCAN_DAYS` days, or `SCAN_DAYS` is `0`. Otherwise dispatch **one read-only research task** (a native read-only subagent, or `delegate_task` with `role:"review"` and `isolation:"worktree"` on a cheaper route) in parallel with the rest of the sweep. Brief:
+```
+Read-only. Do not edit files. Survey this repo and report at most 8 findings, ranked by value/effort, each with evidence (file:line, command output, or a doc/changelog link):
+- outdated or vulnerable dependencies (e.g. `npm outdated`, `npm audit --omit=dev`, or the stack's equivalent)
+- duplicated or dead code, needlessly slow paths, slow or flaky tests
+- a better-supported library, framework feature, or stack choice for something hand-rolled here
+- risks: missing tests on critical paths, error handling gaps, config drift
+Skip anything listed in the ledger's Suggestions table, including declined rows: <paste the table>.
+Final message: a markdown table | Kind | Suggestion | Evidence | Effort S/M/L | Value |.
+```
+When it returns, add its findings to the Suggestions table (`Source: scan YYYY-MM-DD`), update `Last health scan:`, and route any that fit the quick lane to step 3. The rest wait for the human.
+
+## 5. Batch, commit, report
+- Dispatch everything from 1-4 in **this one turn** (all `delegate_task` calls before waiting on any).
 - Commit and push the ledger once: `docs(ledger): sweep YYYY-MM-DD`.
 - Run the end-of-turn audit (`orch-dispatch` H).
 - Report one compact table with re-measured counts:
@@ -46,4 +59,4 @@ Also read "Follow-ups" and "Out-of-scope issues found" in recent return handoffs
 | K | Title | Action taken | Waiting on |
 |---|---|---|---|
 
-Then one line each for: merged this sweep, in flight, waiting on the human.
+Then one line each for: merged this sweep, in flight, waiting on the human. Finish with **Next steps**: up to 3 suggestions from the Suggestions table, each with why and your recommendation (accept, quick-fix, or decline).

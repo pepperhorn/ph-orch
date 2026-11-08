@@ -17,5 +17,14 @@ Next ID: 0001
 | K | Title | PR | Merged | Notes |
 |---|---|---|---|---|
 
+## Suggestions
+
+> Lead-curated ideas: next steps, improvements, code efficiencies, stack changes, risks. Each needs evidence (file:line, a measurement, or a link). Status: `new` · `accepted → NNNN` · `declined: <why>` · `done`. Keep declined rows so they aren't suggested again.
+
+| S | Kind | Suggestion | Evidence | Effort (S/M/L) | Value | Source | Status |
+|---|---|---|---|---|---|---|---|
+
+Last health scan: never
+
 ## Log
 <!-- One line per status change, newest first: YYYY-MM-DD NNNN old→new — note -->

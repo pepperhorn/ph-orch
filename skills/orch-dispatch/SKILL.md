@@ -89,7 +89,7 @@ Brief:
 ```
 You are a reviewer. Do not edit files. In this worktree: `git fetch <REMOTE> && git switch --detach <REMOTE>/orch/K-<slug>`.
 Review PR <url> against <spec>, <plan task>, <dispatch handoff>, <return handoff>. Run the verify commands.
-Post one review: `gh pr review <n> --comment --body-file <tmpfile>`. The body's first line is `Verdict: approve` or `Verdict: changes-requested`, followed by findings ranked by severity with file:line, the problem, and the fix.
+Post one review: `gh pr review <n> --comment --body-file <tmpfile>`. The body's first line is `Verdict: approve` or `Verdict: changes-requested`, followed by findings ranked by severity with file:line, the problem, and the fix. End with a `Suggestions (non-blocking)` section: up to 3 improvements beyond this PR's scope (efficiency, simplification, better library or pattern, risk), each with file:line evidence. Omit the section if you have none. Don't pad it.
 (The shared GitHub account can't approve or request changes on its own PRs, so always use --comment.)
 Prior rounds: <all earlier findings, the implementer's responses, and anything unresolved>. Don't raise again anything already resolved.
 Final message: the verdict, the review URL, and the head SHA you reviewed.
@@ -136,6 +136,7 @@ Never do a quick fix yourself in the main checkout, however small. That's what t
 2. Every Active row must have a Waiting on that isn't `lead…`. If one is yours, do it now (dispatch, review, merge, close) instead of ending the turn.
 3. Everything the human asked for is either done, in a ledger row, or answered.
 4. Report with counts you just re-measured from the ledger and `gh pr list`: done this turn, in flight (and who it's waiting on), blocked or waiting on the human. Never say "done" while any row is waiting on you.
+5. Harvest suggestions: copy anything worth keeping from reviewers' `Suggestions (non-blocking)` sections and return handoffs' Follow-ups into the ledger's Suggestions table, deduplicating against existing and declined rows. Close the report with up to 3 next steps (AGENTS.md §5a).
 
 ## Ledger discipline
 You are the only writer. Every status change gets a row update (Status and Waiting on) plus a log line, committed and pushed on `$MAIN`.
