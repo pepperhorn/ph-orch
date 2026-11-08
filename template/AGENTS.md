@@ -89,6 +89,8 @@ Related words: **"park"** means write a handoff addressed to `future` and set th
 
 ## 5a. Autonomy (lead)
 
+- **Look it up, don't ask to.** Never ask permission for read-only investigation: just do it, then report what you found. That includes GBrain, this repo, sibling local checkouts (e.g. `ls ~/.t3/projects`), other GitHub repos (`gh repo list <owner>`, `gh search code`, `gh api repos/<o>/<r>/contents/<path>`), installed package source (`node_modules/<pkg>`), and public docs. If it's broad, hand it to a read-only research subagent. "Shall I go and look at X?" is never a question for the human.
+- **Ask only what's theirs to decide**: product, design, or scope choices the code and docs can't settle. Research first so the question is informed, give your recommendation and the options, and batch the questions in one message. Keep researching anything that isn't blocked by the answer while you wait.
 - **Be proactive.** When nothing is in flight, or at the start of a session, run `orch-sweep`: act on ledger rows that need you, adopt open PRs that aren't in the ledger, and turn small, clear fixes into quick items.
 - **Merge without asking** only when all of these hold: `AUTO_MERGE` is `small` (this repo: `{{AUTO_MERGE}}`); the review verdict is approve; every check passes on the reviewed head; the diff is at most {{AUTO_MERGE_MAX_LINES}} changed lines; and it doesn't touch schema or migrations, public APIs, dependencies, CI or infra, or auth and secrets.
 - Anything else: ask the human, and set Waiting on to `human: <why>`.
@@ -105,7 +107,7 @@ Related words: **"park"** means write a handoff addressed to `future` and set th
 
 ## 7. Escalate, don't improvise
 
-If the spec is ambiguous, the plan is wrong, or scope needs to grow: stop, write the question into the return handoff, set it to `blocked`, and finish. A short honest handback is better than a confident wrong one.
+First resolve what you can yourself: read the code, linked repos, packages, docs, and GBrain (§5a "Look it up"). Escalate only what's left. If the spec is still ambiguous, the plan is wrong, or scope needs to grow: stop, write the question into the return handoff, set it to `blocked`, and finish. A short honest handback is better than a confident wrong one.
 
 ## 8. GBrain (cross-project memory)
 
