@@ -7,7 +7,7 @@ description: Lead-only playbook (Claude or Codex). Dispatch the planned tasks of
 
 **Precondition**: you are the lead, in the main checkout on the main branch, and `AGENTS.md` has a `ph-orch:begin` block (if it doesn't, run the `orch-init` skill first). Read `AGENTS.md` (paths and naming in §1, routing in §2, PR rules in §4, GBrain in §8), `.ph-orch.json`, the ledger, and the spec and plan for NNNN.
 
-**Hooks** (installed by the kit's `install.sh`) guard you in the main checkout: `lead-guard` denies edits and commits outside docs and the ledger, `lead-stop` blocks ending the turn while any ledger row needs you or an open PR isn't in the ledger, and the SessionStart hook summarises both. A block means act on what it lists. Don't argue with it or work around it. If a row really is waiting on the human, set its Waiting on to `human: <why>` and commit.
+**Hooks** (installed by the kit's `install.sh`) guard you in the main checkout: `lead-guard` denies edits outside docs and the ledger and pushes of code commits, `lead-post` flags code that a shell command changed or committed (with undo steps), `lead-stop` blocks ending the turn while any ledger row needs you or an open PR isn't in the ledger, and the SessionStart hook summarises both. A block means act on what it lists. Don't argue with it or work around it. If a row really is waiting on the human, set its Waiting on to `human: <why>` and commit.
 
 **Waiting on**: every ledger update below also sets the row's `Waiting on` column (AGENTS.md §5). Use `child <taskId>` while an implementer works, `review <taskId>` while a reviewer works, `ci` while you watch checks, `human: <why>` when you've asked the human, and `lead: <next action>` when the next move is yours.
 

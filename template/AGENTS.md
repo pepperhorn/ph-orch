@@ -36,7 +36,7 @@ The lead does these itself:
 - runs `git` and `gh` commands (commit and push docs, review state, merge)
 - reads code, searches, and runs read-only commands, such as the verify command on `{{MAIN_BRANCH}}` after a merge
 
-Everything else is a task, however small: a one-line fix, a refactor, a dependency bump, a test that needs fixing. Dispatch it. Small things go through the **quick lane** (`orch-dispatch`, "Quick lane"). Hooks enforce this in the lead's checkout: `lead-guard` denies edits and commits outside the lead's paths, and `lead-stop` stops the lead ending its turn while the ledger has work waiting on it.
+Everything else is a task, however small: a one-line fix, a refactor, a dependency bump, a test that needs fixing. Dispatch it. Small things go through the **quick lane** (`orch-dispatch`, "Quick lane"). Hooks enforce this in the lead's checkout: `lead-guard` denies edits outside the lead's paths and pushes of code commits, `lead-post` flags any code a shell command changed or committed, and `lead-stop` stops the lead ending its turn while the ledger has work waiting on it.
 
 ### Routing (customise in `.ph-orch.json`; T3 `delegate_task` targets)
 

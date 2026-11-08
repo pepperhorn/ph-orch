@@ -66,11 +66,16 @@ cat > docs/wip/LEDGER.md <<'EOF'
 EOF
 }
 write_ledger
-echo x > src/app.js
+echo x > src/app.js; echo o > src/other.js; echo d > docs/a.md
 git add -A; git commit -qm init
+git init -q --bare "$T/origin.git"; git remote add origin "$T/origin.git"; git push -q -u origin main 2>/dev/null
 git worktree add -q "$T/wt" -b orch/0001-x 2>/dev/null
+U="$T/plain"; mkdir -p "$U"; git -C "$U" init -q -b main
+{ [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] && [ -d "$T/wt/src" ] && [ -d "$U/.git" ]; } \
+  && ok "fixture: repo, origin, worktree, plain repo built" || { bad "fixture: repo, origin, worktree, plain repo built"; exit 1; }
 
 j() { jq -n "$@"; }
+stop() { printf '%s' "$(j --arg c "${2:-$R}" --arg s "$1" '{cwd:$c,session_id:$s,stop_hook_active:false}')" | bash "$H/lead-stop.sh"; }
 guard() { printf '%s' "$1" | bash "$H/lead-guard.sh"; }
 denied() { printf '%s' "$1" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null 2>&1; }
 
@@ -99,64 +104,105 @@ expect_deny  "guard: apply_patch input field src denied" "$(j --arg c "$R" --arg
 expect_deny  "guard: apply_patch move into src denied" "$(j --arg c "$R" --arg p "$P_MOVE" '{cwd:$c,tool_name:"apply_patch",tool_input:{patch:$p}}')"
 expect_allow "guard: patch relative to docs workdir allowed" "$(j --arg c "$R" --arg w "$R/docs" --arg p "$P_REL" '{cwd:$c,tool_name:"apply_patch",tool_input:{command:["apply_patch",$p],workdir:$w}}')"
 expect_deny  "guard: patch relative to root workdir denied" "$(j --arg c "$R" --arg w "$R" --arg p "$P_REL" '{cwd:$c,tool_name:"apply_patch",tool_input:{command:["apply_patch",$p],workdir:$w}}')"
-expect_deny  "guard: bash heredoc apply_patch src denied" "$(j --arg c "$R" --arg p "apply_patch <<'EOF'"$'\n'"$P_SRC"$'\nEOF' '{cwd:$c,tool_name:"Bash",tool_input:{command:$p}}')"
+expect_allow "guard: shell heredoc patch not parsed (lead-post judges the result)" "$(j --arg c "$R" --arg p "apply_patch <<'EOF'"$'\n'"$P_SRC"$'\nEOF' '{cwd:$c,tool_name:"Bash",tool_input:{command:$p}}')"
 expect_allow "guard: plain bash ignored" "$(j --arg c "$R" '{cwd:$c,tool_name:"Bash",tool_input:{command:"npm test && git status"}}')"
 
-echo y > src/app.js; git add src/app.js
-expect_deny  "guard: git commit with staged src denied" "$(j --arg c "$R" '{cwd:$c,tool_name:"Bash",tool_input:{command:"git commit -m wip"}}')"
-expect_deny  "guard: codex exec array git commit denied" "$(j --arg c "$R" '{cwd:$c,tool_name:"exec_command",tool_input:{command:["bash","-lc","git commit -m wip"]}}')"
-expect_allow "guard: git commit --dry-run allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Bash",tool_input:{command:"git commit --dry-run -m wip"}}')"
-git reset -q
-mkdir -p docs/specs; echo s > docs/specs/a.md; git add docs/specs/a.md
-expect_allow "guard: git commit docs-only allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Bash",tool_input:{command:"git commit -m docs"}}')"
-expect_deny  "guard: git commit -am with dirty src denied" "$(j --arg c "$R" '{cwd:$c,tool_name:"Bash",tool_input:{command:"git commit -am docs"}}')"
-expect_deny  "guard: git add -A && commit denied" "$(j --arg c "$R" '{cwd:$c,tool_name:"Bash",tool_input:{command:"git add -A && git commit -m all"}}')"
-expect_deny  "guard: git add src && commit denied" "$(j --arg c "$R" '{cwd:$c,tool_name:"Bash",tool_input:{command:"git add src/app.js && git commit -m x"}}')"
-expect_allow "guard: git add docs && commit allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Bash",tool_input:{command:"git add docs/specs/a.md && git commit -m x"}}')"
-git reset -q; git checkout -q -- src/app.js; rm -rf docs/specs
+# --- lead-post + push guard: run real commands, judge git's actual state ------------
+cmd() { j --arg c "${2:-$R}" --arg x "$1" --arg s "${3:-sp}" '{cwd:$c,session_id:$s,tool_name:"Bash",tool_input:{command:$x}}'; }
+post() { printf '%s' "$1" | bash "$H/lead-post.sh"; }
+blocked() { printf '%s' "$1" | jq -e '.decision == "block"' >/dev/null 2>&1; }
+fresh() { git -C "$R" reset -q --hard origin/main; git -C "$R" clean -qfd; rm -f "$R"/.git/ph-orch-dirty.*; }
+# shellrun <name> <expect: block|quiet> <command>: pre-hook, run it for real in $R, post-hook
+shellrun() {
+  local name="$1" want="$2" c="$3" in pre o touched
+  in="$(cmd "$c")"
+  pre="$(guard "$in")"
+  if denied "$pre"; then bad "$name (pre-hook denied)" "$pre"; return; fi
+  (cd "$R" && bash -c "$c") >/dev/null 2>&1
+  o="$(post "$in")"
+  touched="$(git -C "$R" log --name-only --format= origin/main..HEAD -- src | sort -u | tr '\n' ' ')"
+  if [ "$want" = block ]; then
+    if blocked "$o" && [ -n "$touched" ]; then ok "$name"; else bad "$name" "post=$o touched=$touched"; fi
+  else
+    if [ -z "$o" ] && [ -z "$touched" ]; then ok "$name"; else bad "$name" "post=$o touched=$touched"; fi
+  fi
+}
 
-# review r1 regressions: git global options, message text, pathspecs, --only, -a vs untracked
-echo d > docs/a.md; git add docs/a.md; git commit -qm 'docs a'
-cmd() { j --arg c "$R" --arg x "$1" '{cwd:$c,tool_name:"Bash",tool_input:{command:$x}}'; }
-echo y > src/app.js; git add src/app.js
-expect_deny  "guard: git -c k=v commit with staged src denied" "$(cmd 'git -c core.hooksPath=/dev/null commit -m fix')"
-expect_deny  "guard: --dry-run inside message text still denied" "$(cmd "git commit -m 'document --dry-run behavior'")"
-expect_deny  "guard: --git-dir/--work-tree commit denied" "$(cmd "git --no-pager --git-dir=.git --work-tree . commit -m x")"
-expect_deny  "guard: env-prefixed commit denied" "$(cmd 'GIT_AUTHOR_NAME=x git commit -m x')"
-expect_deny  "guard: bash -c nested commit denied" "$(cmd "bash -c 'git commit -m x'")"
-echo e > docs/a.md
-expect_allow "guard: commit --only docs pathspec with src staged allowed" "$(cmd 'git commit --only -m docs -- docs/a.md')"
-expect_allow "guard: commit docs pathspec (implicit --only) allowed" "$(cmd 'git commit -m docs docs/a.md')"
-expect_deny  "guard: commit --include docs pathspec with src staged denied" "$(cmd 'git commit -i -m docs -- docs/a.md')"
-o="$(guard "$(j --arg c "$R" --arg u "$U" '{cwd:$c,tool_name:"Bash",tool_input:{command:("git -C "+$u+" commit -m x")}}')")"
-[ -z "$o" ] && ok "guard: git -C another repo ignored" || bad "guard: git -C another repo ignored" "$o"
-git reset -q
-expect_deny  "guard: commit -- src pathspec with empty index denied" "$(cmd 'git commit -m fix -- src/app.js')"
-expect_deny  "guard: cd src && commit relative pathspec denied" "$(cmd 'cd src && git commit -m fix -- app.js')"
-expect_deny  "guard: multi-line command commit denied" "$(cmd $'npm test\ngit commit -am fix')"
-git checkout -q -- src/app.js
-echo u > src/untracked.js
-expect_allow "guard: commit -am docs ignores untracked src" "$(cmd 'git commit -am docs')"
-expect_deny  "guard: add -A && commit picks up untracked src" "$(cmd 'git add -A && git commit -m all')"
-expect_allow "guard: add -u && commit ignores untracked src" "$(cmd 'git add -u && git commit -m docs')"
-rm -f src/untracked.js; git checkout -q -- docs/a.md
+# review r1/r2 cases, each executed for real
+fresh; echo e > docs/a.md; git add docs/a.md; echo y > src/app.js
+shellrun "post: commit -m ';' -- src/app.js blocks" block "git commit -m ';' -- src/app.js"
+fresh; echo y > src/app.js; git add src/app.js
+shellrun "post: line-continued git -c … commit blocks" block $'git -c core.hooksPath=/dev/null \\\ncommit -m fix'
+fresh; echo y > src/app.js; git add src/app.js
+shellrun "post: --dry-run inside the message still blocks" block "git commit -m 'document --dry-run behavior'"
+fresh; echo y > src/app.js; git add src/app.js; echo e > docs/a.md
+shellrun "post: --only docs with src staged is quiet" quiet "git commit --only -m docs -- docs/a.md"
+fresh; echo u > src/new.js; echo e > docs/a.md
+shellrun "post: -am with untracked src is quiet" quiet "git commit -am docs"
+fresh; echo e > docs/a.md; git add docs/a.md; echo y > src/app.js
+shellrun "post: heredoc message mentioning commit -am is quiet" quiet $'git commit -F - <<\'EOF\'\ngit commit -am example\nEOF'
+fresh; echo y > src/app.js; git add src/app.js; echo e > docs/a.md; echo docs/a.md > docs/paths.txt
+shellrun "post: --pathspec-from-file docs is quiet" quiet "git commit -m docs --pathspec-from-file=docs/paths.txt"
+fresh; echo e > docs/a.md; git commit -qam docs; echo y > src/app.js; git add src/app.js
+shellrun "post: --amend --only -m (message only) is quiet" quiet "git commit --amend --only -m renamed"
+fresh; echo y > src/app.js; git add src/app.js
+shellrun "post: add -A && commit with src blocks" block "git add -A && git commit -m all"
+fresh; echo e > docs/a.md
+shellrun "post: docs-only commit is quiet" quiet "git commit -am docs"
 
-echo y > src/app.js; git add src/app.js
-o="$(PH_ORCH_PARSER=legacy guard "$(cmd 'git -c a=b commit -m x')")"; denied "$o" && ok "guard: legacy fallback denies staged src" || bad "guard: legacy fallback denies staged src" "$o"
-o="$(PH_ORCH_PARSER=legacy guard "$(cmd 'git commit --dry-run -m x')")"; [ -z "$o" ] && ok "guard: legacy fallback allows --dry-run" || bad "guard: legacy fallback allows --dry-run" "$o"
-git reset -q; git checkout -q -- src/app.js
+# push guard
+fresh; echo y > src/app.js; git commit -qam code
+o="$(guard "$(cmd 'git push origin main')")"; denied "$o" && ok "guard: push denied with code commits on main" || bad "guard: push denied with code commits on main" "$o"
+o="$(guard "$(cmd 'git -C . push')")"; denied "$o" && ok "guard: git -C . push denied too" || bad "guard: git -C . push denied too" "$o"
+case "$o" in *"git reset --soft origin/main"*) ok "guard: push denial gives undo step" ;; *) bad "guard: push denial gives undo step" "$o" ;; esac
+o="$(stop sbad)"; case "$(printf '%s' "$o" | jq -r '.reason // empty')" in *"code commits on main not on origin/main: src/app.js"*) ok "stop: lists code commits on main" ;; *) bad "stop: lists code commits on main" "$o" ;; esac
+o="$(post "$(cmd 'git status')")"; blocked "$o" && ok "post: any later shell call still blocks while code commits remain" || bad "post: any later shell call still blocks while code commits remain" "$o"
+git reset -q --soft origin/main; git restore -q --staged src/app.js; git checkout -q -- src/app.js
+echo e > docs/a.md; git commit -qam docs
+o="$(guard "$(cmd 'git push origin main')")"; [ -z "$o" ] && ok "guard: push allowed for docs-only commits" || bad "guard: push allowed for docs-only commits" "$o"
+git push -q origin main 2>/dev/null
+o="$(guard "$(cmd 'git log | grep push')")"; [ -z "$o" ] && ok "guard: push-looking command allowed when clean" || bad "guard: push-looking command allowed when clean" "$o"
 
-# review r1: patch text inside written content is not a patch
+# shell edits of code
+fresh; echo y > src/app.js   # already dirty before the call
+in="$(cmd "sed -i s/d/e/ docs/a.md")"; guard "$in" >/dev/null; sed -i s/d/e/ docs/a.md; o="$(post "$in")"
+[ -z "$o" ] && ok "post: pre-existing dirty src not re-flagged" || bad "post: pre-existing dirty src not re-flagged" "$o"
+in="$(cmd "sed -i s/o/p/ src/other.js")"; guard "$in" >/dev/null; sed -i s/o/p/ src/other.js; o="$(post "$in")"
+r="$(printf '%s' "$o" | jq -r '.reason // empty')"
+if blocked "$o" && [[ "$r" == *src/other.js* && "$r" != *src/app.js* ]]; then ok "post: sed -i on src flagged (only the new file)"; else bad "post: sed -i on src flagged (only the new file)" "$o"; fi
+[ ! -e .git/ph-orch-dirty.sp ] && ok "post: snapshot removed" || bad "post: snapshot removed"
+o="$(post "$(j --arg c "$R" '{cwd:$c,session_id:"sp",tool_name:"Edit",tool_input:{file_path:"docs/a.md"}}')")"
+[ -z "$o" ] && ok "post: edit tools ignored" || bad "post: edit tools ignored" "$o"
+guard "$(cmd 'true' "$R" 'weird/../id')" >/dev/null
+[ -f .git/ph-orch-dirty.weird_.._id ] && [ ! -e .git/id ] && ok "guard: session id sanitised in snapshot path" || bad "guard: session id sanitised in snapshot path" "$(ls .git | grep dirty)"
+rm -f .git/ph-orch-dirty.*
+
+# silence outside the lead context
+fresh
+(cd "$T/wt" && echo z > src/app.js && git commit -qam wt)
+o="$(post "$(cmd 'git commit -am wt' "$T/wt")")"; [ -z "$o" ] && ok "post: linked worktree silent" || bad "post: linked worktree silent" "$o"
+git switch -q -c side2; echo z > src/app.js; git commit -qam side
+o="$(post "$(cmd 'git commit -am side')")"; [ -z "$o" ] && ok "post: non-main branch silent" || bad "post: non-main branch silent" "$o"
+git switch -q main
+echo y > src/app.js; git commit -qam code
+o="$(PH_ORCH_GUARD=0 post "$(cmd 'git commit')")"; [ -z "$o" ] && ok "post: PH_ORCH_GUARD=0 silent" || bad "post: PH_ORCH_GUARD=0 silent" "$o"
+o="$(PH_ORCH_GUARD=0 guard "$(cmd 'git push')")"; [ -z "$o" ] && ok "guard: PH_ORCH_GUARD=0 push silent" || bad "guard: PH_ORCH_GUARD=0 push silent" "$o"
+fresh
+
+# no remote (and unborn HEAD at first)
+R2="$T/repo2"; mkdir -p "$R2/docs" "$R2/src"; git -C "$R2" init -q -b main
+git -C "$R2" config user.email t@t; git -C "$R2" config user.name t
+echo '{"MAIN_BRANCH":"main"}' > "$R2/.ph-orch.json"; echo s > "$R2/src/a.js"; git -C "$R2" add src/a.js
+in="$(cmd 'git commit -m init' "$R2")"; guard "$in" >/dev/null; git -C "$R2" commit -qm init; o="$(post "$in")"
+[ -z "$o" ] && ok "post: no remote + unborn HEAD silent" || bad "post: no remote + unborn HEAD silent" "$o"
+in="$(cmd 'git push' "$R2")"; o="$(guard "$in")"; [ -z "$o" ] && ok "guard: push with no remote silent" || bad "guard: push with no remote silent" "$o"
+in="$(cmd 'sed' "$R2")"; guard "$in" >/dev/null; echo t > "$R2/src/a.js"; o="$(post "$in")"
+blocked "$o" && ok "post: no remote still flags shell code edits" || bad "post: no remote still flags shell code edits" "$o"
+
+# patch text inside written content is not a patch (review r1)
 expect_allow "guard: Write docs containing a patch example allowed" "$(j --arg c "$R" --arg p "$P_SRC" '{cwd:$c,tool_name:"Write",tool_input:{file_path:"docs/a.md",content:$p}}')"
 expect_allow "guard: Edit docs with patch in new_string allowed" "$(j --arg c "$R" --arg p "$P_SRC" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:"docs/a.md",old_string:"d",new_string:$p}}')"
 expect_allow "guard: MultiEdit docs with patch text allowed" "$(j --arg c "$R" --arg p "$P_SRC" '{cwd:$c,tool_name:"MultiEdit",tool_input:{file_path:"docs/a.md",edits:[{old_string:"d",new_string:$p}]}}')"
-
-# unborn HEAD repo
-R2="$T/repo2"; mkdir -p "$R2/docs" "$R2/src"; git -C "$R2" init -q -b main
-echo '{"MAIN_BRANCH":"main"}' > "$R2/.ph-orch.json"; echo s > "$R2/src/a.js"; echo d > "$R2/docs/a.md"
-git -C "$R2" add src/a.js docs/a.md
-expect_deny  "guard: unborn HEAD commit with staged src denied" "$(j --arg c "$R2" '{cwd:$c,tool_name:"Bash",tool_input:{command:"git commit -m init"}}')"
-expect_allow "guard: unborn HEAD docs pathspec allowed" "$(j --arg c "$R2" '{cwd:$c,tool_name:"Bash",tool_input:{command:"git commit -m d -- docs/a.md"}}')"
 
 expect_allow "guard: linked worktree silent" "$(j --arg c "$T/wt" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:($c+"/src/app.js")}}')"
 o="$(PH_ORCH_GUARD=0 guard "$(j --arg c "$R" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:"src/app.js"}}')")"
@@ -167,13 +213,11 @@ rm .git/ph-orch-noguard
 git switch -q -c side
 expect_allow "guard: non-main branch silent" "$(j --arg c "$R" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:"src/app.js"}}')"
 git switch -q main
-U="$T/plain"; mkdir -p "$U"; git -C "$U" init -q -b main
 expect_allow "guard: unconfigured repo silent" "$(j --arg c "$U" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:"x.js"}}')"
 o="$(printf 'not json' | bash "$H/lead-guard.sh"; echo "rc=$?")"
 [ "$o" = "rc=0" ] && ok "guard: garbage input exits 0 silently" || bad "guard: garbage input exits 0 silently" "$o"
 
 # --- lead-stop --------------------------------------------------------------------
-stop() { printf '%s' "$(j --arg c "${2:-$R}" --arg s "$1" '{cwd:$c,session_id:$s,stop_hook_active:false}')" | bash "$H/lead-stop.sh"; }
 o="$(stop s1)"; r="$(printf '%s' "$o" | jq -r '.reason // empty' 2>/dev/null)"
 if printf '%s' "$o" | jq -e '.decision == "block"' >/dev/null 2>&1; then ok "stop: blocks with outstanding work"; else bad "stop: blocks with outstanding work" "$o"; fi
 for k in "0002 (in-review)" "0003 (ready): lead: merge it" "0005 (merged)" "PR #9 not in the ledger: stray pr" "PR #12 not in the ledger" "PR #99 not in the ledger" "PR #100 not in the ledger"; do
@@ -236,8 +280,8 @@ FH="$T/home"; mkdir -p "$FH/.codex"
 echo '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"other"}]}]}}' > "$FH/.codex/hooks.json"
 HOME="$FH" bash "$KIT/install.sh" >/dev/null 2>&1; HOME="$FH" bash "$KIT/install.sh" >/dev/null 2>&1
 for f in "$FH/.claude/settings.json" "$FH/.codex/hooks.json"; do
-  n="$(jq '[.hooks.SessionStart[], .hooks.PreToolUse[], .hooks.Stop[] | .hooks[].command | select(test("ph-orch|hooks/(session-start|lead-guard|lead-stop)"))] | length' "$f" 2>/dev/null)"
-  [ "$n" = 3 ] && ok "install: 3 hooks once in ${f#"$FH"/}" || bad "install: 3 hooks once in ${f#"$FH"/}" "$n"
+  n="$(jq '[.hooks.SessionStart[], .hooks.PreToolUse[], .hooks.PostToolUse[], .hooks.Stop[] | .hooks[].command | select(test("hooks/(session-start|lead-guard|lead-post|lead-stop)"))] | length' "$f" 2>/dev/null)"
+  [ "$n" = 4 ] && ok "install: 4 hooks once in ${f#"$FH"/}" || bad "install: 4 hooks once in ${f#"$FH"/}" "$n"
 done
 [ "$(jq -r '.hooks.Stop[0].hooks[0].command' "$FH/.codex/hooks.json")" = other ] && ok "install: existing Codex hook kept first" || bad "install: existing Codex hook kept first"
 [ -L "$FH/.claude/skills/orch-sweep" ] && [ -L "$FH/.codex/skills/orch-sweep" ] && ok "install: orch-sweep linked" || bad "install: orch-sweep linked"
