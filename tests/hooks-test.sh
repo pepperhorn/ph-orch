@@ -120,7 +120,7 @@ shellrun() {
   if denied "$pre"; then bad "$name (pre-hook denied)" "$pre"; return; fi
   (cd "$R" && bash -c "$c") >/dev/null 2>&1
   o="$(post "$in")"
-  touched="$(git -C "$R" log --name-only --format= origin/main..HEAD -- src | sort -u | tr '\n' ' ')"
+  touched="$(git -C "$R" log --no-renames --name-only --format= origin/main..HEAD -- src | sort -u | tr '\n' ' ')"
   if [ "$want" = block ]; then
     if blocked "$o" && [ -n "$touched" ]; then ok "$name"; else bad "$name" "post=$o touched=$touched"; fi
   else
@@ -149,6 +149,16 @@ fresh; echo y > src/app.js; git add src/app.js
 shellrun "post: add -A && commit with src blocks" block "git add -A && git commit -m all"
 fresh; echo e > docs/a.md
 shellrun "post: docs-only commit is quiet" quiet "git commit -am docs"
+fresh
+shellrun "post: git mv src→docs + commit blocks (rename source counted)" block "git mv src/app.js docs/example.js && git commit -qm archive"
+fresh; in="$(cmd "git mv src/app.js docs/example.js")"; guard "$in" >/dev/null; git mv src/app.js docs/example.js; o="$(post "$in")"
+blocked "$o" && ok "post: staged rename out of src flagged" || bad "post: staged rename out of src flagged" "$o"
+fresh; echo e > docs/a.md; git commit -qam docs
+shellrun "post: docs→docs rename is quiet" quiet "git mv docs/a.md docs/b.md && git commit -qm mv"
+# Claude PostToolUseFailure: failed command that changed code still reported
+fresh; in="$(cmd "printf 'drift\\n' > src/app.js; false")"; guard "$in" >/dev/null; printf 'drift\n' > src/app.js
+o="$(post "$(printf '%s' "$in" | jq -c '. + {hook_event_name:"PostToolUseFailure"}')")"
+if printf '%s' "$o" | jq -e '.hookSpecificOutput.hookEventName == "PostToolUseFailure" and (.hookSpecificOutput.additionalContext | test("src/app.js")) and (.decision == null)' >/dev/null 2>&1; then ok "post: failure event reports via additionalContext"; else bad "post: failure event reports via additionalContext" "$o"; fi
 
 # push guard
 fresh; echo y > src/app.js; git commit -qam code
@@ -283,6 +293,8 @@ for f in "$FH/.claude/settings.json" "$FH/.codex/hooks.json"; do
   n="$(jq '[.hooks.SessionStart[], .hooks.PreToolUse[], .hooks.PostToolUse[], .hooks.Stop[] | .hooks[].command | select(test("hooks/(session-start|lead-guard|lead-post|lead-stop)"))] | length' "$f" 2>/dev/null)"
   [ "$n" = 4 ] && ok "install: 4 hooks once in ${f#"$FH"/}" || bad "install: 4 hooks once in ${f#"$FH"/}" "$n"
 done
+[ "$(jq '[.hooks.PostToolUseFailure[]?.hooks[].command | select(test("lead-post"))] | length' "$FH/.claude/settings.json")" = 1 ] && ok "install: Claude PostToolUseFailure once" || bad "install: Claude PostToolUseFailure once"
+[ "$(jq '.hooks.PostToolUseFailure // [] | length' "$FH/.codex/hooks.json")" = 0 ] && ok "install: no PostToolUseFailure for Codex" || bad "install: no PostToolUseFailure for Codex"
 [ "$(jq -r '.hooks.Stop[0].hooks[0].command' "$FH/.codex/hooks.json")" = other ] && ok "install: existing Codex hook kept first" || bad "install: existing Codex hook kept first"
 [ -L "$FH/.claude/skills/orch-sweep" ] && [ -L "$FH/.codex/skills/orch-sweep" ] && ok "install: orch-sweep linked" || bad "install: orch-sweep linked"
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PostToolUse hook (Claude Code + Codex), lead's main checkout only, after shell / apply_patch calls.
+# PostToolUse / PostToolUseFailure hook (Claude Code + Codex), lead's main checkout only, after shell / apply_patch calls.
 # Judges what actually happened from git state, so no shell parsing:
 #   (a) local commits on MAIN (not on the remote) touch code → block with undo steps
 #   (b) tracked code files became dirty during this call → block, revert and dispatch
@@ -9,7 +9,16 @@ ph_lead_context || exit 0
 ph_is_shell_tool || ph_is_patch_tool || exit 0
 
 snap="$(ph_snapshot_file)"
-block() { rm -f "$snap" 2>/dev/null; jq -n --arg r "$1" '{decision:"block",reason:$r}'; exit 0; }
+# A failed call (Claude's PostToolUseFailure) can't be blocked; report it as additional context instead.
+block() {
+  rm -f "$snap" 2>/dev/null
+  if [ "$(ph_in .hook_event_name)" = PostToolUseFailure ]; then
+    jq -n --arg r "$1" '{hookSpecificOutput:{hookEventName:"PostToolUseFailure",additionalContext:$r}}'
+  else
+    jq -n --arg r "$1" '{decision:"block",reason:$r}'
+  fi
+  exit 0
+}
 main="$(ph_cfg MAIN_BRANCH main)"
 
 mapfile -t up < <(ph_bad_unpushed)

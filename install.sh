@@ -46,6 +46,8 @@ register_all() {
 command -v jq >/dev/null || { echo "jq is required to register the hooks" >&2; exit 1; }
 chmod +x "$KIT"/hooks/*.sh
 register_all "$HOME/.claude/settings.json"
+# Claude routes failed tool calls to PostToolUseFailure, so lead-post needs that event too (Codex has no such event).
+register "$HOME/.claude/settings.json" PostToolUseFailure "bash '$KIT/hooks/lead-post.sh'" 10
 if [ -d "$HOME/.codex" ]; then
   register_all "$HOME/.codex/hooks.json"
   echo "Codex: approve the new ph-orch hooks when Codex asks you to trust them."

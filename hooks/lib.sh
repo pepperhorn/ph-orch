@@ -192,14 +192,14 @@ ph_remote_main() {
 # Reads what git actually recorded, so it needs no parsing of the shell command that made them.
 ph_bad_unpushed() {
   local ref; ref="$(ph_remote_main)"; [ -n "$ref" ] || return 0
-  git -C "$PH_ROOT" -c core.quotepath=off log --name-only --format= "$ref..HEAD" 2>/dev/null | ph_code_only
+  git -C "$PH_ROOT" -c core.quotepath=off log --no-renames --name-only --format= "$ref..HEAD" 2>/dev/null | ph_code_only
 }
 
 # ph_dirty_code → tracked non-lead paths with uncommitted changes (worktree or index)
 ph_dirty_code() {
   if git -C "$PH_ROOT" rev-parse -q --verify HEAD >/dev/null 2>&1; then
-    git -C "$PH_ROOT" -c core.quotepath=off diff --name-only HEAD 2>/dev/null
-    git -C "$PH_ROOT" -c core.quotepath=off diff --cached --name-only 2>/dev/null
+    git -C "$PH_ROOT" -c core.quotepath=off diff --no-renames --name-only HEAD 2>/dev/null
+    git -C "$PH_ROOT" -c core.quotepath=off diff --no-renames --cached --name-only 2>/dev/null
   else
     git -C "$PH_ROOT" -c core.quotepath=off ls-files --cached 2>/dev/null
   fi | ph_code_only
