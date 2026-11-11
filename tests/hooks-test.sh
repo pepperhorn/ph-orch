@@ -22,7 +22,7 @@ echo '[{"number":5,"title":"tracked by hash","url":"https://github.com/o/r/pull/
 {"number":100,"title":"only in suggestions by url","url":"https://github.com/o/r/pull/100"}]'
 EOF
 chmod +x "$T/bin/gh"
-export PATH="$T/bin:$PATH" PH_ORCH_PR_CACHE_TTL=0
+export PATH="$T/bin:$PATH" PH_ORCH_PR_CACHE_TTL=0 PH_ORCH_AUTOUPDATE=0   # no real kit updates from the session tests
 unset PH_ORCH_GUARD
 
 # --- repo -----------------------------------------------------------------------
@@ -297,6 +297,46 @@ done
 [ "$(jq '.hooks.PostToolUseFailure // [] | length' "$FH/.codex/hooks.json")" = 0 ] && ok "install: no PostToolUseFailure for Codex" || bad "install: no PostToolUseFailure for Codex"
 [ "$(jq -r '.hooks.Stop[0].hooks[0].command' "$FH/.codex/hooks.json")" = other ] && ok "install: existing Codex hook kept first" || bad "install: existing Codex hook kept first"
 [ -L "$FH/.claude/skills/orch-sweep" ] && [ -L "$FH/.codex/skills/orch-sweep" ] && ok "install: orch-sweep linked" || bad "install: orch-sweep linked"
+
+# --- update.sh (fake origin + kit clone) ----------------------------------------
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+O="$T/kit-origin.git"; S="$T/seed"; C="$T/kitclone"; UH="$T/uhome"; mkdir -p "$UH/.codex"
+git init -q --bare -b main "$O"; git clone -q "$O" "$S" 2>/dev/null
+cp -r "$KIT/install.sh" "$KIT/update.sh" "$KIT/hooks" "$KIT/skills" "$S/"
+up_commit() { echo "$1" > "$S/$1"; git -C "$S" add -A; git -C "$S" commit -qm "$1"; git -C "$S" push -q origin main 2>/dev/null; }
+up_commit base; git clone -q "$O" "$C"
+upd() { HOME="$UH" XDG_CACHE_HOME="$UH/.cache" bash "$C/update.sh" "$@" >/dev/null 2>&1; }
+up_commit u1; upd
+[ -e "$C/u1" ] && ok "update: fast-forwards from origin" || bad "update: fast-forwards from origin"
+[ "$(readlink "$UH/.codex/skills/orch-init")" = "$C/skills/orch-init" ] && ok "update: re-runs install.sh after a change" || bad "update: re-runs install.sh after a change"
+rm -f "$UH/.cache/ph-orch/last-update-check"
+up_commit u2; PH_ORCH_AUTOUPDATE=1 upd --auto; up_commit u3; PH_ORCH_AUTOUPDATE=1 upd --auto
+[ -e "$C/u2" ] && [ ! -e "$C/u3" ] && ok "update: --auto throttled to one check per interval" || bad "update: --auto throttled to one check per interval"
+PH_ORCH_AUTOUPDATE=1 PH_ORCH_UPDATE_INTERVAL=0 upd --auto; [ -e "$C/u3" ] && ok "update: --auto runs once the interval passes" || bad "update: --auto runs once the interval passes"
+up_commit u4; PH_ORCH_AUTOUPDATE=0 PH_ORCH_UPDATE_INTERVAL=0 upd --auto
+[ ! -e "$C/u4" ] && ok "update: PH_ORCH_AUTOUPDATE=0 disables --auto" || bad "update: PH_ORCH_AUTOUPDATE=0 disables --auto"
+git -C "$C" checkout -q -b dev; upd; [ ! -e "$C/u4" ] && ok "update: skips a checkout on another branch" || bad "update: skips a checkout on another branch"
+git -C "$C" checkout -q main; echo edit >> "$C/install.sh"; upd
+[ ! -e "$C/u4" ] && ok "update: skips a checkout with local changes" || bad "update: skips a checkout with local changes"
+git -C "$C" checkout -q -- install.sh; touch "$C/.git/ph-orch-noupdate"; upd
+[ ! -e "$C/u4" ] && ok "update: .git/ph-orch-noupdate opts out" || bad "update: .git/ph-orch-noupdate opts out"
+rm "$C/.git/ph-orch-noupdate"; git -C "$C" commit -q --allow-empty -m local; upd
+[ ! -e "$C/u4" ] && [ "$(git -C "$C" log -1 --format=%s)" = local ] && ok "update: leaves diverged local commits alone" || bad "update: leaves diverged local commits alone"
+git -C "$C" reset -q --hard origin/main
+n0="$(wc -l < "$UH/.cache/ph-orch/update.log")"
+o="$(echo '{"cwd":"'"$T"'","source":"startup"}' | HOME="$UH" XDG_CACHE_HOME="$UH/.cache" PH_ORCH_AUTOUPDATE=1 PH_ORCH_UPDATE_INTERVAL=0 bash "$C/hooks/session-start.sh" 2>&1)"
+# wait until the background run logs its last line (install.sh result), i.e. it has released the lock
+for _ in $(seq 100); do tail -n +"$((n0 + 1))" "$UH/.cache/ph-orch/update.log" | grep -q 'install.sh' && break; sleep 0.1; done
+[ -e "$C/u4" ] && ok "update: SessionStart hook triggers it in the background" || bad "update: SessionStart hook triggers it in the background"
+[ -z "$o" ] && ok "update: hook prints nothing while starting it" || bad "update: hook prints nothing while starting it" "$o"
+date -d '+1 day' +%s > "$UH/.cache/ph-orch/last-update-check" 2>/dev/null || echo 99999999999 > "$UH/.cache/ph-orch/last-update-check"
+up_commit u5; PH_ORCH_AUTOUPDATE=1 upd --auto; [ -e "$C/u5" ] && ok "update: a stamp from the future is treated as stale" || bad "update: a stamp from the future is treated as stale"
+if command -v flock >/dev/null; then
+  rm -f "$UH/.cache/ph-orch/last-update-check"; up_commit u6
+  ( exec 9> "$UH/.cache/ph-orch/update.lock"; flock 9; sleep 3 ) & sleep 0.3
+  PH_ORCH_AUTOUPDATE=1 upd --auto; [ ! -e "$C/u6" ] && grep -q 'another update is running' "$UH/.cache/ph-orch/update.log" && ok "update: busy lock skips and logs" || bad "update: busy lock skips and logs"
+  wait
+fi
 
 echo "---"; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

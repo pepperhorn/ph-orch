@@ -44,7 +44,7 @@ register_all() {
   register "$1" Stop "bash '$KIT/hooks/lead-stop.sh'" 10
 }
 command -v jq >/dev/null || { echo "jq is required to register the hooks" >&2; exit 1; }
-chmod +x "$KIT"/hooks/*.sh
+chmod +x "$KIT"/hooks/*.sh "$KIT/update.sh"
 register_all "$HOME/.claude/settings.json"
 # Claude routes failed tool calls to PostToolUseFailure, so lead-post needs that event too (Codex has no such event).
 register "$HOME/.claude/settings.json" PostToolUseFailure "bash '$KIT/hooks/lead-post.sh'" 10

@@ -7,10 +7,12 @@
 input="$(cat 2>/dev/null || true)"
 cwd="$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)"
 source="$(printf '%s' "$input" | jq -r '.source // "startup"' 2>/dev/null)"
+KIT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+# Keep the kit current: throttled, detached, never blocks or fails the session (see update.sh).
+[ "$source" = "startup" ] && [ -f "$KIT/update.sh" ] && { d=(); command -v setsid >/dev/null && d=(setsid); (nohup "${d[@]}" bash "$KIT/update.sh" --auto </dev/null >/dev/null 2>&1 &); }
 cd "${cwd:-$PWD}" 2>/dev/null || exit 0
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
-KIT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 { [ "$root" = "$KIT" ] || [ -e "$root/skills/orch-init/SKILL.md" ]; } && exit 0   # the kit itself, incl. its worktrees
 [ "$root" = "$HOME" ] && exit 0
 
