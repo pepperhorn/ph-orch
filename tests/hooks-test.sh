@@ -323,10 +323,20 @@ git -C "$C" checkout -q -- install.sh; touch "$C/.git/ph-orch-noupdate"; upd
 rm "$C/.git/ph-orch-noupdate"; git -C "$C" commit -q --allow-empty -m local; upd
 [ ! -e "$C/u4" ] && [ "$(git -C "$C" log -1 --format=%s)" = local ] && ok "update: leaves diverged local commits alone" || bad "update: leaves diverged local commits alone"
 git -C "$C" reset -q --hard origin/main
-echo '{"cwd":"'"$T"'","source":"startup"}' | HOME="$UH" XDG_CACHE_HOME="$UH/.cache" PH_ORCH_AUTOUPDATE=1 PH_ORCH_UPDATE_INTERVAL=0 bash "$C/hooks/session-start.sh" >/dev/null 2>&1
-for _ in $(seq 50); do [ -e "$C/u4" ] && break; sleep 0.1; done
+n0="$(wc -l < "$UH/.cache/ph-orch/update.log")"
+o="$(echo '{"cwd":"'"$T"'","source":"startup"}' | HOME="$UH" XDG_CACHE_HOME="$UH/.cache" PH_ORCH_AUTOUPDATE=1 PH_ORCH_UPDATE_INTERVAL=0 bash "$C/hooks/session-start.sh" 2>&1)"
+# wait until the background run logs its last line (install.sh result), i.e. it has released the lock
+for _ in $(seq 100); do tail -n +"$((n0 + 1))" "$UH/.cache/ph-orch/update.log" | grep -q 'install.sh' && break; sleep 0.1; done
 [ -e "$C/u4" ] && ok "update: SessionStart hook triggers it in the background" || bad "update: SessionStart hook triggers it in the background"
-o="$(echo '{"cwd":"'"$T"'","source":"resume"}' | HOME="$UH" bash "$C/hooks/session-start.sh" 2>&1)"; [ -z "$o" ] && ok "update: hook prints nothing" || bad "update: hook prints nothing" "$o"
+[ -z "$o" ] && ok "update: hook prints nothing while starting it" || bad "update: hook prints nothing while starting it" "$o"
+date -d '+1 day' +%s > "$UH/.cache/ph-orch/last-update-check" 2>/dev/null || echo 99999999999 > "$UH/.cache/ph-orch/last-update-check"
+up_commit u5; PH_ORCH_AUTOUPDATE=1 upd --auto; [ -e "$C/u5" ] && ok "update: a stamp from the future is treated as stale" || bad "update: a stamp from the future is treated as stale"
+if command -v flock >/dev/null; then
+  rm -f "$UH/.cache/ph-orch/last-update-check"; up_commit u6
+  ( exec 9> "$UH/.cache/ph-orch/update.lock"; flock 9; sleep 3 ) & sleep 0.3
+  PH_ORCH_AUTOUPDATE=1 upd --auto; [ ! -e "$C/u6" ] && grep -q 'another update is running' "$UH/.cache/ph-orch/update.log" && ok "update: busy lock skips and logs" || bad "update: busy lock skips and logs"
+  wait
+fi
 
 echo "---"; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
