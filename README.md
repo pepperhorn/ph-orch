@@ -10,6 +10,17 @@ A kit for working with several agents in T3 Code. A **lead** (Claude Opus *or* C
 ```
 It also registers four hooks (SessionStart, PreToolUse, PostToolUse, and Stop) in `~/.claude/settings.json` and `~/.codex/hooks.json`. It's idempotent, so re-run it after pulling kit updates. Codex asks you to trust each new hook the first time it runs. See [Hooks](#hooks).
 
+## Updates
+Every machine keeps itself current. At session start (Claude or Codex) the SessionStart hook runs `update.sh --auto` in the background, at most once an hour. It fast-forwards the kit checkout from `origin` and re-runs `install.sh` if anything changed, so a merge to `main` reaches every machine on its next session. Skills are symlinks into the checkout, so a pull changes them immediately; open sessions pick up new skill text after a restart.
+
+```bash
+./update.sh            # update now
+```
+- Only fast-forwards, and only when the checkout is on the default branch with no tracked local changes. A dev checkout on a branch, with edits, or with unpushed commits is left alone.
+- Each machine needs read access to the repo (`gh auth login` then `gh auth setup-git` for a private repo).
+- New hooks need trusting again in Codex on each machine.
+- Opt out on one machine with `.git/ph-orch-noupdate`; turn off the automatic run with `PH_ORCH_AUTOUPDATE=0`; change the interval with `PH_ORCH_UPDATE_INTERVAL` (seconds). Log: `~/.cache/ph-orch/update.log`.
+
 Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-specific notes stay small: `CLAUDE.md` covers Claude, and everything shared lives in `AGENTS.md`, which both read.
 
 ## Skills
@@ -44,7 +55,7 @@ Prose rules drift, so the lead's discipline is enforced by hooks. All three are 
 
 | Hook | Event | What it does |
 |---|---|---|
-| `session-start.sh` | SessionStart | In a repo without `.ph-orch.json`: asks once whether to run `orch-init` (opt out with `.git/ph-orch-skip` or a committed `.ph-orch.skip`). In the lead's checkout: summarises ledger rows waiting on the lead and open PRs not in the ledger, and asks it to run `orch-sweep` |
+| `session-start.sh` | SessionStart | Starts the throttled background kit update (see [Updates](#updates)). In a repo without `.ph-orch.json`: asks once whether to run `orch-init` (opt out with `.git/ph-orch-skip` or a committed `.ph-orch.skip`). In the lead's checkout: summarises ledger rows waiting on the lead and open PRs not in the ledger, and asks it to run `orch-sweep` |
 | `lead-guard.sh` | PreToolUse | Denies the lead's file edits (edit tools and `apply_patch`) outside the docs, ADRs, ledger, `.ph-orch.json`, `AGENTS.md`, `CLAUDE.md`, `.gitignore`, and any `LEAD_PATHS` globs, and denies `git push` while local commits on main touch code. Code changes have to be dispatched |
 | `lead-post.sh` | PostToolUse (+ PostToolUseFailure in Claude) | After each shell or `apply_patch` call, checks git's actual state rather than parsing the command: blocks with undo steps if a local commit on main touches code, or if the call changed tracked code files (renames count both paths). After a failed call it reports the same as added context |
 | `lead-stop.sh` | Stop | Blocks the lead from ending its turn while any ledger row is waiting on it (the `Waiting on` column) or an open PR isn't in the ledger (its PR column, in the Active or Done table). Lets the turn end after `STOP_MAX_BLOCKS` (default 3) identical blocks, so it can't wedge a session |
