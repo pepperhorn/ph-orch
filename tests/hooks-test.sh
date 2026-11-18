@@ -319,6 +319,23 @@ grep -qx "plugin marketplace add $TE" "$T/codex.log" && grep -qx "plugin add tok
 o="$(HOME="$FH" PATH="$T/tebin:$PATH" PH_ORCH_TOKENECONOMIZER=1 PH_ORCH_TE_DIR="$R/src" bash "$KIT/install.sh" 2>&1)"; rc=$?
 [[ "$o" == *"isn't a git clone"* || "$o" == *"isn't a microsoft"* ]] && [ "$rc" = 0 ] && ok "install: bad TokenEconomizer dir warns, install still ok" || bad "install: bad TokenEconomizer dir warns, install still ok" "$rc $o"
 
+# Shared GBrain client: env file -> claude mcp add + Codex [mcp_servers.gbrain], once.
+cat > "$T/tebin/claude" <<FAKE
+#!/usr/bin/env bash
+echo "\$*" >> "$T/claude.log"
+[ "\$1 \$2" = "mcp get" ] && [ -e "$T/claude.mcp" ] && cat "$T/claude.mcp"
+[ "\$1 \$2" = "mcp add" ] && echo "\$*" > "$T/claude.mcp"
+exit 0
+FAKE
+mkdir -p "$FH/.config/ph-orch"; printf 'GBRAIN_URL=https://brain.example/mcp\nGBRAIN_TOKEN=gbrain_test\n' > "$FH/.config/ph-orch/gbrain.env"
+gbi() { HOME="$FH" PATH="$T/tebin:$PATH" bash "$KIT/install.sh" 2>&1; }
+: > "$T/claude.log"; o="$(gbi)"
+grep -qx "mcp add -s user -t http gbrain https://brain.example/mcp -H Authorization: Bearer gbrain_test" "$T/claude.log" && ok "gbrain: Claude connected" || bad "gbrain: Claude connected" "$(cat "$T/claude.log")"
+grep -q '^\[mcp_servers.gbrain\]' "$FH/.codex/config.toml" && grep -q 'Bearer gbrain_test' "$FH/.codex/config.toml" && ok "gbrain: Codex connected" || bad "gbrain: Codex connected" "$o"
+: > "$T/claude.log"; o="$(gbi)"
+! grep -q "mcp add" "$T/claude.log" && [ "$(grep -c '^\[mcp_servers.gbrain\]' "$FH/.codex/config.toml")" = 1 ] && ok "gbrain: idempotent" || bad "gbrain: idempotent" "$o"
+rm "$FH/.config/ph-orch/gbrain.env"
+
 # --- update.sh (fake origin + kit clone) ----------------------------------------
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 O="$T/kit-origin.git"; S="$T/seed"; C="$T/kitclone"; UH="$T/uhome"; mkdir -p "$UH/.codex"

@@ -97,4 +97,35 @@ install_tokeneconomizer() {
 }
 [ "${PH_ORCH_TOKENECONOMIZER:-1}" = 0 ] || install_tokeneconomizer
 
+# Shared GBrain: connect Claude and Codex to the brain server on the tailnet (see share-gbrain.sh, run on the brain host).
+# Reads GBRAIN_URL and GBRAIN_TOKEN from ~/.config/ph-orch/gbrain.env (mode 600, never committed). No file: nothing to do.
+# To change the URL or token, rewrite the env file, then remove the gbrain MCP entries (`claude mcp remove -s user gbrain`,
+# the [mcp_servers.gbrain] table in ~/.codex/config.toml) and re-run install.sh.
+install_gbrain_client() {
+  local env="${PH_ORCH_GBRAIN_ENV:-$HOME/.config/ph-orch/gbrain.env}" GBRAIN_URL="" GBRAIN_TOKEN=""
+  [ -f "$env" ] || return 0
+  # shellcheck disable=SC1090
+  . "$env"
+  { [ -n "$GBRAIN_URL" ] && [ -n "$GBRAIN_TOKEN" ]; } || { echo "GBrain: $env needs GBRAIN_URL and GBRAIN_TOKEN, skipped" >&2; return 0; }
+  if command -v claude >/dev/null; then
+    if claude mcp get gbrain </dev/null 2>/dev/null | grep -qF "$GBRAIN_URL"; then
+      echo "GBrain already connected for Claude"
+    elif claude mcp add -s user -t http gbrain "$GBRAIN_URL" -H "Authorization: Bearer $GBRAIN_TOKEN" </dev/null >/dev/null; then
+      echo "connected Claude to GBrain at $GBRAIN_URL"
+    else echo "GBrain: claude mcp add failed (an existing 'gbrain' MCP entry? remove it and re-run)" >&2; fi
+  fi
+  if command -v codex >/dev/null || [ -d "$HOME/.codex" ]; then
+    local cfg="$HOME/.codex/config.toml"
+    mkdir -p "$HOME/.codex"; touch "$cfg"
+    if grep -q '^\[mcp_servers\.gbrain\]' "$cfg"; then
+      echo "GBrain already configured for Codex"
+    else
+      cp "$cfg" "$cfg.bak.$(date +%Y%m%d%H%M%S)"
+      printf '\n[mcp_servers.gbrain]\nurl = "%s"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$GBRAIN_URL" "$GBRAIN_TOKEN" >> "$cfg"
+      chmod 600 "$cfg"; echo "connected Codex to GBrain at $GBRAIN_URL"
+    fi
+  fi
+}
+install_gbrain_client
+
 exit $fail

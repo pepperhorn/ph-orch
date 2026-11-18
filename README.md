@@ -25,6 +25,15 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
 `install.sh` also installs [TokenEconomizer](https://github.com/microsoft/TokenEconomizer) (Microsoft Research: per-repo micro-skills, tool pruning, failure-loop guard) as a user-scope Claude Code and Codex plugin, so it runs in every repo on the machine. It clones to `~/TokenEconomizer` (override with `PH_ORCH_TE_DIR`) and pulls it on each install. Needs Python 3.10+. Problems only warn, they never fail the kit install. Skip it with `PH_ORCH_TOKENECONOMIZER=0`.
 - Codex asks you to trust its hooks once. In Claude, run `/tokeneconomizer:toolprune refresh-catalog` once per machine.
 
+## Shared GBrain
+One brain serves every box. make-1 runs `gbrain serve --http` as the systemd user service `gbrain-http` (bound to `127.0.0.1:3131`), and `tailscale serve` exposes it tailnet-only at `https://make-1.piranha-bitterling.ts.net:8448/mcp`. The brain's pages still sync to the private repo `pepperhorn/personal-brain`.
+
+To add a box, run this on make-1:
+```bash
+./share-gbrain.sh user@host      # mints a read+write token, writes ~/.config/ph-orch/gbrain.env there, runs install.sh
+```
+`install.sh` then registers the `gbrain` MCP server for Claude (user scope) and Codex (`[mcp_servers.gbrain]`). A box without that env file is left alone. Revoke a box with `gbrain auth revoke ph-orch-<host>`.
+
 Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-specific notes stay small: `CLAUDE.md` covers Claude, and everything shared lives in `AGENTS.md`, which both read.
 
 ## Skills
