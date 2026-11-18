@@ -23,6 +23,7 @@ echo '[{"number":5,"title":"tracked by hash","url":"https://github.com/o/r/pull/
 EOF
 chmod +x "$T/bin/gh"
 export PATH="$T/bin:$PATH" PH_ORCH_PR_CACHE_TTL=0 PH_ORCH_AUTOUPDATE=0   # no real kit updates from the session tests
+export PH_ORCH_TOKENECONOMIZER=0   # install.sh tests use a fake TokenEconomizer below
 unset PH_ORCH_GUARD
 
 # --- repo -----------------------------------------------------------------------
@@ -277,6 +278,13 @@ ss() { printf '%s' "$(j --arg c "$1" --arg s "$2" '{cwd:$c,source:$s}')" | bash 
 o="$(ss "$R" startup)"; m="$(printf '%s' "$o" | jq -r '.hookSpecificOutput.additionalContext // empty')"
 if [[ "$m" == *"3 ledger item(s) need you"* && "$m" == *"4 open PR(s) not in the ledger (#9, #12, #99, #100)"* && "$m" == *orch-sweep* ]]; then ok "session: lead status summary"; else bad "session: lead status summary" "$o"; fi
 o="$(ss "$R" resume)"; [ -n "$o" ] && ok "session: resume also reports" || bad "session: resume also reports" "$o"
+[[ "$m" == *"set up with kit unknown"*"orch-init"* ]] && ok "session: old kitVersion offers upgrade" || bad "session: old kitVersion offers upgrade" "$m"
+[[ "$(ss "$R" resume)" != *"set up with kit"* ]] && ok "session: upgrade offer only on startup" || bad "session: upgrade offer only on startup"
+KV="$(cat "$KIT/VERSION")"
+echo "$KV" > "$R/.git/ph-orch-upgrade-skip"
+[[ "$(ss "$R" startup)" != *"set up with kit"* ]] && ok "session: upgrade-skip silences this version" || bad "session: upgrade-skip silences this version"
+rm "$R/.git/ph-orch-upgrade-skip"; jq --arg v "$KV" '.kitVersion=$v' .ph-orch.json > .p && mv .p .ph-orch.json
+o="$(ss "$R" startup)"; [[ "$o" != *"set up with kit"* && "$o" == *orch-sweep* ]] && ok "session: current kitVersion no upgrade offer" || bad "session: current kitVersion no upgrade offer" "$o"
 o="$(ss "$R" compact)"; [ -z "$o" ] && ok "session: compact silent" || bad "session: compact silent" "$o"
 o="$(ss "$T/wt" startup)"; [ -z "$o" ] && ok "session: worktree silent" || bad "session: worktree silent" "$o"
 o="$(ss "$U" startup)"; [[ "$o" == *"no .ph-orch.json"* ]] && ok "session: unconfigured repo offers orch-init" || bad "session: unconfigured repo offers orch-init" "$o"
@@ -297,6 +305,19 @@ done
 [ "$(jq '.hooks.PostToolUseFailure // [] | length' "$FH/.codex/hooks.json")" = 0 ] && ok "install: no PostToolUseFailure for Codex" || bad "install: no PostToolUseFailure for Codex"
 [ "$(jq -r '.hooks.Stop[0].hooks[0].command' "$FH/.codex/hooks.json")" = other ] && ok "install: existing Codex hook kept first" || bad "install: existing Codex hook kept first"
 [ -L "$FH/.claude/skills/orch-sweep" ] && [ -L "$FH/.codex/skills/orch-sweep" ] && ok "install: orch-sweep linked" || bad "install: orch-sweep linked"
+
+# TokenEconomizer: fake clone + fake claude/codex that log their calls.
+TE="$T/te"; git init -q "$TE"; git -C "$TE" commit -q --allow-empty -m init; git -C "$TE" remote add origin https://github.com/microsoft/TokenEconomizer.git
+mkdir -p "$T/tebin"
+for a in claude codex; do printf '#!/usr/bin/env bash\necho "$*" >> "%s/%s.log"\n[ "$*" = "plugin list" ] && [ -e "%s/%s.installed" ] && echo "tokeneconomizer@tokeneconomizer installed"\n[ "$*" = "plugin install tokeneconomizer@tokeneconomizer" ] || [ "$*" = "plugin add tokeneconomizer@tokeneconomizer" ] && touch "%s/%s.installed"\nexit 0\n' "$T" "$a" "$T" "$a" "$T" "$a" > "$T/tebin/$a"; chmod +x "$T/tebin/$a"; done
+tei() { HOME="$FH" PATH="$T/tebin:$PATH" PH_ORCH_TOKENECONOMIZER=1 PH_ORCH_TE_DIR="$TE" bash "$KIT/install.sh" 2>&1; }
+o="$(tei)"
+grep -qx "plugin marketplace add $TE" "$T/claude.log" && grep -qx "plugin install tokeneconomizer@tokeneconomizer" "$T/claude.log" && ok "install: TokenEconomizer for Claude" || bad "install: TokenEconomizer for Claude" "$o"
+grep -qx "plugin marketplace add $TE" "$T/codex.log" && grep -qx "plugin add tokeneconomizer@tokeneconomizer" "$T/codex.log" && ok "install: TokenEconomizer for Codex" || bad "install: TokenEconomizer for Codex" "$o"
+: > "$T/claude.log"; : > "$T/codex.log"; o="$(tei)"
+! grep -q "install\|plugin add" "$T/claude.log" "$T/codex.log" && ok "install: TokenEconomizer idempotent" || bad "install: TokenEconomizer idempotent" "$(cat "$T/claude.log" "$T/codex.log")"
+o="$(HOME="$FH" PATH="$T/tebin:$PATH" PH_ORCH_TOKENECONOMIZER=1 PH_ORCH_TE_DIR="$R/src" bash "$KIT/install.sh" 2>&1)"; rc=$?
+[[ "$o" == *"isn't a git clone"* || "$o" == *"isn't a microsoft"* ]] && [ "$rc" = 0 ] && ok "install: bad TokenEconomizer dir warns, install still ok" || bad "install: bad TokenEconomizer dir warns, install still ok" "$rc $o"
 
 # --- update.sh (fake origin + kit clone) ----------------------------------------
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
