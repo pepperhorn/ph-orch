@@ -21,6 +21,10 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
 - New hooks need trusting again in Codex on each machine.
 - Opt out on one machine with `.git/ph-orch-noupdate`; turn off the automatic run with `PH_ORCH_AUTOUPDATE=0`; change the interval with `PH_ORCH_UPDATE_INTERVAL` (seconds). Log: `~/.cache/ph-orch/update.log`.
 
+## TokenEconomizer
+`install.sh` also installs [TokenEconomizer](https://github.com/microsoft/TokenEconomizer) (Microsoft Research: per-repo micro-skills, tool pruning, failure-loop guard) as a user-scope Claude Code and Codex plugin, so it runs in every repo on the machine. It clones to `~/TokenEconomizer` (override with `PH_ORCH_TE_DIR`) and pulls it on each install. Needs Python 3.10+. Problems only warn, they never fail the kit install. Skip it with `PH_ORCH_TOKENECONOMIZER=0`.
+- Codex asks you to trust its hooks once. In Claude, run `/tokeneconomizer:toolprune refresh-catalog` once per machine.
+
 Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-specific notes stay small: `CLAUDE.md` covers Claude, and everything shared lives in `AGENTS.md`, which both read.
 
 ## Skills
@@ -55,7 +59,7 @@ Prose rules drift, so the lead's discipline is enforced by hooks. All three are 
 
 | Hook | Event | What it does |
 |---|---|---|
-| `session-start.sh` | SessionStart | Starts the throttled background kit update (see [Updates](#updates)). In a repo without `.ph-orch.json`: asks once whether to run `orch-init` (opt out with `.git/ph-orch-skip` or a committed `.ph-orch.skip`). In the lead's checkout: summarises ledger rows waiting on the lead and open PRs not in the ledger, and asks it to run `orch-sweep` |
+| `session-start.sh` | SessionStart | Starts the throttled background kit update (see [Updates](#updates)). In a repo without `.ph-orch.json`: asks once whether to run `orch-init` (opt out with `.git/ph-orch-skip` or a committed `.ph-orch.skip`). In the lead's checkout, on a new thread: if `.ph-orch.json`'s `kitVersion` is older than the kit's `VERSION`, asks whether to run `orch-init` to upgrade (declining "skip this version" writes `.git/ph-orch-upgrade-skip`). Also summarises ledger rows waiting on the lead and open PRs not in the ledger, and asks it to run `orch-sweep` |
 | `lead-guard.sh` | PreToolUse | Denies the lead's file edits (edit tools and `apply_patch`) outside the docs, ADRs, ledger, `.ph-orch.json`, `AGENTS.md`, `CLAUDE.md`, `.gitignore`, and any `LEAD_PATHS` globs, and denies `git push` while local commits on main touch code. Code changes have to be dispatched |
 | `lead-post.sh` | PostToolUse (+ PostToolUseFailure in Claude) | After each shell or `apply_patch` call, checks git's actual state rather than parsing the command: blocks with undo steps if a local commit on main touches code, or if the call changed tracked code files (renames count both paths). After a failed call it reports the same as added context |
 | `lead-stop.sh` | Stop | Blocks the lead from ending its turn while any ledger row is waiting on it (the `Waiting on` column) or an open PR isn't in the ledger (its PR column, in the Active or Done table). Lets the turn end after `STOP_MAX_BLOCKS` (default 3) identical blocks, so it can't wedge a session |

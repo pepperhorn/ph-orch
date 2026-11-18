@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Symlink ph-orch skills into Claude Code and Codex (the same files serve both),
 # and register the hooks: SessionStart (orch-init offer / lead status), PreToolUse (lead guard), PostToolUse (lead post-check),
-# and Stop (outstanding lead work).
+# and Stop (outstanding lead work). Also installs the TokenEconomizer plugin for both (see below).
 # Refuses to replace a real (non-symlink) directory; pass --backup to move it aside first.
 set -euo pipefail
 KIT="$(cd "$(dirname "$0")" && pwd)"
@@ -52,4 +52,49 @@ if [ -d "$HOME/.codex" ]; then
   register_all "$HOME/.codex/hooks.json"
   echo "Codex: approve the new ph-orch hooks when Codex asks you to trust them."
 fi
+
+# TokenEconomizer (microsoft/TokenEconomizer): per-repo micro-skills, tool pruning, and a failure-loop guard.
+# Cloned to PH_ORCH_TE_DIR (default ~/TokenEconomizer) and installed as a Claude Code and Codex plugin from that clone.
+# Optional: problems here print a warning and never fail the kit install. Skip it with PH_ORCH_TOKENECONOMIZER=0.
+te_warn() { echo "TokenEconomizer: $*" >&2; }
+install_tokeneconomizer() {
+  local dir="${PH_ORCH_TE_DIR:-$HOME/TokenEconomizer}" url="https://github.com/microsoft/TokenEconomizer.git"
+  local id="tokeneconomizer@tokeneconomizer" to=() before="" after=""
+  command -v timeout >/dev/null && to=(timeout 120)
+  python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null \
+    || { te_warn "needs Python 3.10+ on PATH, skipped"; return 0; }
+  if [ -d "$dir/.git" ]; then
+    git -C "$dir" remote get-url origin 2>/dev/null | grep -qi 'microsoft/TokenEconomizer' \
+      || { te_warn "$dir isn't a microsoft/TokenEconomizer clone, skipped"; return 0; }
+    before="$(git -C "$dir" rev-parse HEAD)"
+    GIT_TERMINAL_PROMPT=0 "${to[@]}" git -C "$dir" pull -q --ff-only </dev/null 2>/dev/null || te_warn "git pull in $dir failed, using the current checkout"
+  elif [ -e "$dir" ]; then
+    te_warn "$dir exists but isn't a git clone, skipped"; return 0
+  else
+    GIT_TERMINAL_PROMPT=0 "${to[@]}" git clone -q "$url" "$dir" </dev/null || { te_warn "git clone failed, skipped"; return 0; }
+    echo "cloned TokenEconomizer to $dir"
+  fi
+  after="$(git -C "$dir" rev-parse HEAD)"
+  if command -v claude >/dev/null; then
+    claude plugin marketplace list 2>/dev/null | grep -q tokeneconomizer \
+      || claude plugin marketplace add "$dir" </dev/null >/dev/null || te_warn "claude plugin marketplace add failed"
+    if claude plugin list 2>/dev/null | grep -q "$id"; then
+      echo "TokenEconomizer already installed for Claude"
+    elif claude plugin install "$id" </dev/null >/dev/null; then
+      echo "installed TokenEconomizer for Claude (run /tokeneconomizer:toolprune refresh-catalog once in a session)"
+    else te_warn "claude plugin install failed"; fi
+  fi
+  if command -v codex >/dev/null; then
+    codex plugin marketplace list 2>/dev/null | grep -q tokeneconomizer \
+      || codex plugin marketplace add "$dir" </dev/null >/dev/null || te_warn "codex plugin marketplace add failed"
+    # Codex copies the plugin into its cache, so it needs `plugin add` again after every pull.
+    if [ "$before" = "$after" ] && codex plugin list 2>/dev/null | grep "$id" | grep -q installed; then
+      echo "TokenEconomizer already installed for Codex"
+    elif codex plugin add "$id" </dev/null >/dev/null; then
+      echo "installed TokenEconomizer for Codex (approve its hooks when Codex asks)"
+    else te_warn "codex plugin add failed"; fi
+  fi
+}
+[ "${PH_ORCH_TOKENECONOMIZER:-1}" = 0 ] || install_tokeneconomizer
+
 exit $fail

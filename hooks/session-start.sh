@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SessionStart hook (Claude Code + Codex). Never fails the session.
 # - Configured repo, lead's main checkout: if ledger items need the lead or open PRs aren't in
-#   the ledger, tell the agent to run orch-sweep. Silent otherwise.
+#   the ledger, tell the agent to run orch-sweep. On a new thread, if .ph-orch.json's kitVersion
+#   differs from the kit's VERSION, tell the agent to offer an orch-init upgrade. Silent otherwise.
 # - Unconfigured git repo: tell the agent to offer orch-init (startup only).
 #   Opt a repo out with `.ph-orch.skip` at the root (committed) or `.git/ph-orch-skip` (local only).
 input="$(cat 2>/dev/null || true)"
@@ -21,9 +22,19 @@ if [ -e "$root/.ph-orch.json" ]; then
   . "$KIT/hooks/lib.sh" 2>/dev/null || exit 0
   PH_INPUT="$input"
   ph_lead_context || exit 0
+  # New thread: offer an orch-init upgrade when the repo was set up with an older kit (once per kit version if declined).
+  upgrade=""
+  kitv="$(cat "$KIT/VERSION" 2>/dev/null)"; repov="$(jq -r '.kitVersion // "unknown"' "$root/.ph-orch.json" 2>/dev/null)"
+  if [ "$source" = "startup" ] && [ -n "$kitv" ] && [ "$repov" != "$kitv" ] \
+     && ! grep -qx "$kitv" "$common/ph-orch-upgrade-skip" 2>/dev/null; then
+    upgrade="ph-orch: this repo was set up with kit ${repov}, and the installed kit is ${kitv}. Before starting other work, ask the user once whether to run the orch-init skill to upgrade it. If they say no or not now, carry on. If they say skip this version, append ${kitv} as a line to \`$common/ph-orch-upgrade-skip\` (local, not committed) so it isn't offered again until the next kit version."
+  fi
   items="$(ph_ledger_needs_lead)"
   prs="$(ph_untracked_prs | cut -f1)"
-  [ -z "$items" ] && [ -z "$prs" ] && exit 0
+  if [ -z "$items" ] && [ -z "$prs" ]; then
+    [ -n "$upgrade" ] && jq -n --arg m "$upgrade" '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$m}}'
+    exit 0
+  fi
   parts=()
   if [ -n "$items" ]; then
     parts+=("$(printf '%s\n' "$items" | grep -c .) ledger item(s) need you ($(printf '%s\n' "$items" | paste -sd';' | sed 's/;/; /g'))")
@@ -32,6 +43,7 @@ if [ -e "$root/.ph-orch.json" ]; then
     parts+=("$(printf '%s\n' "$prs" | grep -c .) open PR(s) not in the ledger ($(printf '%s\n' "$prs" | paste -sd',' | sed 's/,/, /g'))")
   fi
   msg="ph-orch lead: $(printf '%s; ' "${parts[@]}" | sed 's/; $//'). Run the orch-sweep skill before other work unless the user's request says otherwise."
+  [ -n "$upgrade" ] && msg="$upgrade"$'\n'"$msg"
   jq -n --arg m "$msg" '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$m}}'
   exit 0
 fi
