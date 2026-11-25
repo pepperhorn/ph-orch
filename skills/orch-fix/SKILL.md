@@ -16,14 +16,14 @@ You're in your own worktree, on `orch/K-<slug>` or its `-rN` replacement. The PR
 ## Merge conflicts
 1. `git fetch <REMOTE> && git merge --no-ff --no-commit <REMOTE>/<MAIN>`. Merge, don't rebase a pushed branch. Then check the state: "Already up to date" means there's nothing to merge, so say so and hand back. A clean merge leaves `MERGE_HEAD` with no conflicts, so go straight to step 4. Any other error: stop and write `Blocked: …`.
 2. List the conflicts: `git diff --name-only --diff-filter=U`. If any conflicted file is outside your files, run `git merge --abort` and write `Blocked: …`.
-3. Resolve each file with minimal edits. Keep both sides when that's safe. Otherwise keep the variant that compiles and preserves public behavior. Never hand-edit a lockfile. If a manifest you resolved (package.json, Cargo.toml, pyproject.toml, go.mod, …) changed relative to either side, regenerate its lockfile with the package manager even if the lockfile didn't conflict, and check it with the frozen install (`pnpm install --frozen-lockfile`, `npm ci`, `cargo build --locked`, …). If that lockfile isn't yours, `git merge --abort` and write `Blocked: …`.
+3. Resolve each file with minimal edits. Keep both sides when that's safe. Otherwise keep the variant that compiles and preserves public behavior. Never hand-edit a lockfile. If the merge touched a lockfile or its manifest (package.json, Cargo.toml, pyproject.toml, go.mod, …) on either side, conflicted or auto-merged, regenerate the lockfile with the package manager and check it with the frozen install (`npm ci`, `pnpm install --frozen-lockfile`, `cargo build --locked`, …). If that lockfile isn't yours, `git merge --abort` and write `Blocked: …`.
 4. `git add` each file you resolved and reviewed. Then check that nothing is left: `git ls-files -u` prints nothing, and `git diff --cached --check` reports no conflict markers.
 5. Run the whole **Verify with** block. Commit (`git commit --no-edit`) only once it passes.
 
 ## Hand back
 1. Update the return handoff with the root error or conflicted files, the fixes in order, key resolution choices, and the verify output. Commit it **before** the final push, so the SHA you report contains it.
 2. `git push <REMOTE> HEAD:orch/K-<slug>`, then reply on the PR with the same summary.
-3. Read `gh pr checks <n>` once for the pushed SHA. Don't wait for pending checks. The lead watches CI. "no checks reported" means `pending` if the repo has CI workflows (`.github/workflows/` or other configured checks), and `no CI` otherwise.
+3. Read `gh pr checks <n>` once for the pushed SHA. Don't wait for pending checks. The lead watches CI. "no checks reported" means `pending` if a workflow or external check runs on pull requests against this base (for GitHub Actions, a `pull_request` or `pull_request_target` trigger whose branch and path filters match this PR), and `no CI` otherwise.
 
 Final message: outcome, the pushed head SHA (`git rev-parse HEAD`), and the check status at that SHA: passed, failed, pending, or no CI.
 
