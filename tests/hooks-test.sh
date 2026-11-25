@@ -89,6 +89,9 @@ expect_deny  "guard: relative Write src denied" "$(j --arg c "$R" '{cwd:$c,tool_
 expect_allow "guard: Edit docs allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:($c+"/docs/specs/0001-x.md")}}')"
 expect_allow "guard: Edit ledger allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:($c+"/docs/wip/LEDGER.md")}}')"
 expect_allow "guard: AGENTS.md allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/AGENTS.md")}}')"
+expect_allow "guard: kit agent file allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/.claude/agents/orch-reviewer.md")}}')"
+expect_deny  "guard: other agent file denied" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/.claude/agents/custom.md")}}')"
+expect_deny  "guard: other orch- agent file denied" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/.claude/agents/orch-custom.md")}}')"
 expect_allow "guard: LEAD_PATHS glob allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/scripts/ci/x.sh")}}')"
 expect_deny  "guard: ../ escape back into src denied" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/docs/../src/a.js")}}')"
 expect_allow "guard: outside root allowed" "$(j --arg c "$R" --arg o "$T/scratch/n.md" '{cwd:$c,tool_name:"Write",tool_input:{file_path:$o}}')"
@@ -304,7 +307,7 @@ done
 [ "$(jq '[.hooks.PostToolUseFailure[]?.hooks[].command | select(test("lead-post"))] | length' "$FH/.claude/settings.json")" = 1 ] && ok "install: Claude PostToolUseFailure once" || bad "install: Claude PostToolUseFailure once"
 [ "$(jq '.hooks.PostToolUseFailure // [] | length' "$FH/.codex/hooks.json")" = 0 ] && ok "install: no PostToolUseFailure for Codex" || bad "install: no PostToolUseFailure for Codex"
 [ "$(jq -r '.hooks.Stop[0].hooks[0].command' "$FH/.codex/hooks.json")" = other ] && ok "install: existing Codex hook kept first" || bad "install: existing Codex hook kept first"
-[ -L "$FH/.claude/skills/orch-sweep" ] && [ -L "$FH/.codex/skills/orch-sweep" ] && ok "install: orch-sweep linked" || bad "install: orch-sweep linked"
+for s in orch-sweep orch-review orch-deslop orch-fix; do [ -L "$FH/.claude/skills/$s" ] && [ -L "$FH/.codex/skills/$s" ] && ok "install: $s linked" || bad "install: $s linked"; done
 
 # TokenEconomizer: fake clone + fake claude/codex that log their calls.
 TE="$T/te"; git init -q "$TE"; git -C "$TE" commit -q --allow-empty -m init; git -C "$TE" remote add origin https://github.com/microsoft/TokenEconomizer.git

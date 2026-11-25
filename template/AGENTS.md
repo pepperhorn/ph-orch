@@ -1,4 +1,4 @@
-<!-- ph-orch:begin v4 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
+<!-- ph-orch:begin v5 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
 # Agent Operating Manual
 
 Every agent working in this repo (Claude, Codex, or anything else) reads this first.
@@ -27,7 +27,7 @@ Any capable model can hold any role. Which one you are depends on where you're r
 
 - **Lead** (Claude Opus or Codex, in the **main checkout**): talks with the human, writes specs and plans, records decisions, dispatches work, runs reviews, merges PRs, and owns the ledger and the GBrain write-back. It never writes code on the main checkout. Its playbooks are the `orch-dispatch` and `orch-sweep` skills.
 - **Implementer** (in its **own worktree**): carries out one plan task within its declared scope, opens a PR, and hands back.
-- **Reviewer** (the **other model family** from the implementer): reviews the PR against the spec, the plan, and the acceptance criteria. It never edits code.
+- **Reviewer** (the **other model family** from the implementer): reviews the PR against the spec, the plan, and the acceptance criteria. It never edits code. It follows the `orch-review` skill.
 
 ### What the lead does inline, and what it dispatches
 
@@ -104,6 +104,7 @@ Related words: **"park"** means write a handoff addressed to `future` and set th
 - [ ] Acceptance criteria in the handoff are met
 - [ ] Verification commands pass: `{{VERIFY_CMD}}`
 - [ ] Only the files you own were changed (`git diff --stat {{MAIN_BRANCH}}...HEAD`)
+- [ ] `orch-deslop` run on the diff and your prose, and verify re-run after it
 - [ ] Return handoff written and committed on your branch
 - [ ] Branch pushed and draft PR opened; its body links the handoffs and pastes the verification output
 - [ ] No unrecorded decisions: anything non-obvious goes in the return handoff's "Decisions made" section

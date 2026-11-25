@@ -60,13 +60,15 @@ Each row has `_PROVIDER`, `_MODEL`, and `_OPTIONS` (inline JSON). Show the propo
 
 ## 3. Write files
 
-1. Write or update `.ph-orch.json` (flat key → value; add `"kitVersion": "v4"`). On upgrade, add any missing new keys with their defaults so the rendered `AGENTS.md` and the hooks see them.
+1. Write or update `.ph-orch.json` (flat key → value; add `"kitVersion": "v5"`). On upgrade, add any missing new keys with their defaults so the rendered `AGENTS.md` and the hooks see them.
 2. **New files**: render them from `$KIT/template/` by replacing every `{{KEY}}` with its value. Rendered paths follow the config: decision templates go to `DECISIONS/`, the ledger to `LEDGER`. Never overwrite an existing `_TEMPLATE.md`, `LEDGER.md`, or ADR without asking.
 3. **`AGENTS.md` / `CLAUDE.md`**: render the template block, then:
    - If the file has no `ph-orch:begin` marker, insert the block at the **top** and keep the existing content below it.
    - If it has a marker, replace only the content between the markers. Your values come from `.ph-orch.json`, so nothing is lost.
    - If `CLAUDE.md` already imports `@AGENTS.md` outside the block, remove the import from the block so it appears exactly once.
-4. `.claude/agents/orch-*.md`: copy them unless they already exist.
+4. `.claude/agents/orch-*.md`: copy any that don't exist. On upgrade, compare each existing file with the kit's current template:
+   - If it matches any earlier kit version of that template (`git -C "$KIT" log --format=%H -- template/.claude/agents/<file>`, then `git -C "$KIT" show <sha>:template/.claude/agents/<file>`), replace it with the current one.
+   - If it was customised, show the user `diff` against the current template and ask. Merge the kit's changes into their version only with their OK.
 4a. **Ledger upgrade** (from v2): if the existing ledger's Active table has no `Waiting on` column, show the user the change and, with their OK, add it right after `Status` (header, separator, and an extra cell in every row). Fill it for each Active row: `child <taskId>` or `review <taskId>` if a task is in flight, `ci` if you're watching checks, `human: <why>` if it waits on them, otherwise `lead: <next action>`. Add the `Waiting on` and `Type` legend lines from the template under the Status line. If there's no `## Suggestions` section, add it (with `Last health scan: never`) above `## Log`.
 5. `.gitignore`: make sure worktree folders the project might create (e.g. `.worktrees/`) are ignored, without duplicating lines.
 6. **Remote**: `gh auth status` must pass. If `REMOTE` uses SSH and `git ls-remote` fails, offer to run `gh auth setup-git` and switch the remote to HTTPS.

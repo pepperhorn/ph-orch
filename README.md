@@ -43,6 +43,11 @@ Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-sp
 | `orch-dispatch NNNN` | lead | Handoffs → commit → `delegate_task` per task → draft PRs → cross-model PR review rounds → merge → GBrain write-back |
 | `orch-sweep` | lead | Finds and acts on outstanding work: ledger rows waiting on the lead, open PRs not in the ledger (adopt → review → merge), and small issues or follow-ups (quick lane) |
 | `handoff` | anyone | Auto-triggers on "hand over" / "handoff to" / "park this" and writes a handoff doc |
+| `orch-review` | reviewer | The review rubric: correctness, breakage, security, devex and feature leaks, then maintainability. Audits before reading the PR discussion, calibrates severity, posts one `--comment` review with a `Verdict:` line |
+| `orch-deslop` | implementer | Before pushing: strips AI slop from the code diff and from the PR body, handoff and commit messages, then re-runs verify |
+| `orch-fix` | implementer | Fix rounds: failing PR checks (first actionable error, smallest fix, repeat) and merge conflicts (merge main, regenerate lockfiles, verify) |
+
+`orch-review`, `orch-deslop` and `orch-fix` are adapted from [pstack-claude](https://github.com/michael-denyer/pstack-claude) (MIT). Upstream licenses are in [`licenses/`](licenses/).
 
 ## What a project gets
 ```
@@ -69,7 +74,7 @@ Prose rules drift, so the lead's discipline is enforced by hooks. All three are 
 | Hook | Event | What it does |
 |---|---|---|
 | `session-start.sh` | SessionStart | Starts the throttled background kit update (see [Updates](#updates)). In a repo without `.ph-orch.json`: asks once whether to run `orch-init` (opt out with `.git/ph-orch-skip` or a committed `.ph-orch.skip`). In the lead's checkout, on a new thread: if `.ph-orch.json`'s `kitVersion` is older than the kit's `VERSION`, asks whether to run `orch-init` to upgrade (declining "skip this version" writes `.git/ph-orch-upgrade-skip`). Also summarises ledger rows waiting on the lead and open PRs not in the ledger, and asks it to run `orch-sweep` |
-| `lead-guard.sh` | PreToolUse | Denies the lead's file edits (edit tools and `apply_patch`) outside the docs, ADRs, ledger, `.ph-orch.json`, `AGENTS.md`, `CLAUDE.md`, `.gitignore`, and any `LEAD_PATHS` globs, and denies `git push` while local commits on main touch code. Code changes have to be dispatched |
+| `lead-guard.sh` | PreToolUse | Denies the lead's file edits (edit tools and `apply_patch`) outside the docs, ADRs, ledger, `.ph-orch.json`, `AGENTS.md`, `CLAUDE.md`, `.claude/agents/orch-{implementer,reviewer}.md`, `.gitignore`, and any `LEAD_PATHS` globs, and denies `git push` while local commits on main touch code. Code changes have to be dispatched |
 | `lead-post.sh` | PostToolUse (+ PostToolUseFailure in Claude) | After each shell or `apply_patch` call, checks git's actual state rather than parsing the command: blocks with undo steps if a local commit on main touches code, or if the call changed tracked code files (renames count both paths). After a failed call it reports the same as added context |
 | `lead-stop.sh` | Stop | Blocks the lead from ending its turn while any ledger row is waiting on it (the `Waiting on` column) or an open PR isn't in the ledger (its PR column, in the Active or Done table). Lets the turn end after `STOP_MAX_BLOCKS` (default 3) identical blocks, so it can't wedge a session |
 

@@ -51,6 +51,7 @@ Brief (keep it short, because the handoff doc is the source of truth):
 You are an implementer. Read AGENTS.md, then <handoff path>, and follow it exactly.
 Branch: if `git branch --show-current` is not orch/K-<slug>, run `git switch -c orch/K-<slug>`.
 Fill in "Receiver ack" first, then implement only within "Files you own".
+Once Verify with passes, run the `orch-deslop` skill (`~/.claude/skills/orch-deslop/SKILL.md`, or the same path under `~/.codex/skills`). Apply its prose rules to the return handoff and PR body.
 When done: commit a return handoff …--<you>-to-lead.md, then
   git push -u <REMOTE> orch/K-<slug>
   gh pr create --draft --base <MAIN> --head orch/K-<slug> --title "K: <title>" --body "<links to spec, plan, both handoffs; verification output>"
@@ -87,10 +88,9 @@ Each review round is a **new** `delegate_task`:
 
 Brief:
 ```
-You are a reviewer. Do not edit files. In this worktree: `git fetch <REMOTE> && git switch --detach <REMOTE>/orch/K-<slug>`.
-Review PR <url> against <spec>, <plan task>, <dispatch handoff>, <return handoff>. Run the verify commands.
-Post one review: `gh pr review <n> --comment --body-file <tmpfile>`. The body's first line is `Verdict: approve` or `Verdict: changes-requested`, followed by findings ranked by severity with file:line, the problem, and the fix. End with a `Suggestions (non-blocking)` section: up to 3 improvements beyond this PR's scope (efficiency, simplification, better library or pattern, risk), each with file:line evidence. Omit the section if you have none. Don't pad it.
-(The shared GitHub account can't approve or request changes on its own PRs, so always use --comment.)
+You are a reviewer. Do not edit files. In this worktree: `git fetch <REMOTE> orch/K-<slug> && git switch --detach <sha>`, then check `git rev-parse HEAD` is <sha>.
+Read the `orch-review` skill (`~/.claude/skills/orch-review/SKILL.md`, or the same path under `~/.codex/skills`) and follow it.
+Review PR <url> at head <sha> against <spec>, <plan task>, <dispatch handoff>, <return handoff>.
 Prior rounds: <all earlier findings, the implementer's responses, and anything unresolved>. Don't raise again anything already resolved.
 Final message: the verdict, the review URL, and the head SHA you reviewed.
 ```
@@ -98,13 +98,13 @@ Set Waiting on to `review <taskId>`. When it returns, record the reviewed head S
 Don't use `t3_thread_send` on a childThreadId to continue a review. Each round is a fresh `delegate_task` with its full history included.
 
 - **Approve**: set the ledger to `ready`, Waiting on `lead: merge`, commit, and go to F in the same turn. If AGENTS.md §5a doesn't allow merging without asking, set Waiting on to `human: approve merge` and ask.
-- **Changes requested**: set the ledger to `changes-requested`, Waiting on `child <taskId>` once the implementer is resumed. **Resume the implementer** (see D, "Resuming an implementer") with: "Address the review on PR <url> (`gh pr view <n> --comments`). Push to the same branch, update your return handoff, and reply on the PR with what changed."  Then review again in a new round. After 3 rounds, escalate to the human.
+- **Changes requested**: set the ledger to `changes-requested`, Waiting on `child <taskId>` once the implementer is resumed. **Resume the implementer** (see D, "Resuming an implementer") with: "Address the review on PR <url> (`gh pr view <n> --comments`). Push to the same branch, update your return handoff, and reply on the PR with what changed. Run `orch-deslop` again before you push."  Then review again in a new round. After 3 rounds, escalate to the human.
 
 ## F. Merge
 Merge in the plan's merge order:
-1. `gh pr view <n> --json mergeable,mergeStateStatus`. If the PR is behind `$MAIN`, run `gh pr update-branch <n>` and have the reviewer re-run verify if there was any overlap.
+1. `gh pr view <n> --json mergeable,mergeStateStatus`. If the PR is behind `$MAIN`, run `gh pr update-branch <n>` and have the reviewer re-run verify if there was any overlap. If it conflicts, stop F here: set the ledger to `changes-requested`, resume the implementer (D, "Resuming an implementer") with "PR <url> conflicts with $MAIN. Use the `orch-fix` skill.", set Waiting on to `child <taskId>`, commit, and end the turn. The new head goes through E again before you come back to F.
 2. `gh pr ready <n>`. If the repo has CI, call `watch_pull_request`, set Waiting on to `ci`, commit, and end the turn. T3 wakes you when checks finish, **whether they pass or fail**.
-3. **Gate on checks for the current head**: `gh pr checks <n>`. Every check must pass, and the head SHA (`gh pr view <n> --json headRefOid`) must be the one that was reviewed. If anything failed, set the ledger to `changes-requested` and resume the implementer with the failing check output. Don't merge. If the head changed after review, run another review round.
+3. **Gate on checks for the current head**: `gh pr checks <n>`. Every check must pass, and the head SHA (`gh pr view <n> --json headRefOid`) must be the one that was reviewed. If anything failed, set the ledger to `changes-requested` and resume the implementer with the failing check output and: "Use the `orch-fix` skill." Don't merge. If the head changed after review, run another review round.
 4. `gh pr merge <n> --$MERGE --match-head-commit <reviewed sha>` (don't use `--delete-branch`, because the branch is still checked out in a worktree).
 5. `git pull --ff-only $REMOTE $MAIN`, then run the item's verify on `$MAIN`. If it fails, open a fix item right away. Don't push follow-up fixes to `$MAIN` directly.
 6. Move the ledger row to Done (with the PR URL), add a log line, and set the handoffs to `closed`. Commit and push. Until this is done the row is `merged` with Waiting on `lead: close`, and the Stop hook will hold you to it.
