@@ -149,7 +149,7 @@ ph_lead_writable() {
 _ph_rel_writable() {
   local rel="$1" g
   case "$rel" in
-    .ph-orch.json|AGENTS.md|CLAUDE.md|.gitignore|.git/*|.claude/agents/orch-*.md) return 0 ;;
+    .ph-orch.json|AGENTS.md|CLAUDE.md|.gitignore|.git/*|.claude/agents/orch-implementer.md|.claude/agents/orch-reviewer.md) return 0 ;;
   esac
   if [ -z "${_PH_LW_INIT:-}" ]; then   # look the config up once per hook run
     _PH_LW_INIT=1; _PH_LW_LEDGER="$(ph_ledger)"; _PH_LW_DOCS="$(ph_docs)"; _PH_LW_DEC="$(ph_decisions)"
