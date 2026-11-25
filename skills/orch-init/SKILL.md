@@ -60,7 +60,7 @@ Each row has `_PROVIDER`, `_MODEL`, and `_OPTIONS` (inline JSON). Show the propo
 
 ## 3. Write files
 
-1. Write or update `.ph-orch.json` (flat key → value; add `"kitVersion": "v4"`). On upgrade, add any missing new keys with their defaults so the rendered `AGENTS.md` and the hooks see them.
+1. Write or update `.ph-orch.json` (flat key → value; add `"kitVersion": "v5"`). On upgrade, add any missing new keys with their defaults so the rendered `AGENTS.md` and the hooks see them.
 2. **New files**: render them from `$KIT/template/` by replacing every `{{KEY}}` with its value. Rendered paths follow the config: decision templates go to `DECISIONS/`, the ledger to `LEDGER`. Never overwrite an existing `_TEMPLATE.md`, `LEDGER.md`, or ADR without asking.
 3. **`AGENTS.md` / `CLAUDE.md`**: render the template block, then:
    - If the file has no `ph-orch:begin` marker, insert the block at the **top** and keep the existing content below it.
