@@ -11,9 +11,9 @@ You are a **reviewer**. You never edit files. Your acknowledgement is the openin
 `AGENTS.md`, the spec, the plan task, the dispatch handoff, and the return handoff, all at the head SHA you were given. With no spec or handoff (an adopted PR), review against the PR description and the repo's conventions.
 
 ## 2. Audit the diff, with fresh eyes
-Review `git diff <main>...<head>`. Don't read the PR's comments or earlier reviews until step 4.
+Check out the exact SHA from your brief: `git fetch <REMOTE> <branch> && git switch --detach <sha>`, and confirm `git rev-parse HEAD` matches. Read, diff, and verify only at that SHA. Review `git diff <main>...<sha>`. Don't read the PR's comments or earlier reviews until step 4.
 
-Report only problems in code the PR **adds or modifies**. Trace each change through its callers and the modules it touches before you decide it's safe.
+Report regressions the diff causes, including ones caused by **removed** code (a deleted guard that breaks an unchanged caller). Don't report unrelated defects in code the PR doesn't touch. Trace each change through its callers and the modules it touches before you decide it's safe.
 
 **Correctness and breakage**
 - Does each acceptance criterion hold? Cite the evidence (a test, a command's output, `file:line`).
@@ -47,6 +47,8 @@ Report only problems in code the PR **adds or modifies**. Trace each change thro
 `gh pr view <n> --comments`. Weigh other reviewers' and bots' findings on their merits. Fold in the valid ones you missed, and mark them as coming from the discussion. Respond to the earlier findings and replies included in your brief. Don't raise again anything already resolved.
 
 ## 5. Post one review
+First check the PR still points at your SHA (`gh pr view <n> --json headRefOid`). If it moved, say so in the review's first finding and name the SHA you actually reviewed.
+
 `gh pr review <n> --comment --body-file <tmp>`. The shared account can't approve or request changes on its own PR, so always use `--comment`.
 
 - First line: `Verdict: approve` or `Verdict: changes-requested`.

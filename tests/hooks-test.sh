@@ -89,6 +89,8 @@ expect_deny  "guard: relative Write src denied" "$(j --arg c "$R" '{cwd:$c,tool_
 expect_allow "guard: Edit docs allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:($c+"/docs/specs/0001-x.md")}}')"
 expect_allow "guard: Edit ledger allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:($c+"/docs/wip/LEDGER.md")}}')"
 expect_allow "guard: AGENTS.md allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/AGENTS.md")}}')"
+expect_allow "guard: kit agent file allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/.claude/agents/orch-reviewer.md")}}')"
+expect_deny  "guard: other agent file denied" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/.claude/agents/custom.md")}}')"
 expect_allow "guard: LEAD_PATHS glob allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/scripts/ci/x.sh")}}')"
 expect_deny  "guard: ../ escape back into src denied" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/docs/../src/a.js")}}')"
 expect_allow "guard: outside root allowed" "$(j --arg c "$R" --arg o "$T/scratch/n.md" '{cwd:$c,tool_name:"Write",tool_input:{file_path:$o}}')"
