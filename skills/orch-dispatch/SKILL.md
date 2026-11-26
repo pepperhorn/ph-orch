@@ -34,7 +34,7 @@ MAIN=$(jq -r .MAIN_BRANCH .ph-orch.json); REMOTE=$(jq -r .REMOTE .ph-orch.json);
 For **every** task that's ready (all its dependencies merged), write a handoff from the template with type `dispatch`, plus its branch, port, and base commit. Set the ledger row(s) to `dispatched`, Waiting on `lead: delegate`. **Commit and push** to `$MAIN`. Worktrees are created from the local commit, and uncommitted edits are not copied.
 
 ## C. Delegate (T3 orchestration v2)
-Choose the implementer route from AGENTS.md §2. Make one `delegate_task` per task:
+Choose the implementer route from AGENTS.md §2. If its model is `latest:<family>`, resolve it once for this round as AGENTS.md §2 says (`orchestrator_capabilities` with `search: "<family>"`, first model for that providerInstanceId) and use the resolved id as `model` for every task in the round. If nothing matches or an option value isn't listed for that model, stop and tell the human. Make one `delegate_task` per task:
 ```json
 {
   "title": "K <short>",
@@ -62,7 +62,7 @@ If the call fails or its response is lost, check `task_status` or `t3_thread_lis
 
 Use `t3_thread_launch` (a top-level conversation) **only when the human explicitly asks** for a separate thread for a task. Then pass `workspaceStrategy: {type:"worktree", baseRef:"$MAIN", branch:"orch/K-<slug>", startFromOrigin:false}` and put the brief in `message`. The branch already exists there, which is why the brief's branch step is conditional.
 
-**Launch every ready task in this one turn**: one `delegate_task` call each, back to back, before you wait for anything. Don't launch one, wait for it, then launch the next. Record each taskId **and childThreadId** in the ledger (fix rounds need it) and set Waiting on to `child <taskId>`, then commit and push. Run the end-of-turn audit (H), then **end the turn.** Don't poll, because the completion notification wakes you.
+**Launch every ready task in this one turn**: one `delegate_task` call each, back to back, before you wait for anything. Don't launch one, wait for it, then launch the next. Record each taskId **and childThreadId** in the ledger (fix rounds need it), and the resolved model id in the log line and set Waiting on to `child <taskId>`, then commit and push. Run the end-of-turn audit (H), then **end the turn.** Don't poll, because the completion notification wakes you.
 
 ## D. On completion
 1. Read the final message, then read the return handoff or acknowledgement **at the head SHA it reports** (`git show <head sha>:<path>`). Worktrees share local refs. Don't read it by branch name, because a replacement child may have worked on a different local branch. Record the worktree path, the branch it actually used, and the head SHA in the ledger.
@@ -82,7 +82,7 @@ Its brief says: `git fetch $REMOTE; git switch -c orch/K-<slug>-rN <start point>
 ## E. Review rounds (cross-model, on the PR)
 Each review round is a **new** `delegate_task`:
 - `role:"review"`
-- the review route for the *other* family from the implementer
+- the review route for the *other* family from the implementer, with a `latest:<family>` model resolved as in C (record the resolved id with the reviewed head SHA)
 - `isolation:"worktree"`
 - `clientRequestId: "K-review-rN"`
 
