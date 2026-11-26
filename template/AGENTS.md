@@ -1,4 +1,4 @@
-<!-- ph-orch:begin v5 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
+<!-- ph-orch:begin v6 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
 # Agent Operating Manual
 
 Every agent working in this repo (Claude, Codex, or anything else) reads this first.
@@ -46,6 +46,8 @@ Everything else is a task, however small: a one-line fix, a refactor, a dependen
 | implement (alt) | {{ALT_PROVIDER}} | {{ALT_MODEL}} | {{ALT_OPTIONS}} |
 | review Codex-family work | {{REVIEW_PROVIDER}} | {{REVIEW_MODEL}} | {{REVIEW_OPTIONS}} |
 | review Claude-family work | {{ALT_REVIEW_PROVIDER}} | {{ALT_REVIEW_MODEL}} | {{ALT_REVIEW_OPTIONS}} |
+
+**`latest:<family>`** (e.g. `latest:sol`, `latest:sonnet`, `latest:opus`) tracks the newest model in that family; any other value is a pinned id, used as is. Whoever starts a `delegate_task` from this table resolves it once per dispatch round: call `orchestrator_capabilities` with `search: "<family>"` and take the first model listed for that row's providerInstanceId (the catalog lists newest first). Pass the resolved id as `model` and record it wherever the model is already recorded (ledger log line, PR, handoff). If nothing matches, or the resolved model doesn't list an option value from the row's options, stop and tell the human. Don't fall back or guess.
 
 If an instance isn't available, check `orchestrator_capabilities` and use the nearest equivalent. Never review work with the same model family that implemented it.
 

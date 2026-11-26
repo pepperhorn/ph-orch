@@ -53,7 +53,7 @@ Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-sp
 ```
 AGENTS.md                  # shared rules for all agents: paths, roles, routing, handoff, worktrees/PRs, GBrain
 CLAUDE.md                  # @AGENTS.md + Claude-specific notes
-.ph-orch.json              # your values; upgrades re-apply them
+.ph-orch.json              # your values, incl. model routing; upgrades re-apply them
 .claude/agents/orch-implementer.md, orch-reviewer.md
 docs/README.md             # doc index
 docs/specs/ plans/ handoffs/ decisions/   # each with _TEMPLATE.md
@@ -91,3 +91,4 @@ Turn the guard hooks off for one repo with `.git/ph-orch-noguard`, or for one se
 - Only the lead edits the ledger, and only on main. Code reaches main only through PRs.
 - All agents share one GitHub account, which can't approve its own PR, so verdicts are posted as review comments.
 - GBrain: everyone reads it, only the lead writes to it, and secrets never go in.
+- Routing (`IMPL_`/`ALT_`/`REVIEW_`/`ALT_REVIEW_` × `_PROVIDER`/`_MODEL`/`_OPTIONS` in `.ph-orch.json`, rendered into AGENTS.md §2): since v6 a `_MODEL` can be `latest:<family>` (`latest:sol`, `latest:sonnet`, `latest:opus`), which the lead resolves at dispatch time to the first model `orchestrator_capabilities` lists for that family on the row's instance (newest first), and records the id it used. If nothing matches, or the options don't fit the resolved model, it stops and asks. Pinned ids still work. New projects default to sentinels; upgrading from v5 offers to swap pins for them.

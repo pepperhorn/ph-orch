@@ -47,20 +47,20 @@ The new keys have defaults, so don't ask about them unless the user wants to cha
 
 ## 2. Routing
 
-Skip this step on upgrade unless the user asks for it. Otherwise call `orchestrator_capabilities` (T3 MCP, which may be prefixed as `mcp__t3_code__…`) and use only instances where `canRunChildTask: true`. The routing table is rendered into **AGENTS.md** so that either lead can read it:
+Skip this step on upgrade unless the user asks for it (the v5 → v6 sentinel offer is in step 3, 4b). Otherwise call `orchestrator_capabilities` (T3 MCP, which may be prefixed as `mcp__t3_code__…`) and use only instances where `canRunChildTask: true`. The routing table is rendered into **AGENTS.md** so that either lead can read it:
 
-| Keys | Default |
-|---|---|
-| `IMPL_*` | the newest Codex model, `{reasoningEffort: "high"}` |
-| `ALT_*` | Claude Sonnet on the user's Claude instance (the authenticated `claudeAgent*` one the user works in), `{effort: "high"}` |
-| `REVIEW_*` (reviews Codex work) | Claude Opus on the same instance, `{effort: "high"}` |
-| `ALT_REVIEW_*` (reviews Claude work) | a Codex model, `{reasoningEffort: "high"}` |
+| Keys | `_PROVIDER` | `_MODEL` | `_OPTIONS` |
+|---|---|---|---|
+| `IMPL_*` | `codex` | `latest:sol` | `{"reasoningEffort":"high"}` |
+| `ALT_*` | the user's Claude instance (the authenticated `claudeAgent*` one the user works in) | `latest:sonnet` | `{"effort":"high"}` |
+| `REVIEW_*` (reviews Codex work) | the same Claude instance | `latest:opus` | `{"effort":"high"}` |
+| `ALT_REVIEW_*` (reviews Claude work) | `codex` | `latest:sol` | `{"reasoningEffort":"high"}` |
 
-Each row has `_PROVIDER`, `_MODEL`, and `_OPTIONS` (inline JSON). Show the proposed table and let the user change it.
+Each row has `_PROVIDER`, `_MODEL`, and `_OPTIONS` (inline JSON). `_MODEL` is either a pinned model id (e.g. `gpt-6.1-sol`) or a `latest:<family>` sentinel, which the lead resolves at dispatch time to the newest model in that family (AGENTS.md §2). Before writing, check each sentinel resolves on its instance (`orchestrator_capabilities` with `search: "<family>"`) and that the resolved model accepts the `_OPTIONS` values. Show the proposed table and let the user change it.
 
 ## 3. Write files
 
-1. Write or update `.ph-orch.json` (flat key → value; add `"kitVersion": "v5"`). On upgrade, add any missing new keys with their defaults so the rendered `AGENTS.md` and the hooks see them.
+1. Write or update `.ph-orch.json` (flat key → value; add `"kitVersion": "v6"`). On upgrade, add any missing new keys with their defaults so the rendered `AGENTS.md` and the hooks see them.
 2. **New files**: render them from `$KIT/template/` by replacing every `{{KEY}}` with its value. Rendered paths follow the config: decision templates go to `DECISIONS/`, the ledger to `LEDGER`. Never overwrite an existing `_TEMPLATE.md`, `LEDGER.md`, or ADR without asking.
 3. **`AGENTS.md` / `CLAUDE.md`**: render the template block, then:
    - If the file has no `ph-orch:begin` marker, insert the block at the **top** and keep the existing content below it.
@@ -70,6 +70,7 @@ Each row has `_PROVIDER`, `_MODEL`, and `_OPTIONS` (inline JSON). Show the propo
    - If it matches any earlier kit version of that template (`git -C "$KIT" log --format=%H -- template/.claude/agents/<file>`, then `git -C "$KIT" show <sha>:template/.claude/agents/<file>`), replace it with the current one.
    - If it was customised, show the user `diff` against the current template and ask. Merge the kit's changes into their version only with their OK.
 4a. **Ledger upgrade** (from v2): if the existing ledger's Active table has no `Waiting on` column, show the user the change and, with their OK, add it right after `Status` (header, separator, and an extra cell in every row). Fill it for each Active row: `child <taskId>` or `review <taskId>` if a task is in flight, `ci` if you're watching checks, `human: <why>` if it waits on them, otherwise `lead: <next action>`. Add the `Waiting on` and `Type` legend lines from the template under the Status line. If there's no `## Suggestions` section, add it (with `Last health scan: never`) above `## Log`.
+4b. **Routing upgrade** (from v5): for each `_MODEL` in `.ph-orch.json` that is a pinned id, propose the matching sentinel (`gpt-*-sol` → `latest:sol`, `claude-sonnet-*` → `latest:sonnet`, `claude-opus-*` → `latest:opus`). Show the user the diff of `.ph-orch.json` and, with their OK, apply it. Keep any pin the user wants to keep, and leave ids with no obvious family alone.
 5. `.gitignore`: make sure worktree folders the project might create (e.g. `.worktrees/`) are ignored, without duplicating lines.
 6. **Remote**: `gh auth status` must pass. If `REMOTE` uses SSH and `git ls-remote` fails, offer to run `gh auth setup-git` and switch the remote to HTTPS.
 
