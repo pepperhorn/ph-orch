@@ -53,7 +53,7 @@ register() {
           | if ($h | length) > 0 and ($h[-1].command | st) then
               (if ($h | length) == 1 then .hooks[$e] |= .[:-1] else .hooks[$e][-1].hooks |= .[:-1] end) | trim
             else . end end;
-      (if ([.hooks[$e][]?.hooks[]?.command] | index($c)) != null then .
+      (if ([.hooks[$e][]? | select((.matcher // "*") | IN("", "*")) | .hooks[]?.command] | index($c)) != null then .
        else ([.hooks[$e] | to_entries[] | select((.value.matcher // "*") | IN("", "*")) | .key as $g
               | .value.hooks | to_entries[] | select(.value.command | st) | [$g, .key]] | first) as $p
          | if $p then .hooks[$e][$p[0]].hooks[$p[1]] |= (.command = $c | .timeout = $t) else . end end)
@@ -64,7 +64,8 @@ register() {
     left="$(jq -r --arg e "$event" --args '.hooks[$e][]?.hooks[]?.command | select(. as $x | $ARGS.positional | index($x) != null)' "${stale[@]}" < "$file")"
     [ -z "$left" ] || printf 'NOTE %s: %s still has an old ph-orch hook (removing it would reset Codex trust for hooks after it): %s\n' "$file" "$event" "$left" >&2
   fi
-  if jq -e --arg e "$event" --arg c "$cmd" '[.hooks[$e][]?.hooks[]?.command] | index($c)' "$file" >/dev/null; then
+  # Installed means present in an unscoped group; a copy under a matcher covers only some tools.
+  if jq -e --arg e "$event" --arg c "$cmd" '[.hooks[$e][]? | select((.matcher // "*") | IN("", "*")) | .hooks[]?.command] | index($c)' "$file" >/dev/null; then
     echo "$event hook already in $file"; return 0
   fi
   cp "$file" "$file.bak.$(date +%Y%m%d%H%M%S)"

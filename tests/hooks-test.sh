@@ -339,6 +339,17 @@ HOME="$CX" bash "$KIT/install.sh" >/dev/null 2>&1
 c="$(jq -c --arg k "bash '$KIT/hooks/lead-guard.sh'" '[.hooks.PreToolUse[] | {m: .matcher, c: [.hooks[].command]}] | map(select(.c | index($k)))' "$CX/.codex/hooks.json")"
 [ "$c" = '[{"m":null,"c":["bash '"'$KIT/hooks/lead-guard.sh'"'"]}]' ] && [ "$(jq -r '.hooks.PreToolUse[0].hooks[1].command' "$CX/.codex/hooks.json")" = approved ] \
   && ok "install: Codex never reuses a matcher-scoped stale hook" || bad "install: Codex never reuses a matcher-scoped stale hook" "$c"
+# A scoped copy of the current guard doesn't count as installed: the unscoped stale slot is taken over, not dropped.
+for f in "$CX/.codex/hooks.json" "$CX/.claude/settings.json"; do
+  [ -f "$f" ] || echo '{}' > "$f"
+  jq --arg k "bash '$KIT/hooks/lead-guard.sh'" --arg a "bash '$OK2/hooks/lead-guard.sh'" '.hooks.PreToolUse = [{matcher:"Bash",hooks:[{type:"command",command:$k}]},{hooks:[{type:"command",command:$a}]}]' "$f" > "$T/c.json" && mv "$T/c.json" "$f"
+done
+HOME="$CX" bash "$KIT/install.sh" >/dev/null 2>&1
+for f in "$CX/.codex/hooks.json" "$CX/.claude/settings.json"; do
+  c="$(jq -c '[.hooks.PreToolUse[] | {m: .matcher, c: [.hooks[].command]}]' "$f")"
+  [ "$c" = "$(jq -nc --arg k "bash '$KIT/hooks/lead-guard.sh'" '[{m:"Bash",c:[$k]},{m:null,c:[$k]}]')" ] \
+    && ok "install: scoped copy doesn't hide an unscoped guard (${f#"$CX"/})" || bad "install: scoped copy doesn't hide an unscoped guard (${f#"$CX"/})" "$c"
+done
 # A broken kit registry warns but doesn't stop hook registration.
 BR="$T/br"; mkdir -p "$BR/.config/ph-orch/kits"
 o="$(HOME="$BR" bash "$KIT/install.sh" 2>&1)"; rc=$?
