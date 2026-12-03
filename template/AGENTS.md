@@ -1,4 +1,4 @@
-<!-- ph-orch:begin v7 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
+<!-- ph-orch:begin v8 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
 # Agent Operating Manual
 
 Every agent working in this repo (Claude, Codex, or anything else) reads this first.
@@ -25,7 +25,7 @@ Before starting any work, read the ledger and every doc linked from your ledger 
 
 Any capable model can hold any role. Which one you are depends on where you're running and what your brief says, not on which model you are.
 
-- **Lead** (Claude Opus or Codex, in the **main checkout**): talks with the human, writes specs and plans, records decisions, dispatches work, runs reviews, merges PRs, and owns the ledger and the GBrain write-back. It never writes code on the main checkout. Its playbooks are the `orch-dispatch` and `orch-sweep` skills.
+- **Lead** (harness: `{{LEAD_HARNESS}}`, in the **main checkout**): talks with the human, writes specs and plans, records decisions, uses `orch-dispatch` and `orch-sweep` to dispatch, review and merge work, and owns the ledger and GBrain write-back.
 - **Implementer** (in its **own worktree**): carries out one plan task within its declared scope, opens a PR, and hands back.
 - **Reviewer** (the **other model family** from the implementer): reviews the PR against the spec, the plan, and the acceptance criteria. It never edits code. It follows the `orch-review` skill.
 
@@ -72,7 +72,7 @@ Related words: **"park"** means write a handoff addressed to `future` and set th
 
 ## 4. Worktrees and PRs — never share a checkout
 
-- The main checkout (`{{MAIN_BRANCH}}`) is for the lead, and only for docs, the ledger and project setup files such as the context profile.
+- The main checkout (`{{MAIN_BRANCH}}`) is only for docs, the ledger and project setup files such as the context profile, regardless of harness.
 - Every implementation task runs in its **own worktree on its own branch**: `orch/K-<slug>`. One agent per worktree, always.
 - Parallel tasks must own **disjoint files**, as declared in the plan. If you need to touch a file you don't own, stop and note it in your return handoff. Don't edit it.
 - Every implementer **also owns its own handoff files** for its task key `K`: the ack section of its dispatch handoff, and its `…-K-…--<impl>-to-lead.md` return handoff. It owns no other docs.
