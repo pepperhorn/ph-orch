@@ -32,8 +32,9 @@ register() {
   # Take over this hook from another ph-orch checkout on this machine (a second clone, or a deleted one this
   # installer recorded), so two clones don't run every hook twice. The last install wins. Ownership needs proof:
   # an absolute path that is a ph-orch checkout now, or one listed in $KITS. Anything else is left alone.
-  # Codex trusts hooks by (group, handler) index, so the first stale entry is rewritten in place and later ones
-  # are removed only from the end, where nothing shifts; any others are reported for manual cleanup.
+  # Codex trusts hooks by (group, handler) index, so the first stale entry in an unscoped group (no matcher) is
+  # rewritten in place and later ones are removed only from the end, where nothing shifts; any others are reported
+  # for manual cleanup. A stale entry in a matcher-scoped group is never reused, so the guard is never narrowed.
   local script="${cmd##*/hooks/}" other dir stale=() codex=false
   script="${script%\'}"
   case "$file" in */.codex/*) codex=true ;; esac
@@ -53,8 +54,9 @@ register() {
               (if ($h | length) == 1 then .hooks[$e] |= .[:-1] else .hooks[$e][-1].hooks |= .[:-1] end) | trim
             else . end end;
       (if ([.hooks[$e][]?.hooks[]?.command] | index($c)) != null then .
-       else ([.hooks[$e] | to_entries[] | .key as $g | .value.hooks | to_entries[] | select(.value.command | st) | [$g, .key]] | first) as $p
-         | .hooks[$e][$p[0]].hooks[$p[1]] |= (.command = $c | .timeout = $t) end)
+       else ([.hooks[$e] | to_entries[] | select((.value.matcher // "*") | IN("", "*")) | .key as $g
+              | .value.hooks | to_entries[] | select(.value.command | st) | [$g, .key]] | first) as $p
+         | if $p then .hooks[$e][$p[0]].hooks[$p[1]] |= (.command = $c | .timeout = $t) else . end end)
       | if $codex then trim
         else .hooks[$e] |= map(if any(.hooks[]; .command | st) then (.hooks |= map(select(.command | st | not))) | select(.hooks | length > 0) else . end) end
     ' "${stale[@]}" < "$file" > "$file.tmp" && mv "$file.tmp" "$file" && echo "took over $event hook from another ph-orch checkout in $file"
@@ -77,7 +79,8 @@ register_all() {
   register "$1" Stop "bash '$KIT/hooks/lead-stop.sh'" 10
 }
 KITS="$HOME/.config/ph-orch/kits"   # every checkout that ran this installer, so a deleted one's hooks can be taken over
-mkdir -p "${KITS%/*}" && { grep -qxF "$KIT" "$KITS" 2>/dev/null || echo "$KIT" >> "$KITS"; }
+{ mkdir -p "${KITS%/*}" && { grep -qxF "$KIT" "$KITS" || echo "$KIT" >> "$KITS"; }; } 2>/dev/null \
+  || echo "warning: couldn't record this checkout in $KITS; hooks of deleted checkouts won't be taken over" >&2
 command -v jq >/dev/null || { echo "jq is required to register the hooks" >&2; exit 1; }
 chmod +x "$KIT"/hooks/*.sh "$KIT/update.sh"
 register_all "$HOME/.claude/settings.json"

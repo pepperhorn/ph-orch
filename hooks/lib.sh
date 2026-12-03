@@ -91,14 +91,17 @@ ph_ledger_pr_cells() {
   [ -f "$f" ] || return 0
   awk '
     function trim(s) { gsub(/^[ \t]+|[ \t\r]+$/, "", s); return s }
+    function isdiv(l, nh,   d, n, i) { n = split(l, d, "|"); if (n != nh) return 0
+      for (i = 1; i <= n; i++) if (d[i] !~ /^[ \t]*:?-+:?[ \t\r]*$/) return 0
+      return 1 }
     function flush() { if (have && pi) { split(buf, c, "|"); print trim(c[pi]) } have = 0 }
     /^##[ \t]/ { flush(); h = tolower($0); sec = (h ~ /^##[ \t]+(active|done)/); pi = 0; next }
     !sec { next }
     /^[ \t]*\|/ {
       line = $0; sub(/^[ \t]*\|/, "", line); sub(/\|[ \t\r]*$/, "", line)
-      if (line ~ /^[ \t:|-]*$/ && line ~ /-/) {
-        if (have) { pi = 0; n = split(buf, c, "|"); for (i = 1; i <= n; i++) if (tolower(trim(c[i])) == "pr") pi = i; have = 0 }
-        next
+      if (have && isdiv(line, n = split(buf, c, "|"))) {
+        pi = 0; for (i = 1; i <= n; i++) if (tolower(trim(c[i])) == "pr") pi = i
+        have = 0; next
       }
       flush(); buf = line; have = 1; next
     }
