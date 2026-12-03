@@ -296,6 +296,14 @@ touch "$U/.git/ph-orch-skip"
 o="$(ss "$U" startup)"; [ -z "$o" ] && ok "session: ph-orch-skip silent" || bad "session: ph-orch-skip silent" "$o"
 o="$(ss "$KIT" startup)"; [ -z "$o" ] && ok "session: kit itself silent" || bad "session: kit itself silent" "$o"
 
+# Blank lines inside the Active and Done tables (and a second table under Done) don't hide later rows.
+sed -e '/^| 0002 /i\\' -e '/^| 0010 /i\\' docs/wip/LEDGER.md > .l
+printf '\n| PR | Note |\n|---|---|\n| #12 | split table |\n| | |\n| #9 | after an empty row |\n| | - |\n| #5 | after a dash row |\n' > .t
+awk -v t="$(cat .t)" '/^## Suggestions/{print t; print ""} {print}' .l > docs/wip/LEDGER.md; rm .l .t
+m="$(ss "$R" startup | jq -r '.hookSpecificOutput.additionalContext // empty')"
+[[ "$m" == *"2 open PR(s) not in the ledger (#99, #100)"* ]] && ok "session: ledger tables survive blank lines" || bad "session: ledger tables survive blank lines" "$m"
+write_ledger
+
 # --- install.sh (fake HOME) -----------------------------------------------------
 FH="$T/home"; mkdir -p "$FH/.codex"
 echo '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"other"}]}]}}' > "$FH/.codex/hooks.json"
@@ -307,6 +315,50 @@ done
 [ "$(jq '[.hooks.PostToolUseFailure[]?.hooks[].command | select(test("lead-post"))] | length' "$FH/.claude/settings.json")" = 1 ] && ok "install: Claude PostToolUseFailure once" || bad "install: Claude PostToolUseFailure once"
 [ "$(jq '.hooks.PostToolUseFailure // [] | length' "$FH/.codex/hooks.json")" = 0 ] && ok "install: no PostToolUseFailure for Codex" || bad "install: no PostToolUseFailure for Codex"
 [ "$(jq -r '.hooks.Stop[0].hooks[0].command' "$FH/.codex/hooks.json")" = other ] && ok "install: existing Codex hook kept first" || bad "install: existing Codex hook kept first"
+# Another kit checkout's (or a deleted one's) registrations are replaced; unrelated hooks with the same script name stay.
+# Unrecorded missing paths and relative paths are not proof of ownership.
+OK2="$T/kit2"; mkdir -p "$OK2/skills/orch-init"; touch "$OK2/skills/orch-init/SKILL.md"; NK="$T/notkit"; mkdir -p "$NK/hooks"
+echo "$T/gone" >> "$FH/.config/ph-orch/kits"
+jq --arg a "bash '$OK2/hooks/session-start.sh'" --arg b "bash '$T/gone/hooks/lead-stop.sh'" --arg c "bash '$NK/hooks/session-start.sh'" \
+   --arg d "bash '$T/unknown/hooks/lead-stop.sh'" --arg r "bash 'other tool/hooks/session-start.sh'" \
+  '.hooks.SessionStart += [{hooks:[{type:"command",command:$a}]},{hooks:[{type:"command",command:$c},{type:"command",command:$r}]}] | .hooks.Stop += [{hooks:[{type:"command",command:$b}]},{hooks:[{type:"command",command:$d}]}]' \
+  "$FH/.claude/settings.json" > "$T/s.json" && mv "$T/s.json" "$FH/.claude/settings.json"
+HOME="$FH" bash "$KIT/install.sh" >/dev/null 2>&1
+c="$(jq -c '[.hooks.SessionStart[], .hooks.Stop[] | .hooks[].command]' "$FH/.claude/settings.json")"
+[[ "$c" != *kit2* && "$c" != *gone* && "$c" == *notkit* && "$c" == *unknown* && "$c" == *"other tool"* && "$c" == *"$KIT/hooks/session-start.sh"* && "$c" == *"$KIT/hooks/lead-stop.sh"* ]] \
+  && ok "install: drops other kit checkouts' hooks, keeps unproven ones" || bad "install: drops other kit checkouts' hooks, keeps unproven ones" "$c"
+# Codex: a stale kit hook ahead of an approved hook is rewritten in place, so no (group, handler) index shifts.
+CX="$T/cx"; mkdir -p "$CX/.codex" "$CX/.config/ph-orch"
+jq -n --arg a "bash '$OK2/hooks/session-start.sh'" '{hooks:{SessionStart:[{hooks:[{type:"command",command:$a}]},{hooks:[{type:"command",command:"approved"}]}]}}' > "$CX/.codex/hooks.json"
+HOME="$CX" bash "$KIT/install.sh" >/dev/null 2>&1
+c="$(jq -c '[.hooks.SessionStart[].hooks[].command]' "$CX/.codex/hooks.json")"
+[ "$c" = "$(jq -nc --arg k "bash '$KIT/hooks/session-start.sh'" '[$k,"approved"]')" ] && ok "install: Codex takeover keeps hook indices" || bad "install: Codex takeover keeps hook indices" "$c"
+# Codex: a stale kit hook in a matcher-scoped group is not reused (that would narrow the guard); the canonical one is appended.
+jq --arg a "bash '$OK2/hooks/lead-guard.sh'" '.hooks.PreToolUse = [{matcher:"Bash",hooks:[{type:"command",command:$a},{type:"command",command:"approved"}]}]' "$CX/.codex/hooks.json" > "$T/c.json" && mv "$T/c.json" "$CX/.codex/hooks.json"
+HOME="$CX" bash "$KIT/install.sh" >/dev/null 2>&1
+c="$(jq -c --arg k "bash '$KIT/hooks/lead-guard.sh'" '[.hooks.PreToolUse[] | {m: .matcher, c: [.hooks[].command]}] | map(select(.c | index($k)))' "$CX/.codex/hooks.json")"
+[ "$c" = '[{"m":null,"c":["bash '"'$KIT/hooks/lead-guard.sh'"'"]}]' ] && [ "$(jq -r '.hooks.PreToolUse[0].hooks[1].command' "$CX/.codex/hooks.json")" = approved ] \
+  && ok "install: Codex never reuses a matcher-scoped stale hook" || bad "install: Codex never reuses a matcher-scoped stale hook" "$c"
+# A scoped copy of the current guard doesn't count as installed: the unscoped stale slot is taken over, not dropped.
+for f in "$CX/.codex/hooks.json" "$CX/.claude/settings.json"; do
+  [ -f "$f" ] || echo '{}' > "$f"
+  jq --arg k "bash '$KIT/hooks/lead-guard.sh'" --arg a "bash '$OK2/hooks/lead-guard.sh'" '.hooks.PreToolUse = [{matcher:"Bash",hooks:[{type:"command",command:$k}]},{hooks:[{type:"command",command:$a}]}]' "$f" > "$T/c.json" && mv "$T/c.json" "$f"
+done
+HOME="$CX" bash "$KIT/install.sh" >/dev/null 2>&1
+for f in "$CX/.codex/hooks.json" "$CX/.claude/settings.json"; do
+  c="$(jq -c '[.hooks.PreToolUse[] | {m: .matcher, c: [.hooks[].command]}]' "$f")"
+  [ "$c" = "$(jq -nc --arg k "bash '$KIT/hooks/lead-guard.sh'" '[{m:"Bash",c:[$k]},{m:null,c:[$k]}]')" ] \
+    && ok "install: scoped copy doesn't hide an unscoped guard (${f#"$CX"/})" || bad "install: scoped copy doesn't hide an unscoped guard (${f#"$CX"/})" "$c"
+done
+# A broken kit registry warns but doesn't stop hook registration.
+BR="$T/br"; mkdir -p "$BR/.config/ph-orch/kits"
+o="$(HOME="$BR" bash "$KIT/install.sh" 2>&1)"; rc=$?
+[ "$rc" = 0 ] && [[ "$o" == *"couldn't record"* ]] && [ "$(jq '.hooks.Stop | length' "$BR/.claude/settings.json")" = 1 ] \
+  && ok "install: unwritable kit registry still registers hooks" || bad "install: unwritable kit registry still registers hooks" "rc=$rc"
+# Codex: a second stale entry that isn't last stays (reported), so trust indices after it don't shift.
+jq --arg a "bash '$OK2/hooks/lead-stop.sh'" '.hooks.Stop = [{hooks:[{type:"command",command:$a}]},{hooks:[{type:"command",command:$a}]},{hooks:[{type:"command",command:"approved"}]}]' "$CX/.codex/hooks.json" > "$T/c.json" && mv "$T/c.json" "$CX/.codex/hooks.json"
+o="$(HOME="$CX" bash "$KIT/install.sh" 2>&1)"; c="$(jq -c '[.hooks.Stop[].hooks[].command]' "$CX/.codex/hooks.json")"
+[[ "$c" == "[\"bash '$KIT/hooks/lead-stop.sh'\",\"bash '$OK2/hooks/lead-stop.sh'\",\"approved\"]" && "$o" == *"NOTE"*"Stop"* ]] && ok "install: Codex keeps a stale hook that would shift trust" || bad "install: Codex keeps a stale hook that would shift trust" "$c"
 for s in orch-sweep orch-review orch-deslop orch-fix; do [ -L "$FH/.claude/skills/$s" ] && [ -L "$FH/.codex/skills/$s" ] && ok "install: $s linked" || bad "install: $s linked"; done
 
 # TokenEconomizer: fake clone + fake claude/codex that log their calls.
