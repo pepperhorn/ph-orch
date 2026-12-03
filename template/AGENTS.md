@@ -1,4 +1,4 @@
-<!-- ph-orch:begin v6 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
+<!-- ph-orch:begin v7 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
 # Agent Operating Manual
 
 Every agent working in this repo (Claude, Codex, or anything else) reads this first.
@@ -72,11 +72,11 @@ Related words: **"park"** means write a handoff addressed to `future` and set th
 
 ## 4. Worktrees and PRs — never share a checkout
 
-- The main checkout (`{{MAIN_BRANCH}}`) is for the lead, and only for docs and the ledger.
+- The main checkout (`{{MAIN_BRANCH}}`) is for the lead, and only for docs, the ledger and project setup files such as the context profile.
 - Every implementation task runs in its **own worktree on its own branch**: `orch/K-<slug>`. One agent per worktree, always.
 - Parallel tasks must own **disjoint files**, as declared in the plan. If you need to touch a file you don't own, stop and note it in your return handoff. Don't edit it.
 - Every implementer **also owns its own handoff files** for its task key `K`: the ack section of its dispatch handoff, and its `…-K-…--<impl>-to-lead.md` return handoff. It owns no other docs.
-- **Code reaches `{{MAIN_BRANCH}}` only through a PR**: implementer opens it → reviewer reviews it → lead merges it. Docs and ledger commits by the lead go straight to `{{MAIN_BRANCH}}`.
+- **Code reaches `{{MAIN_BRANCH}}` only through a PR**: implementer opens it → reviewer reviews it → lead merges it. Docs, ledger and project setup commits by the lead go straight to `{{MAIN_BRANCH}}`.
 - Implementers push only their own branch (`git push -u {{REMOTE}} orch/K-<slug>`) and open a **draft PR** against `{{MAIN_BRANCH}}`. Never merge, never push to `{{MAIN_BRANCH}}`, never rebase someone else's branch.
 - All agents share one GitHub account, and GitHub won't let an account approve or request changes on its own PR. Reviewers post `gh pr review --comment` with a verdict line. The verdict is what decides the outcome, not GitHub's approval state.
 - Worktrees don't get untracked files such as `.env`. The setup is: `{{WORKTREE_SETUP}}`.

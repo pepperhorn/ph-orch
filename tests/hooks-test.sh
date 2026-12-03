@@ -90,6 +90,10 @@ expect_allow "guard: Edit docs allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Ed
 expect_allow "guard: Edit ledger allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:($c+"/docs/wip/LEDGER.md")}}')"
 expect_allow "guard: AGENTS.md allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/AGENTS.md")}}')"
 expect_allow "guard: kit agent file allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/.claude/agents/orch-reviewer.md")}}')"
+expect_allow "guard: project Claude settings allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/.claude/settings.json")}}')"
+expect_allow "guard: project Codex config allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/.codex/config.toml")}}')"
+expect_deny "guard: local Claude settings stay outside lead scope" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/.claude/settings.local.json")}}')"
+
 expect_deny  "guard: other agent file denied" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/.claude/agents/custom.md")}}')"
 expect_deny  "guard: other orch- agent file denied" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/.claude/agents/orch-custom.md")}}')"
 expect_allow "guard: LEAD_PATHS glob allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/scripts/ci/x.sh")}}')"
@@ -308,6 +312,10 @@ write_ledger
 FH="$T/home"; mkdir -p "$FH/.codex"
 echo '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"other"}]}]}}' > "$FH/.codex/hooks.json"
 HOME="$FH" bash "$KIT/install.sh" >/dev/null 2>&1; HOME="$FH" bash "$KIT/install.sh" >/dev/null 2>&1
+[ "$(readlink "$FH/.claude/skills/orch-context")" = "$KIT/skills/orch-context" ] &&
+  [ "$(readlink "$FH/.codex/skills/orch-context")" = "$KIT/skills/orch-context" ] &&
+  ok "install: orch-context linked for both harnesses" || bad "install: orch-context linked for both harnesses"
+
 for f in "$FH/.claude/settings.json" "$FH/.codex/hooks.json"; do
   n="$(jq '[.hooks.SessionStart[], .hooks.PreToolUse[], .hooks.PostToolUse[], .hooks.Stop[] | .hooks[].command | select(test("hooks/(session-start|lead-guard|lead-post|lead-stop)"))] | length' "$f" 2>/dev/null)"
   [ "$n" = 4 ] && ok "install: 4 hooks once in ${f#"$FH"/}" || bad "install: 4 hooks once in ${f#"$FH"/}" "$n"
@@ -430,6 +438,8 @@ if command -v flock >/dev/null; then
   PH_ORCH_AUTOUPDATE=1 upd --auto; [ ! -e "$C/u6" ] && grep -q 'another update is running' "$UH/.cache/ph-orch/update.log" && ok "update: busy lock skips and logs" || bad "update: busy lock skips and logs"
   wait
 fi
+
+bash "$KIT/tests/context-test.sh" && ok "context: fixture tests" || bad "context: fixture tests"
 
 echo "---"; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
