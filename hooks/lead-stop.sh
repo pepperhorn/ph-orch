@@ -4,6 +4,7 @@
 . "$(dirname "$(readlink -f "$0")")/lib.sh" 2>/dev/null || exit 0
 ph_read_input
 ph_lead_context || exit 0
+ph_lead_harness_matches || exit 0
 
 sid="$(ph_in .session_id)"; sid="${sid:-default}"
 state="$PH_COMMON/ph-orch-stop-state.json"

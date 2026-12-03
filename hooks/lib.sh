@@ -24,7 +24,7 @@ ph_docs()      { _ph_trim_path "$(ph_cfg DOCS docs)"; }
 ph_decisions() { _ph_trim_path "$(ph_cfg DECISIONS "$(ph_docs)/decisions")"; }
 ph_ledger()    { _ph_trim_path "$(ph_cfg LEDGER "$(ph_docs)/wip/LEDGER.md")"; }
 
-# ph_lead_context: cd to the hook's cwd and return 0 only when this session is the lead:
+# ph_lead_context: cd to the hook's cwd and return 0 only in the guarded checkout:
 # configured repo, main checkout (not a linked worktree), on MAIN_BRANCH, guard not disabled.
 # Sets PH_ROOT, PH_COMMON, PH_CFG.
 ph_lead_context() {
@@ -43,6 +43,25 @@ ph_lead_context() {
   main="$(ph_cfg MAIN_BRANCH main)"
   [ "$(git branch --show-current 2>/dev/null)" = "$main" ] || return 1
   return 0
+}
+
+# Prefer the hook payload's transcript path under the harness's config dir.
+# Fall back to CLAUDE_PROJECT_DIR, which Claude Code exports to command hooks.
+ph_harness() {
+  case "$(ph_in .transcript_path)" in
+    "${CODEX_HOME:-$HOME/.codex}"/*) printf codex ;;
+    "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/*) printf claude ;;
+    *) [ -z "${CLAUDE_PROJECT_DIR:-}" ] || printf claude ;;
+  esac
+}
+
+# Only a known mismatch skips the sweep nudge and Stop block.
+ph_lead_harness_matches() {
+  local lead harness
+  lead="$(ph_cfg LEAD_HARNESS any)"
+  case "$lead" in claude|codex) ;; *) return 0 ;; esac
+  harness="$(ph_harness)"
+  [ -z "$harness" ] || [ "$harness" = "$lead" ]
 }
 
 # ph_ledger_needs_lead → one line per Active row that needs the lead: "K (status): waiting"

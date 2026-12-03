@@ -24,7 +24,7 @@ EOF
 chmod +x "$T/bin/gh"
 export PATH="$T/bin:$PATH" PH_ORCH_PR_CACHE_TTL=0 PH_ORCH_AUTOUPDATE=0   # no real kit updates from the session tests
 export PH_ORCH_TOKENECONOMIZER=0   # install.sh tests use a fake TokenEconomizer below
-unset PH_ORCH_GUARD
+unset PH_ORCH_GUARD CLAUDE_PROJECT_DIR CLAUDE_CONFIG_DIR CODEX_HOME
 
 # --- repo -----------------------------------------------------------------------
 R="$T/repo"; mkdir -p "$R/docs/wip" "$R/src"
@@ -76,7 +76,7 @@ U="$T/plain"; mkdir -p "$U"; git -C "$U" init -q -b main
   && ok "fixture: repo, origin, worktree, plain repo built" || { bad "fixture: repo, origin, worktree, plain repo built"; exit 1; }
 
 j() { jq -n "$@"; }
-stop() { printf '%s' "$(j --arg c "${2:-$R}" --arg s "$1" '{cwd:$c,session_id:$s,stop_hook_active:false}')" | bash "$H/lead-stop.sh"; }
+stop() { j --arg c "${2:-$R}" --arg s "$1" --arg t "${3:-}" '{cwd:$c,session_id:$s,stop_hook_active:false,transcript_path:$t}' | bash "$H/lead-stop.sh"; }
 guard() { printf '%s' "$1" | bash "$H/lead-guard.sh"; }
 denied() { printf '%s' "$1" | jq -e '.hookSpecificOutput.permissionDecision == "deny"' >/dev/null 2>&1; }
 
@@ -281,7 +281,7 @@ o="$(stop s5 "$T/wt")"; [ -z "$o" ] && ok "stop: linked worktree silent" || bad 
 
 # --- session-start ---------------------------------------------------------------
 write_ledger; jq '.SWEEP_PRS=true' .ph-orch.json > .p && mv .p .ph-orch.json
-ss() { printf '%s' "$(j --arg c "$1" --arg s "$2" '{cwd:$c,source:$s}')" | bash "$H/session-start.sh"; }
+ss() { j --arg c "$1" --arg s "$2" --arg t "${3:-}" '{cwd:$c,source:$s,transcript_path:$t}' | bash "$H/session-start.sh"; }
 o="$(ss "$R" startup)"; m="$(printf '%s' "$o" | jq -r '.hookSpecificOutput.additionalContext // empty')"
 if [[ "$m" == *"3 ledger item(s) need you"* && "$m" == *"4 open PR(s) not in the ledger (#9, #12, #99, #100)"* && "$m" == *orch-sweep* ]]; then ok "session: lead status summary"; else bad "session: lead status summary" "$o"; fi
 o="$(ss "$R" resume)"; [ -n "$o" ] && ok "session: resume also reports" || bad "session: resume also reports" "$o"
@@ -307,6 +307,39 @@ awk -v t="$(cat .t)" '/^## Suggestions/{print t; print ""} {print}' .l > docs/wi
 m="$(ss "$R" startup | jq -r '.hookSpecificOutput.additionalContext // empty')"
 [[ "$m" == *"2 open PR(s) not in the ledger (#99, #100)"* ]] && ok "session: ledger tables survive blank lines" || bad "session: ledger tables survive blank lines" "$m"
 write_ledger
+
+# --- lead harness ----------------------------------------------------------------
+cp .ph-orch.json .cfg
+codex_log="$HOME/.codex/sessions/rollout-test.jsonl"
+claude_log="$HOME/.claude/projects/test/session.jsonl"
+o="$(CLAUDE_PROJECT_DIR="$R" ss "$R" startup)"
+[[ "$o" == *orch-sweep* ]] && blocked "$(CLAUDE_PROJECT_DIR="$R" stop harness-unset)" && ok "harness: unset keeps Claude sweep and Stop" || bad "harness: unset keeps Claude sweep and Stop" "$o"
+jq '.LEAD_HARNESS="codex" | .kitVersion="v7"' .cfg > .ph-orch.json
+o="$(CLAUDE_PROJECT_DIR="$R" ss "$R" startup)"
+[[ "$o" == *orch-init* && "$o" != *orch-sweep* ]] && ok "harness: Claude still gets upgrade offer, not sweep" || bad "harness: Claude still gets upgrade offer, not sweep" "$o"
+o="$(ss "$R" resume "$claude_log")"
+[ -z "$o" ] && ok "harness: Claude transcript alone skips sweep" || bad "harness: Claude transcript alone skips sweep" "$o"
+o="$(CLAUDE_PROJECT_DIR="$R" stop harness-claude)"
+[ -z "$o" ] && ok "harness: Claude Stop stays quiet for Codex lead" || bad "harness: Claude Stop stays quiet for Codex lead" "$o"
+CLAUDE_PROJECT_DIR="$R" expect_deny "harness: Claude guard still denies code edits" "$(j --arg c "$R" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:"src/app.js"}}')"
+in="$(cmd 'edit source' "$R" harness-post)"; CLAUDE_PROJECT_DIR="$R" guard "$in" >/dev/null
+echo y > src/app.js
+o="$(CLAUDE_PROJECT_DIR="$R" post "$in")"
+blocked "$o" && ok "harness: Claude post-hook still flags code edits" || bad "harness: Claude post-hook still flags code edits" "$o"
+git restore -- src/app.js
+o="$(CLAUDE_PROJECT_DIR="$R" ss "$R" startup "$codex_log")"
+[[ "$o" == *orch-sweep* ]] && ok "harness: Codex transcript wins over inherited Claude env" || bad "harness: Codex transcript wins over inherited Claude env" "$o"
+o="$(stop harness-codex "$R" "$codex_log")"
+blocked "$o" && ok "harness: Codex Stop still blocks for Codex lead" || bad "harness: Codex Stop still blocks for Codex lead" "$o"
+o="$(ss "$R" resume)"
+[[ "$o" == *orch-sweep* ]] && blocked "$(stop harness-unknown)" && ok "harness: unknown keeps sweep and Stop" || bad "harness: unknown keeps sweep and Stop" "$o"
+jq '.LEAD_HARNESS="claude"' .cfg > .ph-orch.json
+o="$(CLAUDE_PROJECT_DIR="$R" CODEX_HOME="$T/codex-data" ss "$R" startup "$T/codex-data/sessions/rollout-test.jsonl")"
+[ -z "$o" ] && [ -z "$(stop harness-claude-lead "$R" "$codex_log")" ] && ok "harness: Codex skips sweep and Stop for Claude lead" || bad "harness: Codex skips sweep and Stop for Claude lead" "$o"
+jq '.LEAD_HARNESS="any"' .cfg > .ph-orch.json
+o="$(ss "$R" resume "$claude_log")"
+[[ "$o" == *orch-sweep* ]] && blocked "$(stop harness-any "$R" "$codex_log")" && ok "harness: any keeps sweep and Stop in both harnesses" || bad "harness: any keeps sweep and Stop in both harnesses" "$o"
+mv .cfg .ph-orch.json
 
 # --- install.sh (fake HOME) -----------------------------------------------------
 FH="$T/home"; mkdir -p "$FH/.codex"

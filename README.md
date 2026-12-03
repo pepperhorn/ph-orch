@@ -27,7 +27,7 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
 
 ## Project context profiles
 
-Run `/orch-context` in Claude or `$orch-context` in Codex. From v7, `orch-init` offers it on setup and upgrade. It inventories MCP servers, Claude connectors, plugins, and skills, estimates startup cost, and asks which to keep. Commit the approved profile and settings so new worktrees inherit them.
+Run `/orch-context` in Claude or `$orch-context` in Codex. On setup or upgrade, `orch-init` offers it if `.ph-orch.json` has no `context` key. It inventories MCP servers, Claude connectors, plugins, and skills, estimates startup cost, and asks which to keep. Commit the approved profile and settings so new worktrees inherit them.
 
 Claude can prune plugins, skills, MCP servers, and signed-in claude.ai connectors (project `deniedMcpServers` removes them). In a trusted Codex project, MCP and plugin overrides work. Standalone Codex skills are inventory-only: Codex 0.166.0 loaded project skill overrides but still included the disabled fixture skill in its model prompt. The helper uses Bash, jq, and Python 3.11+ for TOML. See [the verification notes](tests/context-verification.md).
 
@@ -76,14 +76,16 @@ docs/wip/LEDGER.md         # the WIP ledger (lead is the only writer; Waiting on
 6. The lead merges (`gh pr merge --squash`), updates the ledger, cleans up the worktree, and writes the outcome and decisions to GBrain.
 
 ## Hooks
-Prose rules drift, so the lead's discipline is enforced by hooks. All three are no-ops outside a ph-orch repo's main checkout on its main branch, so implementer and reviewer worktrees aren't affected.
+The checkout guards and lead reminders run only in a configured repo's main checkout on its main branch.
 
 | Hook | Event | What it does |
 |---|---|---|
-| `session-start.sh` | SessionStart | Starts the throttled background kit update (see [Updates](#updates)). In a repo without `.ph-orch.json`: asks once whether to run `orch-init` (opt out with `.git/ph-orch-skip` or a committed `.ph-orch.skip`). In the lead's checkout, on a new thread: if `.ph-orch.json`'s `kitVersion` is older than the kit's `VERSION`, asks whether to run `orch-init` to upgrade (declining "skip this version" writes `.git/ph-orch-upgrade-skip`). Also summarises ledger rows waiting on the lead and open PRs not in the ledger, and asks it to run `orch-sweep` |
-| `lead-guard.sh` | PreToolUse | Denies the lead's file edits (edit tools and `apply_patch`) outside the docs, ADRs, ledger, `.ph-orch.json`, `AGENTS.md`, `CLAUDE.md`, `.claude/settings.json`, `.codex/config.toml`, `.claude/agents/orch-{implementer,reviewer}.md`, `.gitignore`, and any `LEAD_PATHS` globs, and denies `git push` while local commits on main touch code. Code changes have to be dispatched |
+| `session-start.sh` | SessionStart | Starts the throttled background kit update (see [Updates](#updates)). In a repo without `.ph-orch.json`: asks once whether to run `orch-init` (opt out with `.git/ph-orch-skip` or a committed `.ph-orch.skip`). In the main checkout, on a new thread: if `kitVersion` differs from the kit's `VERSION`, offers an `orch-init` upgrade (opt out for that version via `.git/ph-orch-upgrade-skip`). Only asks the lead harness to run `orch-sweep` for ledger rows waiting on the lead or open PRs not in the ledger |
+| `lead-guard.sh` | PreToolUse | Denies file edits (edit tools and `apply_patch`) outside the docs, ADRs, ledger, `.ph-orch.json`, `AGENTS.md`, `CLAUDE.md`, `.claude/settings.json`, `.codex/config.toml`, `.claude/agents/orch-{implementer,reviewer}.md`, `.gitignore`, and any `LEAD_PATHS` globs, and denies `git push` while local commits on main touch code. Code changes have to be dispatched |
 | `lead-post.sh` | PostToolUse (+ PostToolUseFailure in Claude) | After each shell or `apply_patch` call, checks git's actual state rather than parsing the command: blocks with undo steps if a local commit on main touches code, or if the call changed tracked code files (renames count both paths). After a failed call it reports the same as added context |
-| `lead-stop.sh` | Stop | Blocks the lead from ending its turn while any ledger row is waiting on it (the `Waiting on` column) or an open PR isn't in the ledger (its PR column, in the Active or Done table). Lets the turn end after `STOP_MAX_BLOCKS` (default 3) identical blocks, so it can't wedge a session |
+| `lead-stop.sh` | Stop | Blocks the lead harness from ending its turn while any ledger row is waiting on the lead (the `Waiting on` column) or an open PR isn't in the ledger (its PR column, in the Active or Done table). Lets the turn end after `STOP_MAX_BLOCKS` (default 3) identical blocks |
+
+Set `LEAD_HARNESS` in `.ph-orch.json` to `claude` or `codex` to limit sweep nudges and Stop blocks to that harness. The default `any` and unknown sessions keep the old behaviour. Kit updates, upgrade offers, and both checkout guards ignore this setting.
 
 Turn the guard hooks off for one repo with `.git/ph-orch-noguard`, or for one session with `PH_ORCH_GUARD=0`.
 
@@ -98,4 +100,4 @@ Turn the guard hooks off for one repo with `.git/ph-orch-noguard`, or for one se
 - Only the lead edits the ledger, and only on main. Code reaches main only through PRs.
 - All agents share one GitHub account, which can't approve its own PR, so verdicts are posted as review comments.
 - GBrain: everyone reads it, only the lead writes to it, and secrets never go in.
-- Routing (`IMPL_`/`ALT_`/`REVIEW_`/`ALT_REVIEW_` × `_PROVIDER`/`_MODEL`/`_OPTIONS` in `.ph-orch.json`, rendered into AGENTS.md §2): since v6 a `_MODEL` can be `latest:<family>` (`latest:sol`, `latest:sonnet`, `latest:opus`), which the lead resolves at dispatch time to the first model `orchestrator_capabilities` lists for that family on the row's instance (newest first), and records the id it used. If nothing matches, or the options don't fit the resolved model, it stops and asks. Pinned ids still work. New projects default to sentinels; upgrading from v5 offers to swap pins for them.
+- Routing (`IMPL_`/`ALT_`/`REVIEW_`/`ALT_REVIEW_` × `_PROVIDER`/`_MODEL`/`_OPTIONS` in `.ph-orch.json`, rendered into AGENTS.md §2): the lead resolves `latest:<family>` to the first model `orchestrator_capabilities` lists for that family on the row's instance (newest first) and records the id. If nothing matches or the options don't fit, it stops and asks. Pinned ids still work. New projects default to Sonnet (high effort) for Claude reviews and Sol (high reasoning) for Codex reviews. Upgrades keep existing routing unless you change it.

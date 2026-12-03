@@ -30,6 +30,7 @@ If `.ph-orch.json` exists, load the values from it and only ask about keys that 
 | `LEDGER` | `DOCS/wip/LEDGER.md` |
 | `DECISIONS_REL`, `LEDGER_REL` | the same paths relative to `DOCS` (used in docs/README.md) |
 | `MAIN_BRANCH` | the current default branch |
+| `LEAD_HARNESS` | `any` (default), `claude`, or `codex`. Don't infer it. Only the lead harness gets sweep nudges and Stop blocks |
 | `VERIFY_CMD` | from scripts, e.g. `npm run lint && npm test && npm run build`. Use `TODO: set verify command` if there are none |
 | `WORKTREE_SETUP` | e.g. `npm ci && cp "$(git worktree list \| head -1 \| cut -d' ' -f1)/.env" .env`. Say how secrets get in, and whether T3 project setup already covers it |
 | `PORT_BASE` | `5200` |
@@ -53,14 +54,14 @@ Skip this step on upgrade unless the user asks for it (the v5 → v6 sentinel of
 |---|---|---|---|
 | `IMPL_*` | `codex` | `latest:sol` | `{"reasoningEffort":"high"}` |
 | `ALT_*` | the user's Claude instance (the authenticated `claudeAgent*` one the user works in) | `latest:sonnet` | `{"effort":"high"}` |
-| `REVIEW_*` (reviews Codex work) | the same Claude instance | `latest:opus` | `{"effort":"high"}` |
+| `REVIEW_*` (reviews Codex work) | the same Claude instance | `latest:sonnet` | `{"effort":"high"}` |
 | `ALT_REVIEW_*` (reviews Claude work) | `codex` | `latest:sol` | `{"reasoningEffort":"high"}` |
 
 Each row has `_PROVIDER`, `_MODEL`, and `_OPTIONS` (inline JSON). `_MODEL` is either a pinned model id (e.g. `gpt-6.1-sol`) or a `latest:<family>` sentinel, which the lead resolves at dispatch time to the newest model in that family (AGENTS.md §2). Before writing, check each sentinel resolves on its instance (`orchestrator_capabilities` with `search: "<family>"`) and that the resolved model accepts the `_OPTIONS` values. Show the proposed table and let the user change it.
 
 ## 3. Write files
 
-1. Remember the previous `kitVersion`, then write or update `.ph-orch.json`. Set `kitVersion` to the value in `$KIT/VERSION` (v7) and keep existing keys, including `context`. On upgrade, add any missing new keys with their defaults so the rendered `AGENTS.md` and the hooks see them.
+1. Remember the previous `kitVersion`, then write or update `.ph-orch.json`. Set `kitVersion` to the value in `$KIT/VERSION` (v8) and keep existing keys, including `context`. On upgrade, add any missing new keys with their defaults so the rendered `AGENTS.md` and the hooks see them.
 2. **New files**: render them from `$KIT/template/` by replacing every `{{KEY}}` with its value. Rendered paths follow the config: decision templates go to `DECISIONS/`, the ledger to `LEDGER`. Never overwrite an existing `_TEMPLATE.md`, `LEDGER.md`, or ADR without asking.
 3. **`AGENTS.md` / `CLAUDE.md`**: render the template block, then:
    - If the file has no `ph-orch:begin` marker, insert the block at the **top** and keep the existing content below it.
@@ -76,7 +77,7 @@ Each row has `_PROVIDER`, `_MODEL`, and `_OPTIONS` (inline JSON). `_MODEL` is ei
 
 ## 4. Offer project context pruning
 
-On new installs and upgrades to v7 from v6 or older, offer to run `orch-context`. If accepted, follow [orch-context](../orch-context/SKILL.md) through inventory, user selection and apply. Ask for the selection before writing any profile or settings. Fold those files into the setup commit below. If declined, leave any existing profile and settings alone.
+If `.ph-orch.json` has no `context` key, offer to run `orch-context`. If accepted, follow [orch-context](../orch-context/SKILL.md) through inventory, user selection and apply. Ask for the selection before writing any profile or settings. Fold those files into the setup commit below. If declined, leave settings alone.
 
 ## 5. Verify and commit
 
@@ -94,6 +95,7 @@ If GBrain is available, create or update the project page (`GBRAIN_PROJECT`) wit
 - Where the docs, ADRs, and ledger are
 - That "hand over" or "handoff to" now produces a handoff doc
 - The routing table
+- The lead harness (`LEAD_HARNESS`)
 - The flow: PR → cross-model review → merge, and GBrain is read by everyone and written by the lead
 - How to start: describe a feature → the lead (Opus or Codex) specs and plans it → `orch-dispatch NNNN`
 - The lead keeps a Suggestions table (next steps, improvements, efficiencies, stack) with evidence, runs a health scan every `SCAN_DAYS`, and ends reports with up to 3 next steps. Suggestions wait for your OK unless they're quick-lane fixes

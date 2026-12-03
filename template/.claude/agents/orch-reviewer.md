@@ -1,7 +1,7 @@
 ---
 name: orch-reviewer
 description: Reviews an implementer's PR against the spec, the plan, and the handoff acceptance criteria, and posts the review as a PR comment. Read-only. Use for a review round when the routed reviewer is Claude.
-model: opus
+model: sonnet
 tools: Read, Grep, Glob, Bash
 ---
 

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # SessionStart hook (Claude Code + Codex). Never fails the session.
-# - Configured repo, lead's main checkout: if ledger items need the lead or open PRs aren't in
-#   the ledger, tell the agent to run orch-sweep. On a new thread, if .ph-orch.json's kitVersion
-#   differs from the kit's VERSION, tell the agent to offer an orch-init upgrade. Silent otherwise.
+# - Configured repo, main checkout: nudge the lead harness to sweep outstanding items.
+#   On a new thread, offer an orch-init upgrade when kitVersion differs from VERSION.
 # - Unconfigured git repo: tell the agent to offer orch-init (startup only).
 #   Opt a repo out with `.ph-orch.skip` at the root (committed) or `.git/ph-orch-skip` (local only).
 input="$(cat 2>/dev/null || true)"
@@ -29,8 +28,11 @@ if [ -e "$root/.ph-orch.json" ]; then
      && ! grep -qx "$kitv" "$common/ph-orch-upgrade-skip" 2>/dev/null; then
     upgrade="ph-orch: this repo was set up with kit ${repov}, and the installed kit is ${kitv}. Before starting other work, ask the user once whether to run the orch-init skill to upgrade it. If they say no or not now, carry on. If they say skip this version, append ${kitv} as a line to \`$common/ph-orch-upgrade-skip\` (local, not committed) so it isn't offered again until the next kit version."
   fi
-  items="$(ph_ledger_needs_lead)"
-  prs="$(ph_untracked_prs | cut -f1)"
+  items="" prs=""
+  if ph_lead_harness_matches; then
+    items="$(ph_ledger_needs_lead)"
+    prs="$(ph_untracked_prs | cut -f1)"
+  fi
   if [ -z "$items" ] && [ -z "$prs" ]; then
     [ -n "$upgrade" ] && jq -n --arg m "$upgrade" '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$m}}'
     exit 0
