@@ -84,7 +84,7 @@ ph_ledger_needs_lead() {
 }
 
 # ph_ledger_pr_cells → the PR-column cells of the Active and Done tables, one per line.
-# A row is a header when a separator row follows it, so blank lines inside a table (or several tables in one
+# A row is a header when a separator row (dashes) follows it, so blank lines inside a table (or several tables in one
 # section) are fine; a prose line ends the current table.
 ph_ledger_pr_cells() {
   local f="$PH_ROOT/$(ph_ledger)"
@@ -96,7 +96,7 @@ ph_ledger_pr_cells() {
     !sec { next }
     /^[ \t]*\|/ {
       line = $0; sub(/^[ \t]*\|/, "", line); sub(/\|[ \t\r]*$/, "", line)
-      if (line ~ /^[ \t:|-]*$/) {
+      if (line ~ /^[ \t:|-]*$/ && line ~ /-/) {
         if (have) { pi = 0; n = split(buf, c, "|"); for (i = 1; i <= n; i++) if (tolower(trim(c[i])) == "pr") pi = i; have = 0 }
         next
       }

@@ -29,20 +29,38 @@ done
 register() {
   local file="$1" event="$2" cmd="$3" timeout="$4"
   [ -f "$file" ] || echo '{}' > "$file"
-  # Drop this hook as registered by another ph-orch checkout (a second clone, or a moved or deleted one),
-  # so a machine with two clones doesn't run every hook twice. The last install wins.
-  local script="${cmd##*/hooks/}" other dir stale=()
+  # Take over this hook from another ph-orch checkout on this machine (a second clone, or a deleted one this
+  # installer recorded), so two clones don't run every hook twice. The last install wins. Ownership needs proof:
+  # an absolute path that is a ph-orch checkout now, or one listed in $KITS. Anything else is left alone.
+  # Codex trusts hooks by (group, handler) index, so the first stale entry is rewritten in place and later ones
+  # are removed only from the end, where nothing shifts; any others are reported for manual cleanup.
+  local script="${cmd##*/hooks/}" other dir stale=() codex=false
   script="${script%\'}"
+  case "$file" in */.codex/*) codex=true ;; esac
   while IFS= read -r other; do
     [ "$other" = "$cmd" ] && continue
     dir="${other#bash \'}"; dir="${dir%/hooks/$script\'}"
-    [ "$other" = "bash '$dir/hooks/$script'" ] || continue
-    { [ ! -e "$dir" ] || [ -f "$dir/skills/orch-init/SKILL.md" ]; } && stale+=("$other")
+    [ "$other" = "bash '$dir/hooks/$script'" ] && [ "${dir#/}" != "$dir" ] || continue
+    if [ -f "$dir/skills/orch-init/SKILL.md" ] || { [ ! -e "$dir" ] && grep -qxF "$dir" "$KITS" 2>/dev/null; }; then stale+=("$other"); fi
   done < <(jq -r --arg e "$event" '.hooks[$e][]?.hooks[]?.command // empty' "$file")
   if [ "${#stale[@]}" -gt 0 ]; then
     cp "$file" "$file.bak.$(date +%Y%m%d%H%M%S)"
-    jq --arg e "$event" --args '.hooks[$e] |= (map(.hooks |= map(select(.command as $c | $ARGS.positional | index($c) | not))) | map(select(.hooks | length > 0)))' "${stale[@]}" < "$file" > "$file.tmp" \
-      && mv "$file.tmp" "$file" && printf 'removed %s hook from another ph-orch checkout in %s: %s\n' "$event" "$file" "${stale[@]}"
+    jq --arg e "$event" --arg c "$cmd" --argjson t "$timeout" --argjson codex "$codex" --args '
+      def st: . as $x | $ARGS.positional | index($x) != null;
+      def trim: if (.hooks[$e] | length) == 0 then .
+        else .hooks[$e][-1].hooks as $h
+          | if ($h | length) > 0 and ($h[-1].command | st) then
+              (if ($h | length) == 1 then .hooks[$e] |= .[:-1] else .hooks[$e][-1].hooks |= .[:-1] end) | trim
+            else . end end;
+      (if ([.hooks[$e][]?.hooks[]?.command] | index($c)) != null then .
+       else ([.hooks[$e] | to_entries[] | .key as $g | .value.hooks | to_entries[] | select(.value.command | st) | [$g, .key]] | first) as $p
+         | .hooks[$e][$p[0]].hooks[$p[1]] |= (.command = $c | .timeout = $t) end)
+      | if $codex then trim
+        else .hooks[$e] |= map(if any(.hooks[]; .command | st) then (.hooks |= map(select(.command | st | not))) | select(.hooks | length > 0) else . end) end
+    ' "${stale[@]}" < "$file" > "$file.tmp" && mv "$file.tmp" "$file" && echo "took over $event hook from another ph-orch checkout in $file"
+    local left
+    left="$(jq -r --arg e "$event" --args '.hooks[$e][]?.hooks[]?.command | select(. as $x | $ARGS.positional | index($x) != null)' "${stale[@]}" < "$file")"
+    [ -z "$left" ] || printf 'NOTE %s: %s still has an old ph-orch hook (removing it would reset Codex trust for hooks after it): %s\n' "$file" "$event" "$left" >&2
   fi
   if jq -e --arg e "$event" --arg c "$cmd" '[.hooks[$e][]?.hooks[]?.command] | index($c)' "$file" >/dev/null; then
     echo "$event hook already in $file"; return 0
@@ -58,6 +76,8 @@ register_all() {
   register "$1" PostToolUse "bash '$KIT/hooks/lead-post.sh'" 10
   register "$1" Stop "bash '$KIT/hooks/lead-stop.sh'" 10
 }
+KITS="$HOME/.config/ph-orch/kits"   # every checkout that ran this installer, so a deleted one's hooks can be taken over
+mkdir -p "${KITS%/*}" && { grep -qxF "$KIT" "$KITS" 2>/dev/null || echo "$KIT" >> "$KITS"; }
 command -v jq >/dev/null || { echo "jq is required to register the hooks" >&2; exit 1; }
 chmod +x "$KIT"/hooks/*.sh "$KIT/update.sh"
 register_all "$HOME/.claude/settings.json"
