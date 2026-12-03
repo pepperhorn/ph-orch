@@ -296,6 +296,14 @@ touch "$U/.git/ph-orch-skip"
 o="$(ss "$U" startup)"; [ -z "$o" ] && ok "session: ph-orch-skip silent" || bad "session: ph-orch-skip silent" "$o"
 o="$(ss "$KIT" startup)"; [ -z "$o" ] && ok "session: kit itself silent" || bad "session: kit itself silent" "$o"
 
+# Blank lines inside the Active and Done tables (and a second table under Done) don't hide later rows.
+sed -e '/^| 0002 /i\\' -e '/^| 0010 /i\\' docs/wip/LEDGER.md > .l
+printf '\n| PR | Note |\n|---|---|\n| #12 | split table |\n' > .t
+awk -v t="$(cat .t)" '/^## Suggestions/{print t; print ""} {print}' .l > docs/wip/LEDGER.md; rm .l .t
+m="$(ss "$R" startup | jq -r '.hookSpecificOutput.additionalContext // empty')"
+[[ "$m" == *"3 open PR(s) not in the ledger (#9, #99, #100)"* ]] && ok "session: ledger tables survive blank lines" || bad "session: ledger tables survive blank lines" "$m"
+write_ledger
+
 # --- install.sh (fake HOME) -----------------------------------------------------
 FH="$T/home"; mkdir -p "$FH/.codex"
 echo '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"other"}]}]}}' > "$FH/.codex/hooks.json"
@@ -307,6 +315,15 @@ done
 [ "$(jq '[.hooks.PostToolUseFailure[]?.hooks[].command | select(test("lead-post"))] | length' "$FH/.claude/settings.json")" = 1 ] && ok "install: Claude PostToolUseFailure once" || bad "install: Claude PostToolUseFailure once"
 [ "$(jq '.hooks.PostToolUseFailure // [] | length' "$FH/.codex/hooks.json")" = 0 ] && ok "install: no PostToolUseFailure for Codex" || bad "install: no PostToolUseFailure for Codex"
 [ "$(jq -r '.hooks.Stop[0].hooks[0].command' "$FH/.codex/hooks.json")" = other ] && ok "install: existing Codex hook kept first" || bad "install: existing Codex hook kept first"
+# Another kit checkout's (or a deleted one's) registrations are replaced; unrelated hooks with the same script name stay.
+OK2="$T/kit2"; mkdir -p "$OK2/skills/orch-init"; touch "$OK2/skills/orch-init/SKILL.md"; NK="$T/notkit"; mkdir -p "$NK/hooks"
+jq --arg a "bash '$OK2/hooks/session-start.sh'" --arg b "bash '$T/gone/hooks/lead-stop.sh'" --arg c "bash '$NK/hooks/session-start.sh'" \
+  '.hooks.SessionStart += [{hooks:[{type:"command",command:$a}]},{hooks:[{type:"command",command:$c}]}] | .hooks.Stop += [{hooks:[{type:"command",command:$b}]}]' \
+  "$FH/.claude/settings.json" > "$T/s.json" && mv "$T/s.json" "$FH/.claude/settings.json"
+HOME="$FH" bash "$KIT/install.sh" >/dev/null 2>&1
+c="$(jq -c '[.hooks.SessionStart[], .hooks.Stop[] | .hooks[].command]' "$FH/.claude/settings.json")"
+[[ "$c" != *kit2* && "$c" != *gone* && "$c" == *notkit* && "$c" == *"$KIT/hooks/session-start.sh"* && "$c" == *"$KIT/hooks/lead-stop.sh"* ]] \
+  && ok "install: drops other kit checkouts' hooks" || bad "install: drops other kit checkouts' hooks" "$c"
 for s in orch-sweep orch-review orch-deslop orch-fix; do [ -L "$FH/.claude/skills/$s" ] && [ -L "$FH/.codex/skills/$s" ] && ok "install: $s linked" || bad "install: $s linked"; done
 
 # TokenEconomizer: fake clone + fake claude/codex that log their calls.

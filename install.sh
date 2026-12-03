@@ -29,6 +29,21 @@ done
 register() {
   local file="$1" event="$2" cmd="$3" timeout="$4"
   [ -f "$file" ] || echo '{}' > "$file"
+  # Drop this hook as registered by another ph-orch checkout (a second clone, or a moved or deleted one),
+  # so a machine with two clones doesn't run every hook twice. The last install wins.
+  local script="${cmd##*/hooks/}" other dir stale=()
+  script="${script%\'}"
+  while IFS= read -r other; do
+    [ "$other" = "$cmd" ] && continue
+    dir="${other#bash \'}"; dir="${dir%/hooks/$script\'}"
+    [ "$other" = "bash '$dir/hooks/$script'" ] || continue
+    { [ ! -e "$dir" ] || [ -f "$dir/skills/orch-init/SKILL.md" ]; } && stale+=("$other")
+  done < <(jq -r --arg e "$event" '.hooks[$e][]?.hooks[]?.command // empty' "$file")
+  if [ "${#stale[@]}" -gt 0 ]; then
+    cp "$file" "$file.bak.$(date +%Y%m%d%H%M%S)"
+    jq --arg e "$event" --args '.hooks[$e] |= (map(.hooks |= map(select(.command as $c | $ARGS.positional | index($c) | not))) | map(select(.hooks | length > 0)))' "${stale[@]}" < "$file" > "$file.tmp" \
+      && mv "$file.tmp" "$file" && printf 'removed %s hook from another ph-orch checkout in %s: %s\n' "$event" "$file" "${stale[@]}"
+  fi
   if jq -e --arg e "$event" --arg c "$cmd" '[.hooks[$e][]?.hooks[]?.command] | index($c)' "$file" >/dev/null; then
     echo "$event hook already in $file"; return 0
   fi

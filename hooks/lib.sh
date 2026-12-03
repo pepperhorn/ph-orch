@@ -84,23 +84,27 @@ ph_ledger_needs_lead() {
 }
 
 # ph_ledger_pr_cells → the PR-column cells of the Active and Done tables, one per line.
-# Only work-item rows count: Suggestions, Log, and prose elsewhere never mark a PR as tracked.
+# A row is a header when a separator row follows it, so blank lines inside a table (or several tables in one
+# section) are fine; a prose line ends the current table.
 ph_ledger_pr_cells() {
   local f="$PH_ROOT/$(ph_ledger)"
   [ -f "$f" ] || return 0
   awk '
     function trim(s) { gsub(/^[ \t]+|[ \t\r]+$/, "", s); return s }
-    /^##[ \t]/ { h = tolower($0); sec = (h ~ /^##[ \t]+(active|done)/); hdr = 0; pi = 0; next }
+    function flush() { if (have && pi) { split(buf, c, "|"); print trim(c[pi]) } have = 0 }
+    /^##[ \t]/ { flush(); h = tolower($0); sec = (h ~ /^##[ \t]+(active|done)/); pi = 0; next }
     !sec { next }
     /^[ \t]*\|/ {
       line = $0; sub(/^[ \t]*\|/, "", line); sub(/\|[ \t\r]*$/, "", line)
-      n = split(line, c, "|")
-      if (!hdr) { hdr = 1; for (i = 1; i <= n; i++) if (tolower(trim(c[i])) == "pr") pi = i; next }
-      if (line ~ /^[ \t:|-]*$/) next
-      if (pi) print trim(c[pi])
-      next
+      if (line ~ /^[ \t:|-]*$/) {
+        if (have) { pi = 0; n = split(buf, c, "|"); for (i = 1; i <= n; i++) if (tolower(trim(c[i])) == "pr") pi = i; have = 0 }
+        next
+      }
+      flush(); buf = line; have = 1; next
     }
-    { hdr = 0; pi = 0 }
+    /^[ \t\r]*$/ { next }
+    { flush(); pi = 0 }
+    END { flush() }
   ' "$f" 2>/dev/null
 }
 
