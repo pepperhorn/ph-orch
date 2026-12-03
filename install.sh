@@ -20,7 +20,7 @@ link() {
   fi
   ln -sfn "$src" "$dest"; echo "linked $dest"
 }
-for s in orch-init orch-dispatch orch-sweep orch-review orch-deslop orch-fix handoff; do
+for s in orch-init orch-context orch-dispatch orch-sweep orch-review orch-deslop orch-fix handoff; do
   link "$s" "$HOME/.claude/skills"
   link "$s" "$HOME/.codex/skills"
 done

@@ -25,6 +25,12 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
 `install.sh` also installs [TokenEconomizer](https://github.com/microsoft/TokenEconomizer) (Microsoft Research: per-repo micro-skills, tool pruning, failure-loop guard) as a user-scope Claude Code and Codex plugin, so it runs in every repo on the machine. It clones to `~/TokenEconomizer` (override with `PH_ORCH_TE_DIR`) and pulls it on each install. Needs Python 3.10+. Problems only warn, they never fail the kit install. Skip it with `PH_ORCH_TOKENECONOMIZER=0`.
 - Codex asks you to trust its hooks once. In Claude, run `/tokeneconomizer:toolprune refresh-catalog` once per machine.
 
+## Project context profiles
+
+Run `/orch-context` in Claude or `$orch-context` in Codex. From v7, `orch-init` offers it on setup and upgrade. It inventories MCP servers, Claude connectors, plugins, and skills, estimates startup cost, and asks which to keep. Commit the approved profile and settings so new worktrees inherit them.
+
+Claude can prune plugins, skills, MCP servers, and signed-in claude.ai connectors (project `deniedMcpServers` removes them). In a trusted Codex project, MCP and plugin overrides work. Standalone Codex skills are inventory-only: Codex 0.166.0 loaded project skill overrides but still included the disabled fixture skill in its model prompt. The helper uses Bash, jq, and Python 3.11+ for TOML. See [the verification notes](tests/context-verification.md).
+
 ## Shared GBrain
 One brain serves every box. make-1 runs `gbrain serve --http` as the systemd user service `gbrain-http` (bound to `127.0.0.1:3131`), and `tailscale serve` exposes it tailnet-only at `https://make-1.piranha-bitterling.ts.net:8448/mcp`. The brain's pages still sync to the private repo `pepperhorn/personal-brain`.
 
@@ -40,6 +46,7 @@ Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-sp
 | Skill | Who | What |
 |---|---|---|
 | `orch-init` | lead | Scaffold or upgrade a new or existing project: AGENTS.md, CLAUDE.md, docs tree, ledger, routing, `.ph-orch.json` |
+| `orch-context` | lead | Inventory and choose a committed per-project context profile |
 | `orch-dispatch NNNN` | lead | Handoffs → commit → `delegate_task` per task → draft PRs → cross-model PR review rounds → merge → GBrain write-back |
 | `orch-sweep` | lead | Finds and acts on outstanding work: ledger rows waiting on the lead, open PRs not in the ledger (adopt → review → merge), and small issues or follow-ups (quick lane) |
 | `handoff` | anyone | Auto-triggers on "hand over" / "handoff to" / "park this" and writes a handoff doc |
@@ -53,7 +60,7 @@ Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-sp
 ```
 AGENTS.md                  # shared rules for all agents: paths, roles, routing, handoff, worktrees/PRs, GBrain
 CLAUDE.md                  # @AGENTS.md + Claude-specific notes
-.ph-orch.json              # your values, incl. model routing; upgrades re-apply them
+.ph-orch.json              # your values, routing and optional context profile
 .claude/agents/orch-implementer.md, orch-reviewer.md
 docs/README.md             # doc index
 docs/specs/ plans/ handoffs/ decisions/   # each with _TEMPLATE.md
@@ -74,7 +81,7 @@ Prose rules drift, so the lead's discipline is enforced by hooks. All three are 
 | Hook | Event | What it does |
 |---|---|---|
 | `session-start.sh` | SessionStart | Starts the throttled background kit update (see [Updates](#updates)). In a repo without `.ph-orch.json`: asks once whether to run `orch-init` (opt out with `.git/ph-orch-skip` or a committed `.ph-orch.skip`). In the lead's checkout, on a new thread: if `.ph-orch.json`'s `kitVersion` is older than the kit's `VERSION`, asks whether to run `orch-init` to upgrade (declining "skip this version" writes `.git/ph-orch-upgrade-skip`). Also summarises ledger rows waiting on the lead and open PRs not in the ledger, and asks it to run `orch-sweep` |
-| `lead-guard.sh` | PreToolUse | Denies the lead's file edits (edit tools and `apply_patch`) outside the docs, ADRs, ledger, `.ph-orch.json`, `AGENTS.md`, `CLAUDE.md`, `.claude/agents/orch-{implementer,reviewer}.md`, `.gitignore`, and any `LEAD_PATHS` globs, and denies `git push` while local commits on main touch code. Code changes have to be dispatched |
+| `lead-guard.sh` | PreToolUse | Denies the lead's file edits (edit tools and `apply_patch`) outside the docs, ADRs, ledger, `.ph-orch.json`, `AGENTS.md`, `CLAUDE.md`, `.claude/settings.json`, `.codex/config.toml`, `.claude/agents/orch-{implementer,reviewer}.md`, `.gitignore`, and any `LEAD_PATHS` globs, and denies `git push` while local commits on main touch code. Code changes have to be dispatched |
 | `lead-post.sh` | PostToolUse (+ PostToolUseFailure in Claude) | After each shell or `apply_patch` call, checks git's actual state rather than parsing the command: blocks with undo steps if a local commit on main touches code, or if the call changed tracked code files (renames count both paths). After a failed call it reports the same as added context |
 | `lead-stop.sh` | Stop | Blocks the lead from ending its turn while any ledger row is waiting on it (the `Waiting on` column) or an open PR isn't in the ledger (its PR column, in the Active or Done table). Lets the turn end after `STOP_MAX_BLOCKS` (default 3) identical blocks, so it can't wedge a session |
 

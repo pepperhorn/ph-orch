@@ -60,7 +60,7 @@ Each row has `_PROVIDER`, `_MODEL`, and `_OPTIONS` (inline JSON). `_MODEL` is ei
 
 ## 3. Write files
 
-1. Write or update `.ph-orch.json` (flat key → value; add `"kitVersion": "v6"`). On upgrade, add any missing new keys with their defaults so the rendered `AGENTS.md` and the hooks see them.
+1. Remember the previous `kitVersion`, then write or update `.ph-orch.json`. Set `kitVersion` to the value in `$KIT/VERSION` (v7) and keep existing keys, including `context`. On upgrade, add any missing new keys with their defaults so the rendered `AGENTS.md` and the hooks see them.
 2. **New files**: render them from `$KIT/template/` by replacing every `{{KEY}}` with its value. Rendered paths follow the config: decision templates go to `DECISIONS/`, the ledger to `LEDGER`. Never overwrite an existing `_TEMPLATE.md`, `LEDGER.md`, or ADR without asking.
 3. **`AGENTS.md` / `CLAUDE.md`**: render the template block, then:
    - If the file has no `ph-orch:begin` marker, insert the block at the **top** and keep the existing content below it.
@@ -74,18 +74,22 @@ Each row has `_PROVIDER`, `_MODEL`, and `_OPTIONS` (inline JSON). `_MODEL` is ei
 5. `.gitignore`: make sure worktree folders the project might create (e.g. `.worktrees/`) are ignored, without duplicating lines.
 6. **Remote**: `gh auth status` must pass. If `REMOTE` uses SSH and `git ls-remote` fails, offer to run `gh auth setup-git` and switch the remote to HTTPS.
 
-## 4. Verify and commit
+## 4. Offer project context pruning
+
+On new installs and upgrades to v7 from v6 or older, offer to run `orch-context`. If accepted, follow [orch-context](../orch-context/SKILL.md) through inventory, user selection and apply. Ask for the selection before writing any profile or settings. Fold those files into the setup commit below. If declined, leave any existing profile and settings alone.
+
+## 5. Verify and commit
 
 ```bash
 grep -rn '{{' AGENTS.md CLAUDE.md "$DOCS"/README.md "$DOCS"/*/_TEMPLATE.md "$DECISIONS"/_TEMPLATE.md || echo "no placeholders left"
 grep -c 'ph-orch:begin' AGENTS.md CLAUDE.md   # each must be 1
 ```
 
-Show `git status` and a short summary. If the user agrees, commit on the main branch (`chore: set up ph-orch agent orchestration`) and push. This is a docs-only lead commit, which AGENTS.md §4 allows straight to main. Worktrees are created from commits, so implementers won't see any of this until it's committed.
+Show `git status` and a short summary. If the user agrees, commit on the main branch (`chore: set up ph-orch agent orchestration`) and push. AGENTS.md §4 allows this project setup commit straight to main. Worktrees are created from commits, so implementers won't see any of this until it's committed.
 
 If GBrain is available, create or update the project page (`GBRAIN_PROJECT`) with a link to `AGENTS.md`, the docs, and the ledger.
 
-## 5. Tell the user
+## 6. Tell the user
 
 - Where the docs, ADRs, and ledger are
 - That "hand over" or "handoff to" now produces a handoff doc
