@@ -288,6 +288,13 @@ o="$(ss "$R" resume)"; [ -n "$o" ] && ok "session: resume also reports" || bad "
 [[ "$m" == *"set up with kit unknown"*"orch-init"* ]] && ok "session: old kitVersion offers upgrade" || bad "session: old kitVersion offers upgrade" "$m"
 [[ "$(ss "$R" resume)" != *"set up with kit"* ]] && ok "session: upgrade offer only on startup" || bad "session: upgrade offer only on startup"
 KV="$(cat "$KIT/VERSION")"
+for doc in AGENTS.md CLAUDE.md; do
+  grep -qF "<!-- ph-orch:begin $KV —" "$KIT/template/$doc" && ok "template: $doc matches kit version" || bad "template: $doc matches kit version"
+done
+grep -qF "\`\$KIT/VERSION\` ($KV)" "$KIT/skills/orch-init/SKILL.md" && ok "orch-init: version note matches kit version" || bad "orch-init: version note matches kit version"
+awk '/^## 5a\./ { in_section=1; next } /^## / { in_section=0 } in_section' "$KIT/template/AGENTS.md" |
+  grep -qFx "  ~/.t3/projects/mybuddy/bin/buddy-verify --marker '[mybuddy #<id>]' --thread '<your own T3 thread id>'" &&
+  ok "template: lead autonomy includes the exact Mybuddy verifier command" || bad "template: lead autonomy includes the exact Mybuddy verifier command"
 echo "$KV" > "$R/.git/ph-orch-upgrade-skip"
 [[ "$(ss "$R" startup)" != *"set up with kit"* ]] && ok "session: upgrade-skip silences this version" || bad "session: upgrade-skip silences this version"
 rm "$R/.git/ph-orch-upgrade-skip"; jq --arg v "$KV" '.kitVersion=$v' .ph-orch.json > .p && mv .p .ph-orch.json
