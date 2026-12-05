@@ -291,6 +291,7 @@ KV="$(cat "$KIT/VERSION")"
 for doc in AGENTS.md CLAUDE.md; do
   grep -qF "<!-- ph-orch:begin $KV —" "$KIT/template/$doc" && ok "template: $doc matches kit version" || bad "template: $doc matches kit version"
 done
+grep -qF "\`\$KIT/VERSION\` ($KV)" "$KIT/skills/orch-init/SKILL.md" && ok "orch-init: version note matches kit version" || bad "orch-init: version note matches kit version"
 awk '/^## 5a\./ { in_section=1; next } /^## / { in_section=0 } in_section' "$KIT/template/AGENTS.md" |
   grep -qFx "  ~/.t3/projects/mybuddy/bin/buddy-verify --marker '[mybuddy #<id>]' --thread '<your own T3 thread id>'" &&
   ok "template: lead autonomy includes the exact Mybuddy verifier command" || bad "template: lead autonomy includes the exact Mybuddy verifier command"
