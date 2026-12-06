@@ -31,7 +31,7 @@ MAIN=$(jq -r .MAIN_BRANCH .ph-orch.json); REMOTE=$(jq -r .REMOTE .ph-orch.json);
 4. **GBrain**: search it for the project and for related decisions and gotchas. Add anything relevant to the handoff's "Known gotchas" section.
 
 ## B. Write dispatch handoffs, commit, and push
-For **every** task that's ready (all its dependencies merged), write a handoff from the template with type `dispatch`, plus its branch, port, and base commit. Set the ledger row(s) to `dispatched`, Waiting on `lead: delegate`. **Commit and push** to `$MAIN`. Worktrees are created from the local commit, and uncommitted edits are not copied.
+For **every** task that's ready (all its dependencies merged), write a handoff from the template with type `dispatch`, plus its branch, port, and base commit. Under **Verify with**, map checks to the acceptance criteria. For a changed user journey, name the entry point, role or fixture, and expected end state. Set the ledger row(s) to `dispatched`, Waiting on `lead: delegate`. **Commit and push** to `$MAIN`. Worktrees are created from the local commit, and uncommitted edits are not copied.
 
 ## C. Delegate (T3 orchestration v2)
 Choose the implementer route from AGENTS.md §2. If its model is `latest:<family>`, resolve it once for this round as AGENTS.md §2 says (`orchestrator_capabilities` with `search: "<family>"`, first model for that providerInstanceId) and use the resolved id as `model` for every task in the round. If nothing matches or an option value isn't listed for that model, stop and tell the human. Make one `delegate_task` per task:
@@ -52,9 +52,9 @@ You are an implementer. Read AGENTS.md, then <handoff path>, and follow it exact
 Branch: if `git branch --show-current` is not orch/K-<slug>, run `git switch -c orch/K-<slug>`.
 Fill in "Receiver ack" first, then implement only within "Files you own".
 Once Verify with passes, run the `orch-deslop` skill (`~/.claude/skills/orch-deslop/SKILL.md`, or the same path under `~/.codex/skills`). Apply its prose rules to the return handoff and PR body.
-When done: commit a return handoff …--<you>-to-lead.md, then
+In the return handoff …--<you>-to-lead.md, record proof for each criterion: tested SHA, environment, check, result (pass, fail, or not run), and evidence or reason it was not run. For a changed user journey, include the preview click-through actions and observed end state. Report partial if a required pre-merge criterion remains unproven, or blocked if you cannot proceed. Commit the handoff, then
   git push -u <REMOTE> orch/K-<slug>
-  gh pr create --draft --base <MAIN> --head orch/K-<slug> --title "K: <title>" --body "<links to spec, plan, both handoffs; verification output>"
+  gh pr create --draft --base <MAIN> --head orch/K-<slug> --title "K: <title>" --body "<links to spec, plan, both handoffs; proof summary and outstanding checks>"
 Don't watch or poll the PR.
 Final message: outcome, PR URL, branch, worktree path (`git rev-parse --show-toplevel`), head SHA, return-handoff path.
 ```
@@ -107,7 +107,7 @@ Merge in the plan's merge order:
 3. **Gate on checks for the current head**: `gh pr checks <n>`. Every check must pass, and the head SHA (`gh pr view <n> --json headRefOid`) must be the one that was reviewed. If anything failed, set the ledger to `changes-requested` and resume the implementer with the failing check output and: "Use the `orch-fix` skill." Don't merge. If the head changed after review, run another review round.
 4. `gh pr merge <n> --$MERGE --match-head-commit <reviewed sha>` (don't use `--delete-branch`, because the branch is still checked out in a worktree).
 5. `git pull --ff-only $REMOTE $MAIN`, then run the item's verify on `$MAIN`. If it fails, open a fix item right away. Don't push follow-up fixes to `$MAIN` directly.
-6. Move the ledger row to Done (with the PR URL), add a log line, and set the handoffs to `closed`. Commit and push. Until this is done the row is `merged` with Waiting on `lead: close`, and the Stop hook will hold you to it.
+6. Move the ledger row to Done (with the PR URL), add a log line, and set the handoffs to `closed`. Record what was verified on `$MAIN` and identify any separately tracked rollout checks still pending. Commit and push. Until this is done the row is `merged` with Waiting on `lead: close`, and the Stop hook will hold you to it.
 7. Once the human agrees: `t3_worktree_list`, then `git worktree remove <path>`, `git branch -d orch/K-<slug>`, `git push $REMOTE --delete orch/K-<slug>`. Call `unwatch_pull_request` if you watched it.
 8. Dispatch every task that's now unblocked, in this turn (back to B).
 
@@ -124,7 +124,7 @@ One page per idea. Link back to repo paths. Never include secrets. If GBrain isn
 Use it for one small concern that needs no spec: a bug fix, a typo, a failing test, a lint error, a small follow-up from a return handoff or an issue. It isn't for anything touching schema or migrations, public APIs, dependencies, CI or infra, or auth; anything needing a design choice; or more than one concern. Those become normal items (a `proposed` row for the human).
 
 1. Add a ledger row: next `NNNN`, title `[quick] <title>`, status `dispatched`, Waiting on `lead: delegate`.
-2. Write a short handoff from the template with type `quick`. Fill in only Goal, Files you own, Acceptance criteria, and Verify with (plus the branch `orch/NNNN-<slug>`, base commit, and port if needed). Commit and push.
+2. Write a short handoff from the template with type `quick`. Fill in only Goal, Files you own, Acceptance criteria, and Verify with (plus the branch `orch/NNNN-<slug>`, base commit, and port if needed). Use the same **Verify with** guidance as in B. Commit and push.
 3. Delegate it exactly as in C (`clientRequestId: "NNNN-impl-r1"`). Batch it with any other ready work in the same turn.
 4. From there it's the normal path: D (draft PR) → E (cross-model review) → F (merge, per AGENTS.md §5a) → G only if there's something worth remembering.
 

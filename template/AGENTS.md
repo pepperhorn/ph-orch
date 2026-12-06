@@ -117,12 +117,13 @@ Related words: **"park"** means write a handoff addressed to `future` and set th
 
 ## 6. Definition of done (implementer)
 
-- [ ] Acceptance criteria in the handoff are met
+- [ ] The return handoff records the evidence or gap for each acceptance criterion. If a required pre-merge criterion remains unproven, report `partial`, or `blocked` if you cannot proceed
+- [ ] Changed user journeys were exercised on the running preview, with actions and observed outcomes recorded under **Proof of done**
 - [ ] Verification commands pass: `{{VERIFY_CMD}}`
 - [ ] Only the files you own were changed (`git diff --stat {{MAIN_BRANCH}}...HEAD`)
 - [ ] `orch-deslop` run on the diff and your prose, and verify re-run after it
 - [ ] Return handoff written and committed on your branch
-- [ ] Branch pushed and draft PR opened; its body links the handoffs and pastes the verification output
+- [ ] Branch pushed and draft PR opened. Its body links the handoffs and summarizes the proof and any outstanding checks
 - [ ] No unrecorded decisions: anything non-obvious goes in the return handoff's "Decisions made" section
 
 ## 7. Escalate, don't improvise
