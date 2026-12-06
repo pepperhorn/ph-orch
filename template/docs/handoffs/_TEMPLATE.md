@@ -26,6 +26,7 @@
 - [ ]
 
 ## Verify with
+<!-- Map commands or manual checks to the acceptance criteria. For a changed user journey, name the entry point, role or fixture, and expected end state. Use the project's existing browser runner or preview. -->
 ```bash
 ```
 
@@ -45,7 +46,10 @@
 - **PR:** <url>
 - **Commits:** <sha range>
 - **What changed:**
-- **Verification output:** <paste tail>
+- **Proof of done**
+  - <Criterion> — <pass | fail | not run> on <tested SHA and environment> — <check, observed result, and evidence link or output>
+  <!-- One entry per criterion. For click-throughs, include actions, observed end state, and viewport if relevant. Attach a trace or screenshot when useful. A screenshot alone does not prove a transition or persistence. -->
+  <!-- For not run, say why. Report partial if a required pre-merge criterion remains unproven, or blocked if work cannot proceed. Name any separate staging, live, or device checks still pending. -->
 - **Decisions made:** <anything a reviewer would ask "why?" about; flag any that deserve an ADR>
 - **Out-of-scope issues found:**
 - **Follow-ups:**

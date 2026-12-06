@@ -32,10 +32,14 @@ Report regressions the diff causes, including ones caused by **removed** code (a
 - A bespoke helper where the codebase already has one, or logic placed in the wrong layer or package.
 - Independent work run in sequence for no reason, or related updates that can leave state half-applied.
 
+**Proof of done**
+- Check the return handoff's evidence against each acceptance criterion and run the handoff's **Verify with** commands yourself. Report what you verified independently and what is still unverified. Accept equivalent evidence from older handoffs or adopted PRs rather than requiring the new format.
+- If the PR changes a user journey, replay its critical path on a preview of the reviewed SHA. Use the project's existing runner and choose one meaningful edge, failure, or recovery path yourself. Record the environment, actions, and observed outcomes. A screenshot can prove appearance, but not what happens after a click or reload.
+- If a check cannot run in the available environment, say why and what remains unproven. Local, fixture, staging, live, and physical-device evidence are not interchangeable. Keep any agreed post-merge checks separate from the review verdict.
+
 **Process**
 - Scope: were files touched outside the handoff's "Files you own"?
 - Undocumented decisions: anything a reader would ask "why?" about that the return handoff doesn't explain.
-- Run the handoff's **Verify with** commands yourself. Report what actually happened.
 
 ## 3. Calibrate
 - Finish the research before you report. Don't write "this is fine if the backend handles X" when you can read the backend.
@@ -53,7 +57,8 @@ First check the PR still points at your SHA (`gh pr view <n> --json headRefOid`)
 
 - First line: `Verdict: approve` or `Verdict: changes-requested`.
 - Findings ranked by severity (correctness, breakage, and security first, then structure). Each has `file:line`, the problem, and the fix.
-- Request changes for any real bug, failed verify, scope breach, or clear structural regression (one of the maintainability items above, with a simpler path you can name). Don't block on taste.
+- Request changes for any real bug, failed verify, required pre-merge acceptance criterion that remains unproven, scope breach, or clear structural regression (one of the maintainability items above, with a simpler path you can name). Don't block on taste.
+- Summarize proof of done for the reviewed SHA, including any remaining checks and where they must run.
 - End with `Suggestions (non-blocking)`: up to 3 improvements beyond this PR, each with `file:line` evidence. Omit it if you have none.
 
 Final message: the verdict, the review URL, and the head SHA you reviewed.
