@@ -61,7 +61,7 @@ Each row has `_PROVIDER`, `_MODEL`, and `_OPTIONS` (inline JSON). `_MODEL` is ei
 
 ## 3. Write files
 
-1. Remember the previous `kitVersion`, then write or update `.ph-orch.json`. Set `kitVersion` to the value in `$KIT/VERSION` (v9) and keep existing keys, including `context`. On upgrade, add any missing new keys with their defaults so the rendered `AGENTS.md` and the hooks see them.
+1. Remember the previous `kitVersion`, then write or update `.ph-orch.json`. Set `kitVersion` to the value in `$KIT/VERSION` (v10) and keep existing keys, including `context`. On upgrade, add any missing new keys with their defaults so the rendered `AGENTS.md` and the hooks see them.
 2. **New files**: render them from `$KIT/template/` by replacing every `{{KEY}}` with its value. Rendered paths follow the config: decision templates go to `DECISIONS/`, the ledger to `LEDGER`. Never overwrite an existing `_TEMPLATE.md`, `LEDGER.md`, or ADR without asking.
 3. **`AGENTS.md` / `CLAUDE.md`**: render the template block, then:
    - If the file has no `ph-orch:begin` marker, insert the block at the **top** and keep the existing content below it.
@@ -72,6 +72,7 @@ Each row has `_PROVIDER`, `_MODEL`, and `_OPTIONS` (inline JSON). `_MODEL` is ei
    - If it was customised, show the user `diff` against the current template and ask. Merge the kit's changes into their version only with their OK.
 4a. **Ledger upgrade** (from v2): if the existing ledger's Active table has no `Waiting on` column, show the user the change and, with their OK, add it right after `Status` (header, separator, and an extra cell in every row). Fill it for each Active row: `child <taskId>` or `review <taskId>` if a task is in flight, `ci` if you're watching checks, `human: <why>` if it waits on them, otherwise `lead: <next action>`. Add the `Waiting on` and `Type` legend lines from the template under the Status line. If there's no `## Suggestions` section, add it (with `Last health scan: never`) above `## Log`.
 4b. **Routing upgrade** (from v5): for each `_MODEL` in `.ph-orch.json` that is a pinned id, propose the matching sentinel (`gpt-*-sol` → `latest:sol`, `claude-sonnet-*` → `latest:sonnet`, `claude-opus-*` → `latest:opus`). Show the user the diff of `.ph-orch.json` and, with their OK, apply it. Keep any pin the user wants to keep, and leave ids with no obvious family alone.
+4c. **Verification guidance** (new in v10): for older projects, show the relevant additions to `$DOCS/plans/_TEMPLATE.md` and `$DOCS/handoffs/_TEMPLATE.md`. With the user's OK, add the guidance without replacing project-specific sections. Existing work items do not need rewriting.
 5. `.gitignore`: make sure worktree folders the project might create (e.g. `.worktrees/`) are ignored, without duplicating lines.
 6. **Remote**: `gh auth status` must pass. If `REMOTE` uses SSH and `git ls-remote` fails, offer to run `gh auth setup-git` and switch the remote to HTTPS.
 

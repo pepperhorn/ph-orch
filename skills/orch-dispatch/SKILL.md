@@ -29,9 +29,13 @@ MAIN=$(jq -r .MAIN_BRANCH .ph-orch.json); REMOTE=$(jq -r .REMOTE .ph-orch.json);
 2. Parallel tasks' **Owns** globs don't overlap. If they do, run those tasks one after another or fix the plan first.
 3. `git status` is clean except for the docs you're about to commit. Run `git pull --ff-only $REMOTE $MAIN`, then note `BASE=$(git rev-parse HEAD)`. That's the handoff's "Base commit".
 4. **GBrain**: search it for the project and for related decisions and gotchas. Add anything relevant to the handoff's "Known gotchas" section.
+5. If an unresolved assumption could invalidate the plan, test the smallest in-scope slice that could disprove it before dispatching dependent work. Record the result and adjust the plan if needed. If the check needs implementation, make it a scoped first task.
+6. For an important boundary between tasks, name one owner for an integrated check, when it can run, and the failure or recovery it must cover. For stateful behavior, name the relevant transitions, expected end state, and what must always hold.
 
 ## B. Write dispatch handoffs, commit, and push
 For **every** task that's ready (all its dependencies merged), write a handoff from the template with type `dispatch`, plus its branch, port, and base commit. Under **Verify with**, map checks to the acceptance criteria. For a changed user journey, name the entry point, role or fixture, and expected end state. Set the ledger row(s) to `dispatched`, Waiting on `lead: delegate`. **Commit and push** to `$MAIN`. Worktrees are created from the local commit, and uncommitted edits are not copied.
+
+For a consequential fix or risky behavior change, name one must-not-break claim and the focused check that could disprove it. Use the same check on the broken base or a deliberately broken local fixture and on the candidate. List the broken-case setup separately from candidate commands. Name the expected failure and whether both results are required before merge. A setup failure or unrelated assertion does not count.
 
 ## C. Delegate (T3 orchestration v2)
 Choose the implementer route from AGENTS.md §2. If its model is `latest:<family>`, resolve it once for this round as AGENTS.md §2 says (`orchestrator_capabilities` with `search: "<family>"`, first model for that providerInstanceId) and use the resolved id as `model` for every task in the round. If nothing matches or an option value isn't listed for that model, stop and tell the human. Make one `delegate_task` per task:
@@ -51,8 +55,8 @@ Brief (keep it short, because the handoff doc is the source of truth):
 You are an implementer. Read AGENTS.md, then <handoff path>, and follow it exactly.
 Branch: if `git branch --show-current` is not orch/K-<slug>, run `git switch -c orch/K-<slug>`.
 Fill in "Receiver ack" first, then implement only within "Files you own".
-Once Verify with passes, run the `orch-deslop` skill (`~/.claude/skills/orch-deslop/SKILL.md`, or the same path under `~/.codex/skills`). Apply its prose rules to the return handoff and PR body.
-In the return handoff …--<you>-to-lead.md, record proof for each criterion: tested SHA, environment, check, result (pass, fail, or not run), and evidence or reason it was not run. For a changed user journey, include the preview click-through actions and observed end state. Report partial if a required pre-merge criterion remains unproven, or blocked if you cannot proceed. Commit the handoff, then
+Once the candidate Verify with checks pass, run the `orch-deslop` skill (`~/.claude/skills/orch-deslop/SKILL.md`, or the same path under `~/.codex/skills`). Apply its prose rules to the return handoff and PR body.
+In the return handoff …--<you>-to-lead.md, record proof for each criterion: tested SHA, environment, check, result (pass, fail, or not run), and evidence or reason it was not run. For a named must-not-break check, record the expected failure on the broken base or fixture and the passing result on the candidate, or explain the gap. For a changed user journey, include the preview click-through actions and observed end state. Report partial if required pre-merge proof remains missing, or blocked if you cannot proceed. Commit the handoff, then
   git push -u <REMOTE> orch/K-<slug>
   gh pr create --draft --base <MAIN> --head orch/K-<slug> --title "K: <title>" --body "<links to spec, plan, both handoffs; proof summary and outstanding checks>"
 Don't watch or poll the PR.
