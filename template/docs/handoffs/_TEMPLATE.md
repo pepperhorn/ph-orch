@@ -51,7 +51,7 @@
   - <Criterion> — <pass | fail | not run> on <tested SHA and environment> — <check, observed result, and evidence link or output>
   <!-- One entry per criterion. For click-throughs, include actions, observed end state, and viewport if relevant. Attach a trace or screenshot when useful. A screenshot alone does not prove a transition or persistence. -->
   <!-- For a must-not-break check, record the command, broken SHA or fixture condition, expected failing assertion and observed failure, then the candidate SHA and passing result. Report any side of the comparison that was not run. -->
-  <!-- For not run, say why. Report partial if a required pre-merge criterion remains unproven, or blocked if work cannot proceed. Name any separate staging, live, or device checks still pending. -->
+  <!-- For not run, say why. Report partial if required pre-merge proof is missing, or blocked if work cannot proceed. Name any separate staging, live, or device checks still pending. -->
 - **Decisions made:** <anything a reviewer would ask "why?" about; flag any that deserve an ADR>
 - **Out-of-scope issues found:**
 - **Follow-ups:**

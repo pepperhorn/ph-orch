@@ -30,10 +30,12 @@ MAIN=$(jq -r .MAIN_BRANCH .ph-orch.json); REMOTE=$(jq -r .REMOTE .ph-orch.json);
 3. `git status` is clean except for the docs you're about to commit. Run `git pull --ff-only $REMOTE $MAIN`, then note `BASE=$(git rev-parse HEAD)`. That's the handoff's "Base commit".
 4. **GBrain**: search it for the project and for related decisions and gotchas. Add anything relevant to the handoff's "Known gotchas" section.
 5. If an unresolved assumption could invalidate the plan, test the smallest in-scope slice that could disprove it before dispatching dependent work. Record the result and adjust the plan if needed. If the check needs implementation, make it a scoped first task.
-6. For an important boundary between tasks, name one owner for an integrated check, when it can run, and the failure or recovery it must cover. For stateful behavior, name the relevant transitions, expected end state, and what must always hold.
+6. For an important boundary between tasks, name one owner for an integrated check, when it can run, and the failure or recovery it must cover. Prefer the task that already depends on the other side. For stateful behavior, name the relevant transitions, expected end state, and what must always hold.
 
 ## B. Write dispatch handoffs, commit, and push
 For **every** task that's ready (all its dependencies merged), write a handoff from the template with type `dispatch`, plus its branch, port, and base commit. Under **Verify with**, map checks to the acceptance criteria. For a changed user journey, name the entry point, role or fixture, and expected end state. Set the ledger row(s) to `dispatched`, Waiting on `lead: delegate`. **Commit and push** to `$MAIN`. Worktrees are created from the local commit, and uncommitted edits are not copied.
+
+Copy each integrated check into its owner's **Verify with**. Include when it is due and whether it is required before that task merges.
 
 For a consequential fix or risky behavior change, name one must-not-break claim and the focused check that could disprove it. Use the same check on the broken base or a deliberately broken local fixture and on the candidate. List the broken-case setup separately from candidate commands. Name the expected failure and whether both results are required before merge. A setup failure or unrelated assertion does not count.
 
