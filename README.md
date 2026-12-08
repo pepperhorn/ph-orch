@@ -21,7 +21,7 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
 - New hooks need trusting again in Codex on each machine.
 - Opt out on one machine with `.git/ph-orch-noupdate`; turn off the automatic run with `PH_ORCH_AUTOUPDATE=0`; change the interval with `PH_ORCH_UPDATE_INTERVAL` (seconds). Log: `~/.cache/ph-orch/update.log`.
 
-**Kit v9** adds the [verified Mybuddy relay rule](template/AGENTS.md#5a-autonomy-lead). Re-run `orch-init` to refresh the managed templates in an existing project.
+**Kit v10** adds risk-based verification to the existing plan, handoff, and review flow. Re-run `orch-init` to refresh managed blocks in an existing project. Existing plan and handoff templates stay in place unless you approve an update.
 
 ## TokenEconomizer
 `install.sh` also installs [TokenEconomizer](https://github.com/microsoft/TokenEconomizer) (Microsoft Research: per-repo micro-skills, tool pruning, failure-loop guard) as a user-scope Claude Code and Codex plugin, so it runs in every repo on the machine. It clones to `~/TokenEconomizer` (override with `PH_ORCH_TE_DIR`) and pulls it on each install. Needs Python 3.10+. Problems only warn, they never fail the kit install. Skip it with `PH_ORCH_TOKENECONOMIZER=0`.
@@ -76,6 +76,8 @@ docs/wip/LEDGER.md         # the WIP ledger (lead is the only writer; Waiting on
 4. The implementer pushes and opens a **draft PR**, plus a return handoff.
 5. The other model family reviews the PR (`gh pr review --comment` with a `Verdict:` line). Fix rounds happen in the same worktree.
 6. The lead merges (`gh pr merge --squash`), updates the ledger, cleans up the worktree, and writes the outcome and decisions to GBrain.
+
+For a consequential fix, name what must not break and show the focused check failing for the expected reason before it passes on the candidate. For an important boundary between tasks, assign one owner for the integrated check. If one unknown could invalidate the plan, test a small slice before wider dispatch. Use the project's existing tools. The fail-then-pass practice draws on [100x's prove-it skill](https://github.com/DeadInternetStudios/100x-engineer-skill/blob/db57003588b2dd3804b77534eeb21252738b9e93/standalone/prove-it/SKILL.md).
 
 ## Hooks
 The checkout guards and lead reminders run only in a configured repo's main checkout on its main branch.
