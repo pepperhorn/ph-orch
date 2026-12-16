@@ -1,6 +1,6 @@
 ---
 name: orch-dispatch
-description: Lead-only playbook (Claude or Codex). Dispatch the planned tasks of a work item (NNNN) to implementers in isolated T3 worktrees, have them open PRs, run cross-model PR reviews, merge, and write back to GBrain. Also runs the quick lane for small fixes. Use on "/orch-dispatch NNNN", "$orch-dispatch NNNN", "dispatch 0007", "quick fix", "fix this small thing", "send the plan to codex/claude", "kick off implementation", "review 0007", "merge 0007".
+description: Lead-only playbook (Claude or Codex). Dispatch the planned tasks of a work item (NNNN) to implementers in isolated T3 worktrees, have them open PRs, review, merge, and write back to GBrain. Also runs the quick lane for small fixes. Use on "/orch-dispatch NNNN", "$orch-dispatch NNNN", "dispatch 0007", "quick fix", "fix this small thing", "send the plan to codex/claude", "kick off implementation", "review 0007", "merge 0007".
 ---
 
 # orch-dispatch
@@ -31,16 +31,26 @@ MAIN=$(jq -r .MAIN_BRANCH .ph-orch.json); REMOTE=$(jq -r .REMOTE .ph-orch.json);
 4. **GBrain**: search it for the project and for related decisions and gotchas. Add anything relevant to the handoff's "Known gotchas" section.
 5. If an unresolved assumption could invalidate the plan, test the smallest in-scope slice that could disprove it before dispatching dependent work. Record the result and adjust the plan if needed. If the check needs implementation, make it a scoped first task.
 6. For an important boundary between tasks, name one owner for an integrated check, when it can run, and the failure or recovery it must cover. Prefer the task that already depends on the other side. For stateful behavior, name the relevant transitions, expected end state, and what must always hold.
+7. If 6 or more tasks can run in parallel, suggest `/orch-swarm NNNN` in one line. Set Waiting on to `human: swarm choice` and wait. Use `orch-swarm` on yes and continue here if declined. Skip the suggestion if the human has already chosen.
+
+### Plan review
+
+Require plan review for swarms and for any plan touching schema or migrations, auth or secrets, payments, public APIs, concurrency, or data deletion. It is optional for other plans.
+
+1. Commit the plan. Record `git rev-parse HEAD` and the plan's blob SHA (`git rev-parse HEAD:<plan path>`). Start a fresh, read-only `delegate_task` with `role:"review"`, `isolation:"worktree"`, and `clientRequestId: "NNNN-planreview-rN"`. Use AGENTS.md §2 to choose a different vendor from the plan's author. If none is available, the gate is blocked.
+2. Give the reviewer the spec, the plan commit and path, and the expected blob SHA. Have it verify the blob at that commit and review it without editing files. Ask it to check scope, dependencies, acceptance, and verification against the spec. For swarms, check disjoint Owns, hot-file ownership, shard size, dependency order, and the final integration task. Ask for `Verdict: APPROVED | REVISE | BLOCKED`, the reviewed blob SHA, findings with severity, evidence and a fix, and **Coverage** and **Limitations** as in `orch-review` §5.
+3. Set Waiting on to `review <taskId>`. Log the verdict, plan blob SHA, author and reviewer vendors, and the lead's disposition for each finding (see E). Revise and send a fresh review round as needed. Take unresolved findings to the human after at most 3 rounds without approval. `BLOCKED` and failed runs never count as approval.
+4. For a gated plan, check before B that the ledger has `APPROVED` from a successful review for the current blob (`git rev-parse HEAD:<plan path>`). Check that `git diff HEAD -- <plan path>` is empty. Any plan edit invalidates its approval. Get a fresh review before dispatching from the edited plan.
 
 ## B. Write dispatch handoffs, commit, and push
-For **every** task that's ready (all its dependencies merged), write a handoff from the template with type `dispatch`, plus its branch, port, and base commit. Under **Verify with**, map checks to the acceptance criteria. For a changed user journey, name the entry point, role or fixture, and expected end state. Set the ledger row(s) to `dispatched`, Waiting on `lead: delegate`. **Commit and push** to `$MAIN`. Worktrees are created from the local commit, and uncommitted edits are not copied.
+For every ready task you're launching (all its dependencies merged), write a handoff from the template with type `dispatch`, plus its branch, port, and base commit. Under **Verify with**, map checks to the acceptance criteria. For a changed user journey, name the entry point, role or fixture, and expected end state. Set the ledger row(s) to `dispatched`, Waiting on `lead: delegate`. **Commit and push** to `$MAIN`. Worktrees are created from the local commit, and uncommitted edits are not copied.
 
 Copy each integrated check into its owner's **Verify with**. Include when it is due and whether it is required before that task merges.
 
 For a consequential fix or risky behavior change, name one must-not-break claim and the focused check that could disprove it. Use the same check on the broken base or a deliberately broken local fixture and on the candidate. List the broken-case setup separately from candidate commands. Name the expected failure and whether both results are required before merge. A setup failure or unrelated assertion does not count.
 
 ## C. Delegate (T3 orchestration v2)
-Choose the implementer route from AGENTS.md §2. If its model is `latest:<family>`, resolve it once for this round as AGENTS.md §2 says (`orchestrator_capabilities` with `search: "<family>"`, first model for that providerInstanceId) and use the resolved id as `model` for every task in the round. If nothing matches or an option value isn't listed for that model, stop and tell the human. Make one `delegate_task` per task:
+Choose each task's route from its `Kind` or explicit `Route` (AGENTS.md §2). Resolve each selected row once per round and pass its model id to every task using it. If a model or option doesn't resolve, stop that task and tell the human. Make one `delegate_task` per task:
 ```json
 {
   "title": "K <short>",
@@ -68,10 +78,10 @@ If the call fails or its response is lost, check `task_status` or `t3_thread_lis
 
 Use `t3_thread_launch` (a top-level conversation) **only when the human explicitly asks** for a separate thread for a task. Then pass `workspaceStrategy: {type:"worktree", baseRef:"$MAIN", branch:"orch/K-<slug>", startFromOrigin:false}` and put the brief in `message`. The branch already exists there, which is why the brief's branch step is conditional.
 
-**Launch every ready task in this one turn**: one `delegate_task` call each, back to back, before you wait for anything. Don't launch one, wait for it, then launch the next. Record each taskId **and childThreadId** in the ledger (fix rounds need it), and the resolved model id in the log line and set Waiting on to `child <taskId>`, then commit and push. Run the end-of-turn audit (H), then **end the turn.** Don't poll, because the completion notification wakes you.
+**Launch every ready task in this one turn**: one `delegate_task` call each, back to back, before you wait for anything. For a swarm, follow its cap and use its one-line final message in the brief. Record each taskId **and childThreadId** in the ledger (fix rounds need it), with the resolved model id and vendor in the log. Set Waiting on to `child <taskId>`, then commit and push. Run the end-of-turn audit (H), then **end the turn.** Don't poll, because the completion notification wakes you.
 
 ## D. On completion
-1. Read the final message, then read the return handoff or acknowledgement **at the head SHA it reports** (`git show <head sha>:<path>`). Worktrees share local refs. Don't read it by branch name, because a replacement child may have worked on a different local branch. Record the worktree path, the branch it actually used, and the head SHA in the ledger.
+1. Read the final message, then read the return handoff or acknowledgement **at the head SHA it reports** (`git show <head sha>:<path>`). For a swarm, defer reading completed handoffs until review. Worktrees share local refs. Don't read by branch name, because a replacement child may have worked on a different local branch. Record the worktree path, the branch it actually used, and the head SHA in the ledger.
 2. **Check the outcome first.**
    - **Blocked** (there may be no PR yet): set the ledger to `blocked`, Waiting on `human: <question>` if you take it to the human. Answer the questions yourself, or take them to the human. Write the answers in a handoff on `$MAIN`, then commit and push it. **Resume the same implementer** (see "Resuming an implementer" below) with: "Answers are in `git show <sha>:<path>`. Continue the original handoff." Don't assume a PR exists.
    - **Done or partial with a PR**: call **`link_pull_request`** with the PR URL, record the URL in the ledger, set the ledger to `in-review` with Waiting on `lead: review`, then commit and push. Go straight to E in the same turn.
@@ -85,10 +95,10 @@ If the child thread is gone, make a fresh `delegate_task` with `isolation:"workt
 
 Its brief says: `git fetch $REMOTE; git switch -c orch/K-<slug>-rN <start point>`. It then reads the answers or review with `git show <sha>:<path>` (include that SHA and path in the brief), works, and runs `git push $REMOTE HEAD:orch/K-<slug>` (which creates the remote branch and opens the draft PR if neither exists yet). Its final message reports its head SHA. You can't check out the original branch name, because the old worktree still has it. Record `orch/K-<slug>-rN` as the local branch in the ledger. The remote and PR branch stays `orch/K-<slug>`.
 
-## E. Review rounds (cross-model, on the PR)
+## E. Review rounds (on the PR)
 Each review round is a **new** `delegate_task`:
 - `role:"review"`
-- the review route for the *other* family from the implementer, with a `latest:<family>` model resolved as in C (record the resolved id with the reviewed head SHA)
+- the review route selected by AGENTS.md §2. Use an `arch` route of a different vendor for a high-risk swarm shard. Resolve the route as in C and record the vendor and model id with the reviewed head SHA
 - `isolation:"worktree"`
 - `clientRequestId: "K-review-rN"`
 
@@ -97,14 +107,16 @@ Brief:
 You are a reviewer. Do not edit files. In this worktree: `git fetch <REMOTE> orch/K-<slug> && git switch --detach <sha>`, then check `git rev-parse HEAD` is <sha>.
 Read the `orch-review` skill (`~/.claude/skills/orch-review/SKILL.md`, or the same path under `~/.codex/skills`) and follow it.
 Review PR <url> at head <sha> against <spec>, <plan task>, <dispatch handoff>, <return handoff>.
-Prior rounds: <all earlier findings, the implementer's responses, and anything unresolved>. Don't raise again anything already resolved.
+Prior rounds: <earlier findings, lead dispositions, implementer responses, and unresolved points>. Don't raise again anything already resolved.
+Review routing: <implementer and reviewer vendors, and any limitation to record>.
 Final message: the verdict, the review URL, and the head SHA you reviewed.
 ```
 Set Waiting on to `review <taskId>`. When it returns, record the reviewed head SHA in the ledger, because the merge is gated on it.
 Don't use `t3_thread_send` on a childThreadId to continue a review. Each round is a fresh `delegate_task` with its full history included.
 
 - **Approve**: set the ledger to `ready`, Waiting on `lead: merge`, commit, and go to F in the same turn. If AGENTS.md §5a doesn't allow merging without asking, set Waiting on to `human: approve merge` and ask.
-- **Changes requested**: set the ledger to `changes-requested`, Waiting on `child <taskId>` once the implementer is resumed. **Resume the implementer** (see D, "Resuming an implementer") with: "Address the review on PR <url> (`gh pr view <n> --comments`). Push to the same branch, update your return handoff, and reply on the PR with what changed. Run `orch-deslop` again before you push."  Then review again in a new round. After 3 rounds, escalate to the human.
+- **Changes requested**: decide on each finding before resuming the implementer. Write `accept` or `reject` with the reason in the ledger log and the resume message. Taking every finding defeats the check as surely as ignoring them all. Set the ledger to `changes-requested`. If another round remains, resume the implementer as in D with the PR URL and the dispositions. Ask it to address the accepted findings, update the return handoff, run `orch-deslop`, push to the same branch, and reply on the PR. Set Waiting on to `child <taskId>` and review again in a fresh round.
+- **After 3 rounds**: bring unresolved findings to the human. For a technical deadlock, first ask for one read-only opinion from a vendor not yet involved, if available. Present the two positions as A and B with evidence. Omit model names and any hint about which position is yours. Give the human both positions and the opinion. The human decides.
 
 ## F. Merge
 Merge in the plan's merge order:
@@ -132,7 +144,7 @@ Use it for one small concern that needs no spec: a bug fix, a typo, a failing te
 1. Add a ledger row: next `NNNN`, title `[quick] <title>`, status `dispatched`, Waiting on `lead: delegate`.
 2. Write a short handoff from the template with type `quick`. Fill in only Goal, Files you own, Acceptance criteria, and Verify with (plus the branch `orch/NNNN-<slug>`, base commit, and port if needed). Use the same **Verify with** guidance as in B. Commit and push.
 3. Delegate it exactly as in C (`clientRequestId: "NNNN-impl-r1"`). Batch it with any other ready work in the same turn.
-4. From there it's the normal path: D (draft PR) → E (cross-model review) → F (merge, per AGENTS.md §5a) → G only if there's something worth remembering.
+4. From there it's the normal path: D (draft PR) → E (review) → F (merge, per AGENTS.md §5a) → G only if there's something worth remembering.
 
 Never do a quick fix yourself in the main checkout, however small. That's what the lane is for.
 

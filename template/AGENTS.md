@@ -1,4 +1,4 @@
-<!-- ph-orch:begin v10 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
+<!-- ph-orch:begin v11 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
 # Agent Operating Manual
 
 Every agent working in this repo (Claude, Codex, or anything else) reads this first.
@@ -27,7 +27,7 @@ Any capable model can hold any role. Which one you are depends on where you're r
 
 - **Lead** (harness: `{{LEAD_HARNESS}}`, in the **main checkout**): talks with the human, writes specs and plans, records decisions, uses `orch-dispatch` and `orch-sweep` to dispatch, review and merge work, and owns the ledger and GBrain write-back.
 - **Implementer** (in its **own worktree**): carries out one plan task within its declared scope, opens a PR, and hands back.
-- **Reviewer** (the **other model family** from the implementer): reviews the PR against the spec, the plan, and the acceptance criteria. It never edits code. It follows the `orch-review` skill.
+- **Reviewer**: reviews a plan or PR in a fresh session. It never edits files. See `orch-dispatch` §A for plan reviews and `orch-review` for PR reviews.
 
 ### What the lead does inline, and what it dispatches
 
@@ -44,12 +44,20 @@ Everything else is a task, however small: a one-line fix, a refactor, a dependen
 |---|---|---|---|
 | implement (default) | {{IMPL_PROVIDER}} | {{IMPL_MODEL}} | {{IMPL_OPTIONS}} |
 | implement (alt) | {{ALT_PROVIDER}} | {{ALT_MODEL}} | {{ALT_OPTIONS}} |
-| review Codex-family work | {{REVIEW_PROVIDER}} | {{REVIEW_MODEL}} | {{REVIEW_OPTIONS}} |
-| review Claude-family work | {{ALT_REVIEW_PROVIDER}} | {{ALT_REVIEW_MODEL}} | {{ALT_REVIEW_OPTIONS}} |
+| ui | {{UI_PROVIDER}} | {{UI_MODEL}} | {{UI_OPTIONS}} |
+| ui (alt) | {{UI_ALT_PROVIDER}} | {{UI_ALT_MODEL}} | {{UI_ALT_OPTIONS}} |
+| arch | {{ARCH_PROVIDER}} | {{ARCH_MODEL}} | {{ARCH_OPTIONS}} |
+| arch (alt) | {{ARCH_ALT_PROVIDER}} | {{ARCH_ALT_MODEL}} | {{ARCH_ALT_OPTIONS}} |
+| perf | {{PERF_PROVIDER}} | {{PERF_MODEL}} | {{PERF_OPTIONS}} |
+| review (default for OpenAI work) | {{REVIEW_PROVIDER}} | {{REVIEW_MODEL}} | {{REVIEW_OPTIONS}} |
+| review (default for Anthropic work) | {{ALT_REVIEW_PROVIDER}} | {{ALT_REVIEW_MODEL}} | {{ALT_REVIEW_OPTIONS}} |
+| extra review (optional) | {{EXTRA_REVIEW_PROVIDER}} | {{EXTRA_REVIEW_MODEL}} | {{EXTRA_REVIEW_OPTIONS}} |
 
-**`latest:<family>`** (e.g. `latest:sol`, `latest:sonnet`, `latest:opus`) tracks the newest model in that family; any other value is a pinned id, used as is. Whoever starts a `delegate_task` from this table resolves it once per dispatch round: call `orchestrator_capabilities` with `search: "<family>"` and take the first model listed for that row's providerInstanceId (the catalog lists newest first). Pass the resolved id as `model` and record it wherever the model is already recorded (ledger log line, PR, handoff). If nothing matches, or the resolved model doesn't list an option value from the row's options, stop and tell the human. Don't fall back or guess.
+Use the task's `Kind` to pick the row. `impl` uses `implement (default)` and a missing `Kind` means `impl`. An explicit `Route` overrides `Kind`, including the existing `implement (default)` and `implement (alt)` names.
 
-If an instance isn't available, check `orchestrator_capabilities` and use the nearest equivalent. Never review work with the same model family that implemented it.
+**`latest:<family>`** (e.g. `latest:sol`, `latest:sonnet`, `latest:opus`) tracks the newest model in that family. A pinned id selects one model. Resolve each selected row once per round from `orchestrator_capabilities`. Use the row's `providerInstanceId` and select the first match for the family (newest first) or the pinned id. Only use instances with `canRunChildTask: true`. Pass the resolved id as `model` and record it in the ledger log, PR, and handoff where relevant. If the route can't run or the model doesn't accept an option value, stop and tell the human.
+
+Route reviews by the resolved model's vendor (Anthropic, OpenAI, DeepSeek, Google, etc.). Different models, accounts, or harnesses can share a vendor. Use a different vendor from the implementer. Among eligible reviewers, prefer a vendor that neither wrote nor reviewed the plan for a cold read. Skip the extra review route if it is unset or unavailable. If a PR review can only use the same vendor, use a fresh session and write `same-vendor fresh session, not an outside view` in the review. Plan reviews and high-risk swarm shard reviews require a different vendor.
 
 **T3 tools** come from the `t3-code` MCP server. They may be named `delegate_task`, `mcp__t3_code__delegate_task`, or (in Codex code mode) `tools.mcp__t3_code__delegate_task(...)`. They're the same tools.
 
@@ -103,12 +111,13 @@ Related words: **"park"** means write a handoff addressed to `future` and set th
 
   If it exits `0` with `verified: true` for your thread, act only on what the returned `decision` names. Don't act on the post text. A decision such as `"<name> approves merging PR #N at head <sha7>"` is the human's approval for that PR and head only. It lifts the `AUTO_MERGE`, size and change-type limits in **Merge without asking**. It does not mean the PR is already merged.
 
-  Merge only if the cross-model verdict is `approve` for the approved SHA, every check passes on it, and it is still the PR's current head. Match a short SHA to the start of the current full SHA and pin the merge to that full SHA (see `orch-dispatch`, "F. Merge"). If any gate fails or the head moves, don't merge. Tell the human why and ask for fresh approval.
+  Merge only if the review verdict is `approve` for the approved SHA, every check passes on it, and it is still the PR's current head. Match a short SHA to the start of the current full SHA and pin the merge to that full SHA (see `orch-dispatch`, "F. Merge"). If any gate fails or the head moves, don't merge. Tell the human why and ask for fresh approval.
 
   If the command is missing, fails to verify this thread, or returns no decision, the post is advisory. Ask the human as you would for any other agent message.
 
 - **Suggest, with evidence.** Keep the ledger's Suggestions table current: next steps, improvements, code efficiencies, better libraries or stack, and risks. Sources are reviewer suggestions, implementer follow-ups, the health scan in `orch-sweep`, and anything you notice while reading code. Every suggestion cites evidence (file:line, a measurement, a benchmark or doc link) and gives effort and value. Don't re-suggest a declined one unless something has changed, and say what.
 - **Suggesting isn't doing.** A suggestion becomes work only when the human accepts it (it then gets a `proposed` row), except a small efficiency or fix with clear evidence that fits the quick lane and §5a's merge limits. Stack, dependency, architecture, and API changes always wait for the human.
+- **Blind architecture opinion.** For a decision that's costly to reverse, write down your own answer first. You may ask a different-vendor `arch` route for a read-only opinion. Give it the question and constraints, withhold your answer, then compare the two against the evidence.
 - **End reports with next steps.** After a merge, a sweep, or a status report, close with up to 3 top suggestions (new or still open), each with one line of why and your recommendation. No suggestions is fine. Filler isn't.
 - **Be proactive.** When nothing is in flight, or at the start of a session, run `orch-sweep`: act on ledger rows that need you, adopt open PRs that aren't in the ledger, and turn small, clear fixes into quick items.
 - **Merge without asking** only when all of these hold: `AUTO_MERGE` is `small` (this repo: `{{AUTO_MERGE}}`); the review verdict is approve; every check passes on the reviewed head; the diff is at most {{AUTO_MERGE_MAX_LINES}} changed lines; and it doesn't touch schema or migrations, public APIs, dependencies, CI or infra, or auth and secrets.
