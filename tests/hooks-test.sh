@@ -407,7 +407,7 @@ o="$(HOME="$BR" bash "$KIT/install.sh" 2>&1)"; rc=$?
 jq --arg a "bash '$OK2/hooks/lead-stop.sh'" '.hooks.Stop = [{hooks:[{type:"command",command:$a}]},{hooks:[{type:"command",command:$a}]},{hooks:[{type:"command",command:"approved"}]}]' "$CX/.codex/hooks.json" > "$T/c.json" && mv "$T/c.json" "$CX/.codex/hooks.json"
 o="$(HOME="$CX" bash "$KIT/install.sh" 2>&1)"; c="$(jq -c '[.hooks.Stop[].hooks[].command]' "$CX/.codex/hooks.json")"
 [[ "$c" == "[\"bash '$KIT/hooks/lead-stop.sh'\",\"bash '$OK2/hooks/lead-stop.sh'\",\"approved\"]" && "$o" == *"NOTE"*"Stop"* ]] && ok "install: Codex keeps a stale hook that would shift trust" || bad "install: Codex keeps a stale hook that would shift trust" "$c"
-for s in orch-sweep orch-review orch-deslop orch-fix; do [ -L "$FH/.claude/skills/$s" ] && [ -L "$FH/.codex/skills/$s" ] && ok "install: $s linked" || bad "install: $s linked"; done
+for s in orch-sweep orch-review orch-deslop orch-fix orch-swarm; do [ -L "$FH/.claude/skills/$s" ] && [ -L "$FH/.codex/skills/$s" ] && ok "install: $s linked" || bad "install: $s linked"; done
 
 # TokenEconomizer: fake clone + fake claude/codex that log their calls.
 TE="$T/te"; git init -q "$TE"; git -C "$TE" commit -q --allow-empty -m init; git -C "$TE" remote add origin https://github.com/microsoft/TokenEconomizer.git

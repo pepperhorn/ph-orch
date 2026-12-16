@@ -78,10 +78,10 @@ If the call fails or its response is lost, check `task_status` or `t3_thread_lis
 
 Use `t3_thread_launch` (a top-level conversation) **only when the human explicitly asks** for a separate thread for a task. Then pass `workspaceStrategy: {type:"worktree", baseRef:"$MAIN", branch:"orch/K-<slug>", startFromOrigin:false}` and put the brief in `message`. The branch already exists there, which is why the brief's branch step is conditional.
 
-**Launch every ready task in this one turn**: one `delegate_task` call each, back to back, before you wait for anything. For a swarm, follow its cap and use its one-line final message in the brief. Record each taskId **and childThreadId** in the ledger (fix rounds need it), with the resolved model id and vendor in the log. Set Waiting on to `child <taskId>`, then commit and push. Run the end-of-turn audit (H), then **end the turn.** Don't poll, because the completion notification wakes you.
+**Launch every ready task in this one turn**: one `delegate_task` call each, back to back, before you wait for anything. For a swarm, launch only up to `SWARM_MAX` running children and use its one-line final message in the brief. Record each taskId **and childThreadId** in the ledger (fix rounds need it), with the resolved model id and vendor in the log. Set Waiting on to `child <taskId>`, then commit and push. Run the end-of-turn audit (H), then **end the turn.** Don't poll, because the completion notification wakes you.
 
 ## D. On completion
-1. Read the final message, then read the return handoff or acknowledgement **at the head SHA it reports** (`git show <head sha>:<path>`). For a swarm, defer reading completed handoffs until review. Worktrees share local refs. Don't read by branch name, because a replacement child may have worked on a different local branch. Record the worktree path, the branch it actually used, and the head SHA in the ledger.
+1. Read the final message, then read the return handoff or acknowledgement **at the head SHA it reports** (`git show <head sha>:<path>`). Worktrees share local refs. Don't read by branch name, because a replacement child may have worked on a different local branch. Record the worktree path, the branch it actually used, and the head SHA in the ledger.
 2. **Check the outcome first.**
    - **Blocked** (there may be no PR yet): set the ledger to `blocked`, Waiting on `human: <question>` if you take it to the human. Answer the questions yourself, or take them to the human. Write the answers in a handoff on `$MAIN`, then commit and push it. **Resume the same implementer** (see "Resuming an implementer" below) with: "Answers are in `git show <sha>:<path>`. Continue the original handoff." Don't assume a PR exists.
    - **Done or partial with a PR**: call **`link_pull_request`** with the PR URL, record the URL in the ledger, set the ledger to `in-review` with Waiting on `lead: review`, then commit and push. Go straight to E in the same turn.
@@ -127,7 +127,7 @@ Merge in the plan's merge order:
 5. `git pull --ff-only $REMOTE $MAIN`, then run the item's verify on `$MAIN`. If it fails, open a fix item right away. Don't push follow-up fixes to `$MAIN` directly.
 6. Move the ledger row to Done (with the PR URL), add a log line, and set the handoffs to `closed`. Record what was verified on `$MAIN` and identify any separately tracked rollout checks still pending. Commit and push. Until this is done the row is `merged` with Waiting on `lead: close`, and the Stop hook will hold you to it.
 7. Once the human agrees: `t3_worktree_list`, then `git worktree remove <path>`, `git branch -d orch/K-<slug>`, `git push $REMOTE --delete orch/K-<slug>`. Call `unwatch_pull_request` if you watched it.
-8. Dispatch every task that's now unblocked, in this turn (back to B).
+8. Dispatch every task that's now unblocked, in this turn (back to B). For a swarm, stay within `SWARM_MAX`.
 
 ## G. GBrain write-back (lead only)
 After the item is merged, or when an ADR is accepted, write to GBrain:

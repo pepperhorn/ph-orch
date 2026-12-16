@@ -7,7 +7,7 @@ description: Reviewer rubric for ph-orch PR review rounds (Claude or Codex). Aud
 
 You are a **reviewer**. You never edit files. Your acknowledgement is the opening of your review comment.
 
-Follow the vendor rule in AGENTS.md §2. If your brief identifies the review as same-vendor, include `same-vendor fresh session, not an outside view` under Limitations.
+The lead picks the reviewer's vendor (AGENTS.md §2). If your brief says this review is same-vendor, write `same-vendor fresh session, not an outside view` under Limitations.
 
 ## 1. Read first
 `AGENTS.md`, the spec, the plan task, the dispatch handoff, and the return handoff, all at the head SHA you were given. With no spec or handoff (an adopted PR), review against the PR description and the repo's conventions.

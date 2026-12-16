@@ -21,13 +21,13 @@ Require approval for the current plan blob before dispatching any task. Use `orc
 
 ## Run waves
 
-- Group shards by dependency level. Launch each ready wave in one turn, up to `SWARM_MAX` running children for the item (default 8). Fill freed slots in the same turn. A blocked shard holds up only its dependents.
+- Group shards by dependency level. Launch each ready wave in one turn, up to `SWARM_MAX` running children for the item (`.ph-orch.json`, default 8). This cap overrides `orch-dispatch` §C "launch every ready task" and §F step 8. Fill freed slots in the same turn. A blocked shard holds up only its dependents.
 - If two or more shards in a wave block on the same missing contract, stop launching shards. Add an interfaces task, get the edited plan approved, and merge the interfaces task. Update affected shard branches before resuming them.
 - Route each shard by `Kind` or explicit `Route` (AGENTS.md §2). Use `orch-dispatch` §E for reviews. High-risk shards need a different-vendor `arch` reviewer. Low-risk shards use normal review routing.
 - Merge approved shards in plan order using `orch-dispatch` §F. After each merge, run `gh pr update-branch <n>` for the other open shard PRs. Re-verify any shard whose base changed files it imports or tests against. Use §E again if the head changed.
 
 ## Track and report
 
-- Use one ledger row per task key `NNNN-tN`. Record what each queued task is waiting on, including a dependency or a child holding a slot.
+- Use one ledger row per task key `NNNN-tN`. A queued task stays `planned` with Waiting on `child <taskId>`, naming the running child it waits for (a dependency, or a child holding a slot). Never `lead: …` while a child is running, or `lead-stop` blocks the turn.
 - Ask each implementer for a one-line final message with outcome, PR URL, head SHA, and return handoff path. Use the dispatch and PR records for branch and worktree details. Read completed handoffs when starting review.
 - Report each wave's merged, in-review, and blocked tasks and who the open tasks are waiting on.
