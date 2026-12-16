@@ -2,7 +2,7 @@
 
 # ph-orch
 
-A kit for working with several agents in T3 Code. A **lead** (Claude Opus *or* Codex) writes the spec and plan, owns the ledger, and writes back to GBrain. **Implementers** (Codex or Claude) each work in their own worktree, dispatched through T3 orchestration v2 (`delegate_task` with `isolation:"worktree"`), and open PRs. The **other model family reviews** each PR, then the lead merges it.
+A kit for working with several agents in T3 Code. A **lead** (Claude Opus *or* Codex) writes the spec and plan, owns the ledger, and writes back to GBrain. **Implementers** each work in their own T3 worktree and open PRs. A **reviewer** from a different vendor checks the work where available, then the lead merges it.
 
 ## Install
 ```bash
@@ -21,7 +21,7 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
 - New hooks need trusting again in Codex on each machine.
 - Opt out on one machine with `.git/ph-orch-noupdate`; turn off the automatic run with `PH_ORCH_AUTOUPDATE=0`; change the interval with `PH_ORCH_UPDATE_INTERVAL` (seconds). Log: `~/.cache/ph-orch/update.log`.
 
-**Kit v10** adds risk-based verification to the existing plan, handoff, and review flow. Re-run `orch-init` to refresh managed blocks in an existing project. Existing plan and handoff templates stay in place unless you approve an update.
+**Kit v11** adds opt-in swarms for large plans, task routing by kind, and plan review for swarms and high-risk work. Reviews record coverage and limitations. Re-run `orch-init` to add the new settings and refresh managed blocks. Changes to existing plan and handoff templates need your OK.
 
 ## TokenEconomizer
 `install.sh` also installs [TokenEconomizer](https://github.com/microsoft/TokenEconomizer) (Microsoft Research: per-repo micro-skills, tool pruning, failure-loop guard) as a user-scope Claude Code and Codex plugin, so it runs in every repo on the machine. It clones to `~/TokenEconomizer` (override with `PH_ORCH_TE_DIR`) and pulls it on each install. Needs Python 3.10+. Problems only warn, they never fail the kit install. Skip it with `PH_ORCH_TOKENECONOMIZER=0`.
@@ -49,7 +49,8 @@ Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-sp
 |---|---|---|
 | `orch-init` | lead | Scaffold or upgrade a new or existing project: AGENTS.md, CLAUDE.md, docs tree, ledger, routing, `.ph-orch.json` |
 | `orch-context` | lead | Inventory and choose a committed per-project context profile |
-| `orch-dispatch NNNN` | lead | Handoffs → commit → `delegate_task` per task → draft PRs → cross-model PR review rounds → merge → GBrain write-back |
+| `orch-dispatch NNNN` | lead | Plan review when required, handoffs, dispatch, draft PRs, review, merge, GBrain write-back |
+| `orch-swarm NNNN` | lead | Opt-in dispatch in waves after a shared interfaces task merges. Requires plan approval |
 | `orch-sweep` | lead | Finds and acts on outstanding work: ledger rows waiting on the lead, open PRs not in the ledger (adopt → review → merge), and small issues or follow-ups (quick lane) |
 | `handoff` | anyone | Auto-triggers on "hand over" / "handoff to" / "park this" and writes a handoff doc |
 | `orch-review` | reviewer | The review rubric: correctness, breakage, security, devex and feature leaks, then maintainability. Audits before reading the PR discussion, calibrates severity, posts one `--comment` review with a `Verdict:` line |
@@ -57,6 +58,8 @@ Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-sp
 | `orch-fix` | implementer | Fix rounds: failing PR checks (first actionable error, smallest fix, repeat) and merge conflicts (merge main, regenerate lockfiles, verify) |
 
 `orch-review`, `orch-deslop` and `orch-fix` are adapted from [pstack-claude](https://github.com/michael-denyer/pstack-claude) (MIT). Upstream licenses are in [`licenses/`](licenses/).
+
+Plan review, blind opinions, and tie-breaks draw on [Council](https://github.com/chaseai-yt/council) (MIT).
 
 ## What a project gets
 ```
@@ -71,10 +74,10 @@ docs/wip/LEDGER.md         # the WIP ledger (lead is the only writer; Waiting on
 
 ## Flow
 1. You describe a feature → the lead checks GBrain, writes `specs/NNNN`, and you approve it.
-2. The lead writes `plans/NNNN`, with tasks that own disjoint files.
+2. The lead writes `plans/NNNN` with tasks that own disjoint files. High-risk and swarm plans need review before dispatch. Approval applies to the reviewed plan blob.
 3. `orch-dispatch NNNN` → handoffs are committed and pushed → each task goes to its own worktree and branch `orch/K-…`.
 4. The implementer pushes and opens a **draft PR**, plus a return handoff.
-5. The other model family reviews the PR (`gh pr review --comment` with a `Verdict:` line). Fix rounds happen in the same worktree.
+5. The reviewer posts a PR comment with a `Verdict:` line, Coverage, and Limitations. Fix rounds happen in the same worktree.
 6. The lead merges (`gh pr merge --squash`), updates the ledger, cleans up the worktree, and writes the outcome and decisions to GBrain.
 
 For a consequential fix, name what must not break and show the focused check failing for the expected reason before it passes on the candidate. For an important boundary between tasks, assign one owner for the integrated check. If one unknown could invalidate the plan, test a small slice before wider dispatch. Use the project's existing tools. The fail-then-pass practice draws on [100x's prove-it skill](https://github.com/DeadInternetStudios/100x-engineer-skill/blob/db57003588b2dd3804b77534eeb21252738b9e93/standalone/prove-it/SKILL.md).
@@ -94,7 +97,7 @@ Set `LEAD_HARNESS` in `.ph-orch.json` to `claude` or `codex` to limit sweep nudg
 Turn the guard hooks off for one repo with `.git/ph-orch-noguard`, or for one session with `PH_ORCH_GUARD=0`.
 
 ## Quick lane and autonomy
-- **Quick lane**: small, single-concern fixes skip the spec and plan. They get a `[quick]` ledger row and a short handoff, but still go worktree → draft PR → cross-model review → merge. The lead never fixes things in the main checkout.
+- **Quick lane**: small, single-concern fixes skip the spec and plan. They get a `[quick]` ledger row and a short handoff, then go through the usual draft PR, review, and merge. The lead never fixes things in the main checkout.
 - **Proactive sweep**: `orch-sweep` runs at session start (prompted by the hook) and whenever nothing is in flight.
 - **Suggestions**: the lead keeps a Suggestions table in the ledger (next steps, improvements, code efficiencies, stack, risks), each with evidence. Reviewers add non-blocking suggestions, `orch-sweep` runs a read-only health scan every `SCAN_DAYS` (default 7), and reports end with up to 3 next steps. Nothing beyond a quick-lane fix gets built without your OK.
 - **Merging without asking**: allowed only when `AUTO_MERGE` is `small`, the review approves, checks are green on the reviewed head, the diff is at most `AUTO_MERGE_MAX_LINES` (default 50) lines, and it doesn't touch schema, public APIs, dependencies, CI or infra, or auth. Otherwise the lead asks.
@@ -104,4 +107,5 @@ Turn the guard hooks off for one repo with `.git/ph-orch-noguard`, or for one se
 - Only the lead edits the ledger, and only on main. Code reaches main only through PRs.
 - All agents share one GitHub account, which can't approve its own PR, so verdicts are posted as review comments.
 - GBrain: everyone reads it, only the lead writes to it, and secrets never go in.
-- Routing (`IMPL_`/`ALT_`/`REVIEW_`/`ALT_REVIEW_` × `_PROVIDER`/`_MODEL`/`_OPTIONS` in `.ph-orch.json`, rendered into AGENTS.md §2): the lead resolves `latest:<family>` to the first model `orchestrator_capabilities` lists for that family on the row's instance (newest first) and records the id. If nothing matches or the options don't fit, it stops and asks. Pinned ids still work. New projects default to Sonnet (high effort) for Claude reviews and Sol (high reasoning) for Codex reviews. Upgrades keep existing routing unless you change it.
+- Routing lives in `.ph-orch.json` and AGENTS.md §2. `Kind` picks `impl`, `ui`, `arch`, or `perf`, and an explicit `Route` takes precedence. The lead resolves `latest:<family>` against `orchestrator_capabilities` and records the model id. Pinned ids and saved routing still work. Default review routes use Sonnet for OpenAI work and Sol for Anthropic work, both at high effort. Use `EXTRA_REVIEW_*` to add another vendor.
+- Swarms run only on request or with your OK. `SWARM_MAX` caps running children at 8 by default.

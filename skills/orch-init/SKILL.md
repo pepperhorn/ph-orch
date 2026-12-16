@@ -1,6 +1,6 @@
 ---
 name: orch-init
-description: Scaffold or upgrade a project for ph-orch multi-agent orchestration. A lead (Claude Opus or Codex) owns spec and planning, then Codex or Claude implementers work in isolated T3 worktrees and open PRs, which are reviewed by the other model family and then merged. Sets up AGENTS.md, CLAUDE.md, the docs tree, the WIP ledger, handoff templates, and the model routing. Use on "set up orchestration", "orch init", "/orch-init", "$orch-init", or when starting a new or existing project with this workflow.
+description: Scaffold or upgrade a project for ph-orch multi-agent orchestration. Sets up AGENTS.md, CLAUDE.md, the docs tree, WIP ledger, handoff templates, and T3 routing. Use on "set up orchestration", "orch init", "/orch-init", "$orch-init", or when starting a new or existing project with this workflow.
 ---
 
 # orch-init
@@ -42,37 +42,47 @@ If `.ph-orch.json` exists, load the values from it and only ask about keys that 
 | `SWEEP_PRS` | `true`: `lead-stop` and `orch-sweep` treat open PRs that aren't in the ledger as work for the lead |
 | `SCAN_DAYS` | `7`: how often `orch-sweep` runs its read-only health scan for suggestions (`0` turns it off) |
 | `STOP_MAX_BLOCKS` | `3`: `lead-stop` lets the turn end after this many identical blocks in a row |
+| `SWARM_MAX` | `8`: max running children for `orch-swarm` |
 | `LEAD_PATHS` | optional JSON array of extra globs the lead may edit and commit, e.g. `["scripts/release-notes.md"]`. Not a placeholder; the hooks read it |
 
 The new keys have defaults, so don't ask about them unless the user wants to change them. Show them in the summary.
 
 ## 2. Routing
 
-Skip this step on upgrade unless the user asks for it (the v5 → v6 sentinel offer is in step 3, 4b). Otherwise call `orchestrator_capabilities` (T3 MCP, which may be prefixed as `mcp__t3_code__…`) and use only instances where `canRunChildTask: true`. The routing table is rendered into **AGENTS.md** so that either lead can read it:
+On upgrade, validate and add the missing routes. Keep saved routes unless the user asks to change them or accepts the offer in step 3, 4b. Call `orchestrator_capabilities` (T3 MCP) and offer only instances with `canRunChildTask: true`. Render the table into **AGENTS.md**:
 
 | Keys | `_PROVIDER` | `_MODEL` | `_OPTIONS` |
 |---|---|---|---|
 | `IMPL_*` | `codex` | `latest:sol` | `{"reasoningEffort":"high"}` |
 | `ALT_*` | the user's Claude instance (the authenticated `claudeAgent*` one the user works in) | `latest:sonnet` | `{"effort":"high"}` |
-| `REVIEW_*` (reviews Codex work) | the same Claude instance | `latest:sonnet` | `{"effort":"high"}` |
-| `ALT_REVIEW_*` (reviews Claude work) | `codex` | `latest:sol` | `{"reasoningEffort":"high"}` |
+| `UI_*` | the user's Claude instance | `latest:opus` | `{"effort":"high"}` |
+| `UI_ALT_*` | `codex` | `latest:astra` | `{"reasoningEffort":"high"}` |
+| `ARCH_*` | `codex` | `latest:astra` | `{"reasoningEffort":"xhigh"}` |
+| `ARCH_ALT_*` | the user's Claude instance | `latest:opus` | `{"effort":"high"}` |
+| `PERF_*` | `codex` | `latest:astra` | `{"reasoningEffort":"high"}` |
+| `REVIEW_*` (default for OpenAI work) | the user's Claude instance | `latest:sonnet` | `{"effort":"high"}` |
+| `ALT_REVIEW_*` (default for Anthropic work) | `codex` | `latest:sol` | `{"reasoningEffort":"high"}` |
+| `EXTRA_REVIEW_*` (optional) | `""` | `""` | `{}` |
 
-Each row has `_PROVIDER`, `_MODEL`, and `_OPTIONS` (inline JSON). `_MODEL` is either a pinned model id (e.g. `gpt-6.1-sol`) or a `latest:<family>` sentinel, which the lead resolves at dispatch time to the newest model in that family (AGENTS.md §2). Before writing, check each sentinel resolves on its instance (`orchestrator_capabilities` with `search: "<family>"`) and that the resolved model accepts the `_OPTIONS` values. Show the proposed table and let the user change it.
+Each row has `_PROVIDER`, `_MODEL`, and `_OPTIONS` (inline JSON). Before writing, verify each proposed non-empty row in `orchestrator_capabilities`. Check pinned IDs and resolve `latest:<family>` as in AGENTS.md §2. Check that the model accepts every option value. If a required default fails to resolve, ask the user to choose a matching available route. Show the proposed table and let the user change it.
+
+Offer `latest:fable` for UI where it resolves. For long perf runs, offer `persistent` on `gpt-6.3-astra` if available. Keep `high` as the default. A Google instance running Neon can take `PERF_*` once subscribed. An authenticated DeepSeek instance (e.g. `claudeAgent_deepseek` with DeepSeek Flash) can take `EXTRA_REVIEW_*` once it resolves in the catalog. Skip the extra route when unavailable.
 
 ## 3. Write files
 
-1. Remember the previous `kitVersion`, then write or update `.ph-orch.json`. Set `kitVersion` to the value in `$KIT/VERSION` (v10) and keep existing keys, including `context`. On upgrade, add any missing new keys with their defaults so the rendered `AGENTS.md` and the hooks see them.
+1. Remember the previous `kitVersion`, then write or update `.ph-orch.json`. Set `kitVersion` to the value in `$KIT/VERSION` (v11) and keep existing keys, including `context`. On upgrade, add missing settings with their defaults and missing routes from step 2.
 2. **New files**: render them from `$KIT/template/` by replacing every `{{KEY}}` with its value. Rendered paths follow the config: decision templates go to `DECISIONS/`, the ledger to `LEDGER`. Never overwrite an existing `_TEMPLATE.md`, `LEDGER.md`, or ADR without asking.
 3. **`AGENTS.md` / `CLAUDE.md`**: render the template block, then:
    - If the file has no `ph-orch:begin` marker, insert the block at the **top** and keep the existing content below it.
-   - If it has a marker, replace only the content between the markers. Your values come from `.ph-orch.json`, so nothing is lost.
+   - If it has a marker, replace the managed block, including its markers. Keep the content outside the block.
    - If `CLAUDE.md` already imports `@AGENTS.md` outside the block, remove the import from the block so it appears exactly once.
 4. `.claude/agents/orch-*.md`: copy any that don't exist. On upgrade, compare each existing file with the kit's current template:
    - If it matches any earlier kit version of that template (`git -C "$KIT" log --format=%H -- template/.claude/agents/<file>`, then `git -C "$KIT" show <sha>:template/.claude/agents/<file>`), replace it with the current one.
    - If it was customised, show the user `diff` against the current template and ask. Merge the kit's changes into their version only with their OK.
 4a. **Ledger upgrade** (from v2): if the existing ledger's Active table has no `Waiting on` column, show the user the change and, with their OK, add it right after `Status` (header, separator, and an extra cell in every row). Fill it for each Active row: `child <taskId>` or `review <taskId>` if a task is in flight, `ci` if you're watching checks, `human: <why>` if it waits on them, otherwise `lead: <next action>`. Add the `Waiting on` and `Type` legend lines from the template under the Status line. If there's no `## Suggestions` section, add it (with `Last health scan: never`) above `## Log`.
 4b. **Routing upgrade** (from v5): for each `_MODEL` in `.ph-orch.json` that is a pinned id, propose the matching sentinel (`gpt-*-sol` → `latest:sol`, `claude-sonnet-*` → `latest:sonnet`, `claude-opus-*` → `latest:opus`). Show the user the diff of `.ph-orch.json` and, with their OK, apply it. Keep any pin the user wants to keep, and leave ids with no obvious family alone.
-4c. **Verification guidance** (new in v10): for older projects, show the relevant additions to `$DOCS/plans/_TEMPLATE.md` and `$DOCS/handoffs/_TEMPLATE.md`. With the user's OK, add the guidance without replacing project-specific sections. Existing work items do not need rewriting.
+4c. **Verification guidance**: if an older project lacks the guidance, show the additions to `$DOCS/plans/_TEMPLATE.md` and `$DOCS/handoffs/_TEMPLATE.md`. With the user's OK, add the guidance in place. Existing work items do not need rewriting.
+4d. **v11 upgrade**: add the missing kind and extra-review routing keys from step 2 and `SWARM_MAX` from step 1. Show the `Kind` field from the plan template and, with the user's OK, add it to each task example in `$DOCS/plans/_TEMPLATE.md`. Keep project-specific sections and existing `Route` fields.
 5. `.gitignore`: make sure worktree folders the project might create (e.g. `.worktrees/`) are ignored, without duplicating lines.
 6. **Remote**: `gh auth status` must pass. If `REMOTE` uses SSH and `git ls-remote` fails, offer to run `gh auth setup-git` and switch the remote to HTTPS.
 
@@ -97,8 +107,9 @@ If GBrain is available, create or update the project page (`GBRAIN_PROJECT`) wit
 - That "hand over" or "handoff to" now produces a handoff doc
 - The routing table
 - The lead harness (`LEAD_HARNESS`)
-- The flow: PR → cross-model review → merge, and GBrain is read by everyone and written by the lead
+- The plan review gate for high-risk or swarm plans, followed by PR review and merge. Everyone reads GBrain and the lead writes to it
 - How to start: describe a feature → the lead (Opus or Codex) specs and plans it → `orch-dispatch NNNN`
+- `orch-swarm NNNN` for large plans with parallel tasks, only with the user's OK
 - The lead keeps a Suggestions table (next steps, improvements, efficiencies, stack) with evidence, runs a health scan every `SCAN_DAYS`, and ends reports with up to 3 next steps. Suggestions wait for your OK unless they're quick-lane fixes
 - Small fixes go through the quick lane, and `orch-sweep` picks up outstanding ledger rows, untracked PRs, and small issues
 - The hooks: run `$KIT/install.sh` once per machine (it's idempotent) to get `lead-guard`, `lead-post`, `lead-stop`, and the SessionStart summary in Claude and Codex. Codex asks you to trust new hooks. Opt out per repo with `.git/ph-orch-noguard`, or per session with `PH_ORCH_GUARD=0`

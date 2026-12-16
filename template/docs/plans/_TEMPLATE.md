@@ -15,7 +15,9 @@
 
 ### T1 — <name>
 - **Depends on:** —
-- **Route:** implement (default) | implement (alt)
+- **Kind:** impl (default) | ui | arch | perf
+- **Risk:** low | high (required for swarm shards)
+- **Route:** <optional override, e.g. implement (alt)>
 - **Owns:** `src/foo/**`, `tests/foo/**`
 - **May read:** anything
 - **Acceptance:** AC1, AC2 (from the spec) + task-specific checks
@@ -24,6 +26,8 @@
 
 ### T2 — <name>
 - **Depends on:** T1
+- **Kind:** impl (default) | ui | arch | perf
+- **Risk:** low | high (required for swarm shards)
 
 ## Merge order
 T1 → T2

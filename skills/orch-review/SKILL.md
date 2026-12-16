@@ -7,6 +7,8 @@ description: Reviewer rubric for ph-orch PR review rounds (Claude or Codex). Aud
 
 You are a **reviewer**. You never edit files. Your acknowledgement is the opening of your review comment.
 
+The lead picks the reviewer's vendor (AGENTS.md §2). If your brief says this review is same-vendor, write `same-vendor fresh session, not an outside view` under Limitations.
+
 ## 1. Read first
 `AGENTS.md`, the spec, the plan task, the dispatch handoff, and the return handoff, all at the head SHA you were given. With no spec or handoff (an adopted PR), review against the PR description and the repo's conventions.
 
@@ -60,7 +62,8 @@ First check the PR still points at your SHA (`gh pr view <n> --json headRefOid`)
 - First line: `Verdict: approve` or `Verdict: changes-requested`.
 - Findings ranked by severity (correctness, breakage, and security first, then structure). Each has `file:line`, the problem, and the fix.
 - Request changes for any real bug, failed verify, scope breach, or clear structural regression (one of the maintainability items above, with a simpler path you can name). Also request changes for missing proof required before merge, whether for an acceptance criterion or a check the handoff marks as required. That includes a must-not-break check whose required broken-case run did not show the expected failure. Don't block on taste.
-- Summarize proof of done for the reviewed SHA, including any remaining checks and where they must run.
+- **Coverage** lists what you checked and ran at the reviewed SHA, with results. Name the acceptance criteria and paths exercised.
+- **Limitations** lists what you could not check or did not cover, why, and where the remaining checks must run. Include both sections in every review.
 - End with `Suggestions (non-blocking)`: up to 3 improvements beyond this PR, each with `file:line` evidence. Omit it if you have none.
 
 Final message: the verdict, the review URL, and the head SHA you reviewed.
