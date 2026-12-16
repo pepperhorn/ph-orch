@@ -28,6 +28,6 @@ Require approval for the current plan blob before dispatching any task. Use `orc
 
 ## Track and report
 
-- Use one ledger row per task key `NNNN-tN`. A queued task stays `planned` with Waiting on `child <taskId>`, naming the running child it waits for (a dependency, or a child holding a slot). Never `lead: …` while a child is running, or `lead-stop` blocks the turn.
+- Use one ledger row per task key `NNNN-tN`. A queued task stays `planned` and copies the current Waiting on of what blocks it: `child <taskId>` for a running child or a held slot, or the blocking dependency's own `review <taskId>`, `ci`, or `human: <why>`. Update it when the blocker's wait changes. Use `lead: …` only when the next move on the blocker is yours; `lead-stop` treats that as work for you.
 - Ask each implementer for a one-line final message with outcome, PR URL, head SHA, and return handoff path. Use the dispatch and PR records for branch and worktree details. Read completed handoffs when starting review.
 - Report each wave's merged, in-review, and blocked tasks and who the open tasks are waiting on.
