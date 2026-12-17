@@ -9,7 +9,7 @@ Use `orch-dispatch` preconditions and §A. Follow its §§B–H for handoffs, di
 
 ## Pre-flight
 
-Swarm when roughly 6 or more tasks can run at once with disjoint Owns, or when a greenfield build can settle its interfaces up front. For smaller plans, use `orch-dispatch`. A swarm adds a serial interfaces task, more worktrees and installs, and more reviews and branch updates for the lead.
+Swarm when roughly 6 or more tasks can run at once with disjoint Owns, or when a greenfield build can settle its interfaces up front. For smaller plans, use `orch-dispatch`. A swarm adds a serial interfaces task, more worktrees and installs, and more reviews for the lead.
 
 Fix the plan if any of these are missing:
 
@@ -17,17 +17,18 @@ Fix the plan if any of these are missing:
 - Each shard covers one concern, has disjoint Owns, and has its own Acceptance, Verify, Kind, and Risk (`low` or `high`). Split shards larger than about 300 changed lines.
 - The last task is `integration`. It depends on all shards and runs the end-to-end journey after they merge. Open a fix item if it fails.
 
-Require approval for the current plan blob before dispatching any task. Use `orch-dispatch` §A to review the plan and any edits.
+Require approval for the current plan blob before dispatching any task. Use `orch-dispatch` §A for a fresh plan review after any plan edit or a spec edit that changes acceptance criteria, scope, or a contract. Log spec clarifications and keep the approval.
 
 ## Run waves
 
 - Group shards by dependency level. Launch each ready wave in one turn, up to `SWARM_MAX` running children for the item (`.ph-orch.json`, default 8). This cap overrides `orch-dispatch` §C "launch every ready task" and §F step 8. Fill freed slots in the same turn. A blocked shard holds up only its dependents.
-- If two or more shards in a wave block on the same missing contract, stop launching shards. Add an interfaces task, get the edited plan approved, and merge the interfaces task. Update affected shard branches before resuming them.
-- Route each shard by `Kind` or explicit `Route` (AGENTS.md §2). Use `orch-dispatch` §E for reviews. High-risk shards need a different-vendor `arch` reviewer. Low-risk shards use normal review routing.
-- Merge approved shards in plan order using `orch-dispatch` §F. After each merge, run `gh pr update-branch <n>` for the other open shard PRs. Re-verify any shard whose base changed files it imports or tests against. Use §E again if the head changed.
+- If two or more shards in a wave block on the same missing contract, stop launching shards. Add an interfaces task, get the edited plan approved, and merge the interfaces task. Resume affected shards with the merged contract.
+- Route each shard by `Kind` or explicit `Route` (AGENTS.md §2). T0 and later interfaces tasks count as high-risk. For high-risk tasks use a different-vendor `arch` reviewer. Use `arch (alt)` if the implementer used `arch` or shares its vendor. Low-risk tasks use normal review routing (§E).
+- Merge approved shards in plan order using `orch-dispatch` §F. Before each merge, merge the reviewed head onto current main in a scratch worktree and run the shard's Verify and the item verify. Merge with `--match-head-commit <reviewed sha>`. Update a shard branch only for a conflict or when a merged change touches a file it imports or tests against. Review the new head in §E.
 
 ## Track and report
 
-- Use one ledger row per task key `NNNN-tN`. A queued task stays `planned` and copies the current Waiting on of what blocks it: `child <taskId>` for a running child or a held slot, or the blocking dependency's own `review <taskId>`, `ci`, or `human: <why>`. Update it when the blocker's wait changes. Use `lead: …` only when the next move on the blocker is yours; `lead-stop` treats that as work for you.
-- Ask each implementer for a one-line final message with outcome, PR URL, head SHA, and return handoff path. Use the dispatch and PR records for branch and worktree details. Read completed handoffs when starting review.
+- Use one ledger row per task key `NNNN-tN`. A queued task stays `planned`. Copy a single blocker's Waiting on, or use `child <clientRequestId>` for the child holding a slot. With several blockers, list each blocker and its wait in one cell, e.g. `deps: t1 review K-review-r1, t3 ci`. Update the cell as waits change. Use `lead: …` only when you hold the next move on at least one blocker.
+- Replace §C's final-message line with one line giving outcome, PR URL, head SHA, and return handoff path. Get branch and worktree details from the ledger and `t3_worktree_list`. Read completed handoffs when starting review.
 - Report each wave's merged, in-review, and blocked tasks and who the open tasks are waiting on.
+- After closing the item, clean up its worktrees and branches under §F7. If the human authorised the item end to end, proceed without asking again. Otherwise ask.

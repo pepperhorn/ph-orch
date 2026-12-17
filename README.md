@@ -23,6 +23,8 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
 
 **Kit v11** adds opt-in swarms for large plans, task routing by kind, and plan review for swarms and high-risk work. Reviews record coverage and limitations. Re-run `orch-init` to add the new settings and refresh managed blocks. Changes to existing plan and handoff templates need your OK.
 
+**Kit v11.1** tests each reviewed swarm shard against current main before merging and tracks open child PRs by task branch before their numbers land in the ledger. It also clarifies review routing, plan approval, and cleanup. Re-run `orch-init` to refresh the managed blocks.
+
 ## TokenEconomizer
 `install.sh` also installs [TokenEconomizer](https://github.com/microsoft/TokenEconomizer) (Microsoft Research: per-repo micro-skills, tool pruning, failure-loop guard) as a user-scope Claude Code and Codex plugin, so it runs in every repo on the machine. It clones to `~/TokenEconomizer` (override with `PH_ORCH_TE_DIR`) and pulls it on each install. Needs Python 3.10+. Problems only warn, they never fail the kit install. Skip it with `PH_ORCH_TOKENECONOMIZER=0`.
 - Codex asks you to trust its hooks once. In Claude, run `/tokeneconomizer:toolprune refresh-catalog` once per machine.
@@ -90,7 +92,7 @@ The checkout guards and lead reminders run only in a configured repo's main chec
 | `session-start.sh` | SessionStart | Starts the throttled background kit update (see [Updates](#updates)). In a repo without `.ph-orch.json`: asks once whether to run `orch-init` (opt out with `.git/ph-orch-skip` or a committed `.ph-orch.skip`). In the main checkout, on a new thread: if `kitVersion` differs from the kit's `VERSION`, offers an `orch-init` upgrade (opt out for that version via `.git/ph-orch-upgrade-skip`). Only asks the lead harness to run `orch-sweep` for ledger rows waiting on the lead or open PRs not in the ledger |
 | `lead-guard.sh` | PreToolUse | Denies file edits (edit tools and `apply_patch`) outside the docs, ADRs, ledger, `.ph-orch.json`, `AGENTS.md`, `CLAUDE.md`, `.claude/settings.json`, `.codex/config.toml`, `.claude/agents/orch-{implementer,reviewer}.md`, `.gitignore`, and any `LEAD_PATHS` globs, and denies `git push` while local commits on main touch code. Code changes have to be dispatched |
 | `lead-post.sh` | PostToolUse (+ PostToolUseFailure in Claude) | After each shell or `apply_patch` call, checks git's actual state rather than parsing the command: blocks with undo steps if a local commit on main touches code, or if the call changed tracked code files (renames count both paths). After a failed call it reports the same as added context |
-| `lead-stop.sh` | Stop | Blocks the lead harness from ending its turn while any ledger row is waiting on the lead (the `Waiting on` column) or an open PR isn't in the ledger (its PR column, in the Active or Done table). Lets the turn end after `STOP_MAX_BLOCKS` (default 3) identical blocks |
+| `lead-stop.sh` | Stop | Blocks the lead harness from ending its turn while a ledger row waits on the lead or an open PR is untracked. Tracks PRs by number in the PR column of Active or Done rows, or by head branch matching an Active task key. Lets the turn end after `STOP_MAX_BLOCKS` (default 3) identical blocks |
 
 Set `LEAD_HARNESS` in `.ph-orch.json` to `claude` or `codex` to limit sweep nudges and Stop blocks to that harness. The default `any` and unknown sessions keep the old behaviour. Kit updates, upgrade offers, and both checkout guards ignore this setting.
 
@@ -100,7 +102,7 @@ Turn the guard hooks off for one repo with `.git/ph-orch-noguard`, or for one se
 - **Quick lane**: small, single-concern fixes skip the spec and plan. They get a `[quick]` ledger row and a short handoff, then go through the usual draft PR, review, and merge. The lead never fixes things in the main checkout.
 - **Proactive sweep**: `orch-sweep` runs at session start (prompted by the hook) and whenever nothing is in flight.
 - **Suggestions**: the lead keeps a Suggestions table in the ledger (next steps, improvements, code efficiencies, stack, risks), each with evidence. Reviewers add non-blocking suggestions, `orch-sweep` runs a read-only health scan every `SCAN_DAYS` (default 7), and reports end with up to 3 next steps. Nothing beyond a quick-lane fix gets built without your OK.
-- **Merging without asking**: allowed only when `AUTO_MERGE` is `small`, the review approves, checks are green on the reviewed head, the diff is at most `AUTO_MERGE_MAX_LINES` (default 50) lines, and it doesn't touch schema, public APIs, dependencies, CI or infra, or auth. Otherwise the lead asks.
+- **Merging without asking**: allowed only when `AUTO_MERGE` is `small`, the review approves, checks are green on the reviewed head, and the diff is at most `AUTO_MERGE_MAX_LINES` (default 50) lines. The lead asks before changes to schema, existing public APIs that have consumers, dependencies, CI or infra, or auth.
 
 ## Rules worth knowing
 - Uncommitted files never reach worktrees, so the lead commits the spec, plan, and handoffs before dispatching.

@@ -13,13 +13,18 @@ mkdir -p "$T/bin"
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 [ -n "${FAKE_GH_FAIL:-}" ] && exit 1
-echo '[{"number":5,"title":"tracked by hash","url":"https://github.com/o/r/pull/5"},
-{"number":7,"title":"tracked by url","url":"https://github.com/o/r/pull/7"},
-{"number":9,"title":"stray pr","url":"https://github.com/o/r/pull/9"},
-{"number":12,"title":"prefix of 123","url":"https://github.com/o/r/pull/12"},
-{"number":77,"title":"tracked in done","url":"https://github.com/o/r/pull/77"},
-{"number":99,"title":"only in suggestions","url":"https://github.com/o/r/pull/99"},
-{"number":100,"title":"only in suggestions by url","url":"https://github.com/o/r/pull/100"}]'
+[[ "$*" == *headRefName* ]] || exit 1
+echo '[{"number":5,"title":"tracked by hash","headRefName":"fix/hash"},
+{"number":7,"title":"tracked by url","headRefName":"fix/url"},
+{"number":9,"title":"stray pr","headRefName":"orch/0001-t8-stray"},
+{"number":12,"title":"prefix of 123","headRefName":"fix/prefix"},
+{"number":20,"title":"tracked by single-task branch","headRefName":"orch/0001-x"},
+{"number":21,"title":"tracked by branch only","headRefName":"orch/0011-t2-shard"},
+{"number":22,"title":"tracked replacement branch","headRefName":"orch/0011-t3-shard-r2"},
+{"number":77,"title":"tracked in done","headRefName":"fix/done"},
+{"number":99,"title":"only in suggestions","headRefName":"fix/suggested"},
+{"number":100,"title":"only in suggestions by url","headRefName":"fix/suggested-url"},
+{"number":101,"title":"branch matches only a done row","headRefName":"orch/0010-done"}]'
 EOF
 chmod +x "$T/bin/gh"
 export PATH="$T/bin:$PATH" PH_ORCH_PR_CACHE_TTL=0 PH_ORCH_AUTOUPDATE=0   # no real kit updates from the session tests
@@ -48,6 +53,9 @@ cat > docs/wip/LEDGER.md <<'EOF'
 | 0007 | g | in-review | ci | codex | |
 | 0008 | h | parked | lead: later | | |
 | 0009 | i | changes-requested | review t-9 | | #123 |
+| 0011-t2 | shard | dispatched | child 0011-t2-impl-r1 | codex | |
+| 0011-t3 | shard | in-review | review 0011-t3-review-r1 | codex | |
+| 0011-t4 | integration | planned | deps: t2 child 0011-t2-impl-r1, t3 review 0011-t3-review-r1 | | |
 
 ## Done / closed
 
@@ -238,10 +246,10 @@ o="$(printf 'not json' | bash "$H/lead-guard.sh"; echo "rc=$?")"
 # --- lead-stop --------------------------------------------------------------------
 o="$(stop s1)"; r="$(printf '%s' "$o" | jq -r '.reason // empty' 2>/dev/null)"
 if printf '%s' "$o" | jq -e '.decision == "block"' >/dev/null 2>&1; then ok "stop: blocks with outstanding work"; else bad "stop: blocks with outstanding work" "$o"; fi
-for k in "0002 (in-review)" "0003 (ready): lead: merge it" "0005 (merged)" "PR #9 not in the ledger: stray pr" "PR #12 not in the ledger" "PR #99 not in the ledger" "PR #100 not in the ledger"; do
+for k in "0002 (in-review)" "0003 (ready): lead: merge it" "0005 (merged)" "PR #9 not in the ledger: stray pr" "PR #12 not in the ledger" "PR #99 not in the ledger" "PR #100 not in the ledger" "PR #101 not in the ledger"; do
   case "$r" in *"$k"*) ok "stop: lists $k" ;; *) bad "stop: lists $k" "$r" ;; esac
 done
-for k in "0001" "0004" "0006" "0007" "0008" "0009" "PR #5 " "PR #7 " "PR #77 " "S1"; do
+for k in "0001" "0004" "0006" "0007" "0008" "0009" "0011-t4" "PR #5 " "PR #7 " "PR #20 " "PR #21 " "PR #22 " "PR #77 " "S1"; do
   case "$r" in *"$k"*) bad "stop: omits $k" "$r" ;; *) ok "stop: omits $k" ;; esac
 done
 o="$(stop s1)"; printf '%s' "$o" | jq -e '.decision == "block"' >/dev/null 2>&1 && ok "stop: 2nd identical block" || bad "stop: 2nd identical block" "$o"
@@ -283,7 +291,10 @@ o="$(stop s5 "$T/wt")"; [ -z "$o" ] && ok "stop: linked worktree silent" || bad 
 write_ledger; jq '.SWEEP_PRS=true' .ph-orch.json > .p && mv .p .ph-orch.json
 ss() { j --arg c "$1" --arg s "$2" --arg t "${3:-}" '{cwd:$c,source:$s,transcript_path:$t}' | bash "$H/session-start.sh"; }
 o="$(ss "$R" startup)"; m="$(printf '%s' "$o" | jq -r '.hookSpecificOutput.additionalContext // empty')"
-if [[ "$m" == *"3 ledger item(s) need you"* && "$m" == *"4 open PR(s) not in the ledger (#9, #12, #99, #100)"* && "$m" == *orch-sweep* ]]; then ok "session: lead status summary"; else bad "session: lead status summary" "$o"; fi
+if [[ "$m" == *"3 ledger item(s) need you"* && "$m" != *0011-t4* && "$m" == *"5 open PR(s) not in the ledger (#9, #12, #99, #100, #101)"* && "$m" == *orch-sweep* ]]; then ok "session: lead status summary"; else bad "session: lead status summary" "$o"; fi
+printf '%s\n' '[{"number":21,"title":"tracked by branch only"}]' > .git/ph-orch-prs.json
+o="$(PH_ORCH_PR_CACHE_TTL=300 ss "$R" resume)"
+[[ "$o" == *"#9, #12, #99, #100, #101"* ]] && ok "session: refreshes PR cache without head branches" || bad "session: refreshes PR cache without head branches" "$o"
 o="$(ss "$R" resume)"; [ -n "$o" ] && ok "session: resume also reports" || bad "session: resume also reports" "$o"
 [[ "$m" == *"set up with kit unknown"*"orch-init"* ]] && ok "session: old kitVersion offers upgrade" || bad "session: old kitVersion offers upgrade" "$m"
 [[ "$(ss "$R" resume)" != *"set up with kit"* ]] && ok "session: upgrade offer only on startup" || bad "session: upgrade offer only on startup"
@@ -312,7 +323,7 @@ sed -e '/^| 0002 /i\\' -e '/^| 0010 /i\\' docs/wip/LEDGER.md > .l
 printf '\n| PR | Note |\n|---|---|\n| #12 | split table |\n| | |\n| #9 | after an empty row |\n| | - |\n| #5 | after a dash row |\n' > .t
 awk -v t="$(cat .t)" '/^## Suggestions/{print t; print ""} {print}' .l > docs/wip/LEDGER.md; rm .l .t
 m="$(ss "$R" startup | jq -r '.hookSpecificOutput.additionalContext // empty')"
-[[ "$m" == *"2 open PR(s) not in the ledger (#99, #100)"* ]] && ok "session: ledger tables survive blank lines" || bad "session: ledger tables survive blank lines" "$m"
+[[ "$m" == *"3 open PR(s) not in the ledger (#99, #100, #101)"* ]] && ok "session: ledger tables survive blank lines" || bad "session: ledger tables survive blank lines" "$m"
 write_ledger
 
 # --- lead harness ----------------------------------------------------------------

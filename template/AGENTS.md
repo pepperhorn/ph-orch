@@ -1,4 +1,4 @@
-<!-- ph-orch:begin v11 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
+<!-- ph-orch:begin v11.1 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
 # Agent Operating Manual
 
 Every agent working in this repo (Claude, Codex, or anything else) reads this first.
@@ -55,9 +55,9 @@ Everything else is a task, however small: a one-line fix, a refactor, a dependen
 
 Use the task's `Kind` to pick the row. `impl` uses `implement (default)` and a missing `Kind` means `impl`. An explicit `Route` overrides `Kind`, including the existing `implement (default)` and `implement (alt)` names.
 
-**`latest:<family>`** (e.g. `latest:sol`, `latest:sonnet`, `latest:opus`) tracks the newest model in that family. A pinned id selects one model. Resolve each selected row once per round from `orchestrator_capabilities`. Use the row's `providerInstanceId` and select the first match for the family (newest first) or the pinned id. Only use instances with `canRunChildTask: true`. Pass the resolved id as `model` and record it in the ledger log, PR, and handoff where relevant. If the route can't run or the model doesn't accept an option value, stop and tell the human.
+**`latest:<family>`** (e.g. `latest:sol`, `latest:sonnet`, `latest:opus`) tracks the newest model in that family. A pinned id selects one model. Resolve each selected row once per round from `orchestrator_capabilities`. Search the row's `providerInstanceId` for the family and pick its highest numeric version, e.g. `gpt-6.3-astra` over `gpt-6.2-astra`. Only use instances with `canRunChildTask: true`. Check that the chosen model accepts every option value in the row. Pass the resolved id as `model` and record it in the ledger log, PR, and handoff where relevant. If the route can't run or the model doesn't accept an option value, stop and tell the human.
 
-Route reviews by the resolved model's vendor (Anthropic, OpenAI, DeepSeek, Google, etc.). Different models, accounts, or harnesses can share a vendor. Use a different vendor from the implementer. Among eligible reviewers, prefer a vendor that neither wrote nor reviewed the plan for a cold read. Skip the extra review route if it is unset or unavailable. If a PR review can only use the same vendor, use a fresh session and write `same-vendor fresh session, not an outside view` in the review. Plan reviews and high-risk swarm shard reviews require a different vendor.
+Route reviews by the resolved model's vendor (Anthropic, OpenAI, DeepSeek, Google, etc.). Different models, accounts, or harnesses can share a vendor. Use a different vendor from the implementer. Among eligible reviewers, prefer a vendor that neither wrote nor reviewed the plan for a cold read. Skip the extra review route if it is unset or unavailable. Plan reviews and high-risk task reviews require a different vendor. For other PR reviews, if you can only use the same vendor, use a fresh session and write `same-vendor fresh session, not an outside view` in the review.
 
 **T3 tools** come from the `t3-code` MCP server. They may be named `delegate_task`, `mcp__t3_code__delegate_task`, or (in Codex code mode) `tools.mcp__t3_code__delegate_task(...)`. They're the same tools.
 
@@ -95,7 +95,7 @@ Related words: **"park"** means write a handoff addressed to `future` and set th
 - Only the lead edits the ledger, and only on `{{MAIN_BRANCH}}`. This avoids merge conflicts across worktrees.
 - Implementers report status (and their PR URL) through their return handoff. The lead copies it into the ledger.
 - Status flow: `proposed → specced → planned → dispatched → in-review → changes-requested → ready → merged → closed`, plus `blocked` and `parked`. Quick items (`[quick]`) skip spec and plan: `proposed → dispatched → in-review → ready → merged → closed`.
-- **Waiting on** says who has the next move: `child <taskId>`, `review <taskId>`, `ci`, `human: <why>`, or `lead: <next action>`. The lead sets it on every status change. A row needs the lead when Waiting on starts with `lead`, or when it's empty and the status is dispatched, in-review, changes-requested, ready, or merged. `blocked` and `parked` rows never need the lead.
+- **Waiting on** says who has the next move: `child <clientRequestId>` (e.g. `child 0007-t2-impl-r1`), `review <clientRequestId>`, `ci`, `human: <why>`, `deps: <blockers and waits>`, or `lead: <next action>`. Use `clientRequestId` in ledger cells and log the full `taskId` and `childThreadId`. Set Waiting on at every status change. A row needs the lead when Waiting on starts with `lead`, or when it's empty and the status is dispatched, in-review, changes-requested, ready, or merged. `blocked` and `parked` rows never need the lead.
 
 ## 5a. Autonomy (lead)
 
@@ -116,11 +116,11 @@ Related words: **"park"** means write a handoff addressed to `future` and set th
   If the command is missing, fails to verify this thread, or returns no decision, the post is advisory. Ask the human as you would for any other agent message.
 
 - **Suggest, with evidence.** Keep the ledger's Suggestions table current: next steps, improvements, code efficiencies, better libraries or stack, and risks. Sources are reviewer suggestions, implementer follow-ups, the health scan in `orch-sweep`, and anything you notice while reading code. Every suggestion cites evidence (file:line, a measurement, a benchmark or doc link) and gives effort and value. Don't re-suggest a declined one unless something has changed, and say what.
-- **Suggesting isn't doing.** A suggestion becomes work only when the human accepts it (it then gets a `proposed` row), except a small efficiency or fix with clear evidence that fits the quick lane and §5a's merge limits. Stack, dependency, architecture, and API changes always wait for the human.
+- **Suggesting isn't doing.** A suggestion becomes work only when the human accepts it (it then gets a `proposed` row), except a small efficiency or fix with clear evidence that fits the quick lane and §5a's merge limits. Changes to the stack, dependencies, architecture, or existing public APIs that have consumers always wait for the human.
 - **Blind architecture opinion.** For a decision that's costly to reverse, write down your own answer first. You may ask a different-vendor `arch` route for a read-only opinion. Give it the question and constraints, withhold your answer, then compare the two against the evidence.
 - **End reports with next steps.** After a merge, a sweep, or a status report, close with up to 3 top suggestions (new or still open), each with one line of why and your recommendation. No suggestions is fine. Filler isn't.
 - **Be proactive.** When nothing is in flight, or at the start of a session, run `orch-sweep`: act on ledger rows that need you, adopt open PRs that aren't in the ledger, and turn small, clear fixes into quick items.
-- **Merge without asking** only when all of these hold: `AUTO_MERGE` is `small` (this repo: `{{AUTO_MERGE}}`); the review verdict is approve; every check passes on the reviewed head; the diff is at most {{AUTO_MERGE_MAX_LINES}} changed lines; and it doesn't touch schema or migrations, public APIs, dependencies, CI or infra, or auth and secrets.
+- **Merge without asking** only when `AUTO_MERGE` is `small` (this repo: `{{AUTO_MERGE}}`), the review verdict is approve, every check passes on the reviewed head, and the diff is at most {{AUTO_MERGE_MAX_LINES}} changed lines. Ask if the diff touches schema or migrations, changes existing public APIs that have consumers, or touches dependencies, CI or infra, or auth and secrets. A new API created by the item is eligible under these limits.
 - Anything else: ask the human, and set Waiting on to `human: <why>`.
 - Never close someone else's PR or issue without asking.
 

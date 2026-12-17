@@ -102,10 +102,10 @@ ph_ledger_needs_lead() {
   ' "$f" 2>/dev/null
 }
 
-# ph_ledger_pr_cells → the PR-column cells of the Active and Done tables, one per line.
+# ph_ledger_pr_refs → PR cells from Active and Done, plus task keys from Active.
 # A row is a header when a separator row (dashes) follows it, so blank lines inside a table (or several tables in one
 # section) are fine; a prose line ends the current table.
-ph_ledger_pr_cells() {
+ph_ledger_pr_refs() {
   local f="$PH_ROOT/$(ph_ledger)"
   [ -f "$f" ] || return 0
   awk '
@@ -113,42 +113,59 @@ ph_ledger_pr_cells() {
     function isdiv(l, nh,   d, n, i) { n = split(l, d, "|"); if (n != nh) return 0
       for (i = 1; i <= n; i++) if (d[i] !~ /^[ \t]*:?-+:?[ \t\r]*$/) return 0
       return 1 }
-    function flush() { if (have && pi) { split(buf, c, "|"); print trim(c[pi]) } have = 0 }
-    /^##[ \t]/ { flush(); h = tolower($0); sec = (h ~ /^##[ \t]+(active|done)/); pi = 0; next }
+    function flush() {
+      if (have && (pi || ki)) {
+        split(buf, c, "|")
+        if (pi) print "pr:" trim(c[pi])
+        if (ki && trim(c[ki]) != "") print "key:" trim(c[ki])
+      }
+      have = 0
+    }
+    /^##[ \t]/ {
+      flush(); h = tolower($0); sec = (h ~ /^##[ \t]+(active|done)/)
+      active = (h ~ /^##[ \t]+active[ \t\r]*$/); pi = ki = 0; next
+    }
     !sec { next }
     /^[ \t]*\|/ {
       line = $0; sub(/^[ \t]*\|/, "", line); sub(/\|[ \t\r]*$/, "", line)
       if (have && isdiv(line, n = split(buf, c, "|"))) {
-        pi = 0; for (i = 1; i <= n; i++) if (tolower(trim(c[i])) == "pr") pi = i
+        pi = ki = 0
+        for (i = 1; i <= n; i++) {
+          h = tolower(trim(c[i]))
+          if (h == "pr") pi = i
+          else if (active && (h == "k" || h == "id")) ki = i
+        }
         have = 0; next
       }
       flush(); buf = line; have = 1; next
     }
     /^[ \t\r]*$/ { next }
-    { flush(); pi = 0 }
+    { flush(); pi = ki = 0 }
     END { flush() }
   ' "$f" 2>/dev/null
 }
 
-# ph_untracked_prs → "#n<TAB>title" for open PRs not mentioned anywhere in the ledger
+# ph_untracked_prs → "#n<TAB>title" for open PRs with no matching ledger PR number or Active task key
 ph_untracked_prs() {
   [ "$(ph_cfg SWEEP_PRS true)" = false ] && return 0
   command -v gh >/dev/null 2>&1 || return 0
-  local cache="$PH_COMMON/ph-orch-prs.json" ttl="${PH_ORCH_PR_CACHE_TTL:-300}" json="" age ledger n t
+  local cache="$PH_COMMON/ph-orch-prs.json" ttl="${PH_ORCH_PR_CACHE_TTL:-300}" json="" age ledger n head t
   if [ -f "$cache" ]; then
     age=$(( $(date +%s) - $(stat -c %Y "$cache" 2>/dev/null || echo 0) ))
     [ "$age" -lt "$ttl" ] && json="$(cat "$cache" 2>/dev/null)"
   fi
-  if ! printf '%s' "$json" | jq -e 'type == "array"' >/dev/null 2>&1; then
-    json="$(cd "$PH_ROOT" && timeout 3 gh pr list --state open --json number,title,url --limit 50 2>/dev/null)" || return 0
+  if ! printf '%s' "$json" | jq -e 'type == "array" and all(.[]; has("headRefName"))' >/dev/null 2>&1; then
+    json="$(cd "$PH_ROOT" && timeout 3 gh pr list --state open --json number,headRefName,title --limit 50 2>/dev/null)" || return 0
     printf '%s' "$json" | jq -e 'type == "array"' >/dev/null 2>&1 || return 0
     printf '%s' "$json" > "$cache.tmp.$$" 2>/dev/null && mv -f "$cache.tmp.$$" "$cache" 2>/dev/null
   fi
-  ledger="$(ph_ledger_pr_cells)"
-  printf '%s' "$json" | jq -r '.[] | "\(.number)\t\(.title)"' 2>/dev/null |
-    while IFS=$'\t' read -r n t; do
+  ledger="$(ph_ledger_pr_refs)"
+  printf '%s' "$json" | jq -r '.[] | "\(.number)\t\(.headRefName // "-")\t\(.title)"' 2>/dev/null |
+    while IFS=$'\t' read -r n head t; do
       [ -n "$n" ] || continue
-      if printf '%s\n' "$ledger" | grep -qE "(#${n}|/pull/${n})([^0-9A-Za-z_]|$)" 2>/dev/null; then continue; fi
+      if printf '%s\n' "$ledger" | grep -qE "^pr:.*(#${n}|/pull/${n})([^0-9A-Za-z_]|$)" 2>/dev/null; then continue; fi
+      if [[ "$head" =~ ^orch/([0-9]{4}(-t[0-9]+)?)-[^/]+$ ]] &&
+        printf '%s\n' "$ledger" | grep -qxF "key:${BASH_REMATCH[1]}"; then continue; fi
       printf '#%s\t%s\n' "$n" "$t"
     done
 }
