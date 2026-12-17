@@ -16,11 +16,12 @@ cat > "$T/bin/gh" <<'EOF'
 [[ "$*" == *headRefName* ]] || exit 1
 echo '[{"number":5,"title":"tracked by hash","headRefName":"fix/hash"},
 {"number":7,"title":"tracked by url","headRefName":"fix/url"},
-{"number":9,"title":"stray pr","headRefName":"orch/0001-t8-stray"},
+{"number":9,"title":"stray pr","headRefName":"orch/0001-t10-stray"},
 {"number":12,"title":"prefix of 123","headRefName":"fix/prefix"},
-{"number":20,"title":"tracked by single-task branch","headRefName":"orch/0001-x"},
+{"number":20,"title":"tracked by exact task key","headRefName":"orch/0001-t1-x"},
 {"number":21,"title":"tracked by branch only","headRefName":"orch/0011-t2-shard"},
 {"number":22,"title":"tracked replacement branch","headRefName":"orch/0011-t3-shard-r2"},
+{"number":23,"title":"tracked by bare item key","headRefName":"orch/0007-t2-cache"},
 {"number":77,"title":"tracked in done","headRefName":"fix/done"},
 {"number":99,"title":"only in suggestions","headRefName":"fix/suggested"},
 {"number":100,"title":"only in suggestions by url","headRefName":"fix/suggested-url"},
@@ -44,7 +45,7 @@ cat > docs/wip/LEDGER.md <<'EOF'
 
 | K | Title | Status | Waiting on | Owner | PR |
 |---|---|---|---|---|---|
-| 0001 | a | dispatched | child t-1 | codex | |
+| 0001-t1 | a | dispatched | child 0001-t1-impl-r1 | codex | |
 | 0002 | b | in-review | | codex | #5 |
 | 0003 | c | ready | lead: merge it | codex | https://github.com/o/r/pull/7 |
 | 0004 | d | blocked | | codex | |
@@ -55,7 +56,7 @@ cat > docs/wip/LEDGER.md <<'EOF'
 | 0009 | i | changes-requested | review t-9 | | #123 |
 | 0011-t2 | shard | dispatched | child 0011-t2-impl-r1 | codex | |
 | 0011-t3 | shard | in-review | review 0011-t3-review-r1 | codex | |
-| 0011-t4 | integration | planned | deps: t2 child 0011-t2-impl-r1, t3 review 0011-t3-review-r1 | | |
+| 0011-t4 | integration | dispatched | deps: t2 child 0011-t2-impl-r1, t3 review 0011-t3-review-r1 | | |
 
 ## Done / closed
 
@@ -249,7 +250,7 @@ if printf '%s' "$o" | jq -e '.decision == "block"' >/dev/null 2>&1; then ok "sto
 for k in "0002 (in-review)" "0003 (ready): lead: merge it" "0005 (merged)" "PR #9 not in the ledger: stray pr" "PR #12 not in the ledger" "PR #99 not in the ledger" "PR #100 not in the ledger" "PR #101 not in the ledger"; do
   case "$r" in *"$k"*) ok "stop: lists $k" ;; *) bad "stop: lists $k" "$r" ;; esac
 done
-for k in "0001" "0004" "0006" "0007" "0008" "0009" "0011-t4" "PR #5 " "PR #7 " "PR #20 " "PR #21 " "PR #22 " "PR #77 " "S1"; do
+for k in "0001-t1 (" "0004" "0006" "0007" "0008" "0009" "0011-t4" "PR #5 " "PR #7 " "PR #20 " "PR #21 " "PR #22 " "PR #23 " "PR #77 " "S1"; do
   case "$r" in *"$k"*) bad "stop: omits $k" "$r" ;; *) ok "stop: omits $k" ;; esac
 done
 o="$(stop s1)"; printf '%s' "$o" | jq -e '.decision == "block"' >/dev/null 2>&1 && ok "stop: 2nd identical block" || bad "stop: 2nd identical block" "$o"

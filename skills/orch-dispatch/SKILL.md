@@ -120,17 +120,19 @@ Don't use `t3_thread_send` on a childThreadId to continue a review. Each round i
 
 ## F. Merge
 Merge in the plan's merge order:
-1. Fetch the current main branch and PR head. Read the PR state with `gh pr view <n> --json mergeable,mergeStateStatus,headRefOid`. Compare `git merge-base "$REMOTE/$MAIN" <head sha>` with `git rev-parse "$REMOTE/$MAIN"` to check if the base is current, even when GitHub reports `CLEAN`.
+1. Fetch the current main branch and PR head. Read the PR state with `gh pr view <n> --json mergeable,headRefOid`.
    - If the PR conflicts, set the ledger to `changes-requested`, resume the implementer (D) with "PR <url> conflicts with $MAIN. Use the `orch-fix` skill.", set Waiting on to `child <clientRequestId>`, commit, and end the turn.
-   - Outside a swarm, run `gh pr update-branch <n>` if the base is behind. For a mergeable swarm shard, update the branch only if a merged change touches a file the shard imports or tests against. Send every new head through E before returning to F.
+   - For a mergeable PR, run `gh pr update-branch <n>` only if a change merged since the PR's base touches a file the PR imports or tests against. Send every new head through E before returning to F.
 2. `gh pr ready <n>`. If the repo has CI, call `watch_pull_request`, set Waiting on to `ci`, commit, and end the turn. T3 wakes you when checks finish, **whether they pass or fail**.
 3. **Gate on checks for the current head**: `gh pr checks <n>`. Every check must pass, and the head SHA (`gh pr view <n> --json headRefOid`) must be the one that was reviewed. If anything failed, set the ledger to `changes-requested` and resume the implementer with the failing check output and: "Use the `orch-fix` skill." Don't merge. If the head changed after review, run another review round.
-   - For a swarm shard, fetch main again and make a detached scratch worktree at `$REMOTE/$MAIN`. Run `git merge --no-ff --no-commit <reviewed sha>` in it, then run the shard's Verify and the item's verify. Discard the scratch worktree with `git worktree remove --force <scratch path>`. Resolve conflicts as in step 1 and fix any verification failure before merging. Check the main tip again before merging and repeat the scratch check if it moved.
-4. `gh pr merge <n> --$MERGE --match-head-commit <reviewed sha>` (don't use `--delete-branch`, because the branch is still checked out in a worktree).
-5. `git pull --ff-only $REMOTE $MAIN`, then run the item's verify on `$MAIN`. If it fails, open a fix item right away. Don't push follow-up fixes to `$MAIN` directly.
-6. Move the ledger row to Done (with the PR URL), add a log line, and set the handoffs to `closed`. Record what was verified on `$MAIN` and identify any separately tracked rollout checks still pending. Commit and push. Until this is done the row is `merged` with Waiting on `lead: close`, and the Stop hook will hold you to it.
-7. After closing, clean up the item's worktrees and branches. If the human authorised the item end to end, proceed without asking again. Otherwise ask first. Use `t3_worktree_list`, then `git worktree remove <path>`, `git branch -d orch/K-<slug>`, and `git push $REMOTE --delete orch/K-<slug>`. Call `unwatch_pull_request` if you watched it.
-8. Dispatch every task that's now unblocked, in this turn (back to B). For a swarm, stay within `SWARM_MAX`.
+4. **Check the candidate against current main.** Fetch main and compare `git merge-base "$REMOTE/$MAIN" <reviewed sha>` with `git rev-parse "$REMOTE/$MAIN"`. If they differ, including when GitHub reports `CLEAN`, run `git merge --no-ff --no-commit <reviewed sha>` in a detached scratch worktree at `$REMOTE/$MAIN`. If the merge succeeds, run the task's Verify and the item's verify there. Discard the scratch worktree with `git worktree remove --force <scratch path>`.
+   - If the merge or verification fails, set the ledger to `changes-requested` and Waiting on to `child <clientRequestId>`. Resume the implementer (D) with the failing output and "Use the `orch-fix` skill." Keep the fix in the implementer's worktree. Commit the ledger and end the turn. Send the new head through E.
+   - Fetch main again before merging. If the tip moved since you checked it, recheck step 1 and repeat this step against the new tip.
+5. `gh pr merge <n> --$MERGE --match-head-commit <reviewed sha>` (don't use `--delete-branch`, because the branch is still checked out in a worktree).
+6. `git pull --ff-only $REMOTE $MAIN`, then run the item's verify on `$MAIN`. If it fails, open a fix item right away. Don't push follow-up fixes to `$MAIN` directly.
+7. Move the ledger row to Done (with the PR URL), add a log line, and set the handoffs to `closed`. Record what was verified on `$MAIN` and identify any separately tracked rollout checks still pending. Commit and push. Until this is done the row is `merged` with Waiting on `lead: close`, and the Stop hook will hold you to it.
+8. After closing, clean up the item's worktrees and branches. Use the logged end-to-end authorisation in AGENTS.md §5a or ask the human first. Use `t3_worktree_list`, then `git worktree remove <path>`, `git branch -d orch/K-<slug>`, and `git push $REMOTE --delete orch/K-<slug>`. Call `unwatch_pull_request` if you watched it.
+9. Dispatch every task that's now unblocked, in this turn (back to B). For a swarm, stay within `SWARM_MAX`.
 
 ## G. GBrain write-back (lead only)
 After the item is merged, or when an ADR is accepted, write to GBrain:

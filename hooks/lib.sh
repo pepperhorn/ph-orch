@@ -164,8 +164,8 @@ ph_untracked_prs() {
     while IFS=$'\t' read -r n head t; do
       [ -n "$n" ] || continue
       if printf '%s\n' "$ledger" | grep -qE "^pr:.*(#${n}|/pull/${n})([^0-9A-Za-z_]|$)" 2>/dev/null; then continue; fi
-      if [[ "$head" =~ ^orch/([0-9]{4}(-t[0-9]+)?)-[^/]+$ ]] &&
-        printf '%s\n' "$ledger" | grep -qxF "key:${BASH_REMATCH[1]}"; then continue; fi
+      if [[ "$head" =~ ^orch/(([0-9]{4})(-t[0-9]+)?)-[^/]+$ ]] &&
+        printf '%s\n' "$ledger" | grep -qxF -e "key:${BASH_REMATCH[1]}" -e "key:${BASH_REMATCH[2]}"; then continue; fi
       printf '#%s\t%s\n' "$n" "$t"
     done
 }

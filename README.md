@@ -23,7 +23,7 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
 
 **Kit v11** adds opt-in swarms for large plans, task routing by kind, and plan review for swarms and high-risk work. Reviews record coverage and limitations. Re-run `orch-init` to add the new settings and refresh managed blocks. Changes to existing plan and handoff templates need your OK.
 
-**Kit v11.1** tests each reviewed swarm shard against current main before merging and tracks open child PRs by task branch before their numbers land in the ledger. It also clarifies review routing, plan approval, and cleanup. Re-run `orch-init` to refresh the managed blocks.
+**Kit v11.1** tests reviewed PRs with stale bases against current main before merging and tracks open child PRs by task branch before their numbers land in the ledger. It also clarifies review routing, plan approval, and cleanup. Re-run `orch-init` to refresh the managed blocks.
 
 ## TokenEconomizer
 `install.sh` also installs [TokenEconomizer](https://github.com/microsoft/TokenEconomizer) (Microsoft Research: per-repo micro-skills, tool pruning, failure-loop guard) as a user-scope Claude Code and Codex plugin, so it runs in every repo on the machine. It clones to `~/TokenEconomizer` (override with `PH_ORCH_TE_DIR`) and pulls it on each install. Needs Python 3.10+. Problems only warn, they never fail the kit install. Skip it with `PH_ORCH_TOKENECONOMIZER=0`.

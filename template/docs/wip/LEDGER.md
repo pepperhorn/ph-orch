@@ -19,7 +19,7 @@ Next ID: 0001
 
 ## Suggestions
 
-> Lead-curated ideas: next steps, improvements, code efficiencies, stack changes, risks. Each needs evidence (file:line, a measurement, or a link). Status: `new` · `accepted → NNNN` · `declined: <why>` · `done`. Keep declined rows so they aren't suggested again. Track PRs by number in the PR column of Active or Done rows, or by head branch `orch/K-…` matching an Active key `K`.
+> Lead-curated ideas: next steps, improvements, code efficiencies, stack changes, risks. Each needs evidence (file:line, a measurement, or a link). Status: `new` · `accepted → NNNN` · `declined: <why>` · `done`. Keep declined rows so they aren't suggested again. Track PRs by number in the PR column of Active or Done rows, or by head branch `orch/K-…` matching an Active key `K` or its bare item ID `NNNN`.
 
 | S | Kind | Suggestion | Evidence | Effort (S/M/L) | Value | Source | Status |
 |---|---|---|---|---|---|---|---|
