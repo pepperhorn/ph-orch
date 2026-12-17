@@ -13,18 +13,18 @@ git pull --ff-only $REMOTE $MAIN
 ```
 
 ## 1. Ledger rows that need you
-A row needs you when its Waiting on starts with `lead`, or it's empty and the status is dispatched, in-review, changes-requested, ready, or merged. For each one, do the next step from `orch-dispatch`: delegate (C), review (E), resume the implementer (D), merge (F), or close and write back (F6, G). If you check and the row is really waiting on someone else, correct its Waiting on.
+A row needs you when its Waiting on starts with `lead`, or it's empty and the status is dispatched, in-review, changes-requested, ready, or merged. For each one, do the next step from `orch-dispatch`: delegate (C), review (E), resume the implementer (D), merge (F), or close and write back (F7, G). If you check and the row is really waiting on someone else, correct its Waiting on.
 
 ## 2. Open PRs not in the ledger
 Skip this if `.ph-orch.json` has `"SWEEP_PRS": false`.
 ```bash
 gh pr list --state open --json number,title,author,headRefName,isDraft,labels,url
 ```
-A PR is tracked when `#<n>` or `/pull/<n>` appears in the **PR column** of an Active or Done row. Mentions in Suggestions, the Log, or anywhere else don't count, so always record the PR in that column. For each untracked PR:
+A PR is tracked when `#<n>` or `/pull/<n>` appears in the **PR column** of an Active or Done row. For head branches `orch/K-<slug>` (including `orch/K-<slug>-rN`), an Active row with key `K` or the bare item ID `NNNN` also tracks the PR. Always record the PR in that column when the child reports it. For each untracked PR:
 1. **Skip** PRs labelled `do-not-merge` or `wip`. Add a row with Waiting on `human: labelled <label>` (PR in the PR column) so the hook stops flagging them.
 2. **Add a ledger row**: next `NNNN`, title `[pr] <title>` (or `[quick] <title>` if it's small), status `in-review`, owner = the author or `unknown`, branch = its head branch, and the PR URL in the PR column.
 3. **Check it**: `gh pr view <n> --json mergeable,mergeStateStatus,additions,deletions,files` and `gh pr checks <n>`.
-4. **Review it**: a new `delegate_task` with the brief and routing from `orch-dispatch` E. If the author's vendor is unknown, use `REVIEW_*` and record the unknown vendor in Limitations. With no spec or handoff, review against the PR's description and repo conventions. Set Waiting on to `review <taskId>`.
+4. **Review it**: a new `delegate_task` with the brief and routing from `orch-dispatch` E. If the author's vendor is unknown, use `REVIEW_*` and record the unknown vendor in Limitations. With no spec or handoff, review against the PR's description and repo conventions. Set Waiting on to `review <clientRequestId>` and log the full IDs as in E.
 5. **Follow through**: on changes requested, resume the author's thread if the ledger knows it; otherwise dispatch a fresh implementer on the PR branch (`orch-dispatch` D, "If the child thread is gone"). Merge per AGENTS.md §5a. A draft PR opened by a human gets a review only. Don't mark it ready or merge it unless they ask.
 6. Never close someone else's PR without asking.
 

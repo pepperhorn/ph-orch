@@ -64,13 +64,13 @@ On upgrade, validate and add the missing routes. Keep saved routes unless the us
 | `ALT_REVIEW_*` (default for Anthropic work) | `codex` | `latest:sol` | `{"reasoningEffort":"high"}` |
 | `EXTRA_REVIEW_*` (optional) | `""` | `""` | `{}` |
 
-Each row has `_PROVIDER`, `_MODEL`, and `_OPTIONS` (inline JSON). Before writing, verify each proposed non-empty row in `orchestrator_capabilities`. Check pinned IDs and resolve `latest:<family>` as in AGENTS.md §2. Check that the model accepts every option value. If a required default fails to resolve, ask the user to choose a matching available route. Show the proposed table and let the user change it.
+Each row has `_PROVIDER`, `_MODEL`, and `_OPTIONS` (inline JSON). Before writing, verify each proposed non-empty row in `orchestrator_capabilities`. Check pinned IDs. For `latest:<family>`, search that instance for the family and pick its highest numeric version, e.g. `gpt-6.3-astra` over `gpt-6.2-astra`. Check that the model accepts every option value. If a required default fails to resolve, ask the user to choose a matching available route. Show the proposed table and let the user change it.
 
 Offer `latest:fable` for UI where it resolves. For long perf runs, offer `persistent` on `gpt-6.3-astra` if available. Keep `high` as the default. A Google instance running Neon can take `PERF_*` once subscribed. An authenticated DeepSeek instance (e.g. `claudeAgent_deepseek` with DeepSeek Flash) can take `EXTRA_REVIEW_*` once it resolves in the catalog. Skip the extra route when unavailable.
 
 ## 3. Write files
 
-1. Remember the previous `kitVersion`, then write or update `.ph-orch.json`. Set `kitVersion` to the value in `$KIT/VERSION` (v11) and keep existing keys, including `context`. On upgrade, add missing settings with their defaults and missing routes from step 2.
+1. Remember the previous `kitVersion`, then write or update `.ph-orch.json`. Set `kitVersion` to the value in `$KIT/VERSION` (v11.1) and keep existing keys, including `context`. On upgrade, add missing settings with their defaults and missing routes from step 2.
 2. **New files**: render them from `$KIT/template/` by replacing every `{{KEY}}` with its value. Rendered paths follow the config: decision templates go to `DECISIONS/`, the ledger to `LEDGER`. Never overwrite an existing `_TEMPLATE.md`, `LEDGER.md`, or ADR without asking.
 3. **`AGENTS.md` / `CLAUDE.md`**: render the template block, then:
    - If the file has no `ph-orch:begin` marker, insert the block at the **top** and keep the existing content below it.
@@ -79,10 +79,11 @@ Offer `latest:fable` for UI where it resolves. For long perf runs, offer `persis
 4. `.claude/agents/orch-*.md`: copy any that don't exist. On upgrade, compare each existing file with the kit's current template:
    - If it matches any earlier kit version of that template (`git -C "$KIT" log --format=%H -- template/.claude/agents/<file>`, then `git -C "$KIT" show <sha>:template/.claude/agents/<file>`), replace it with the current one.
    - If it was customised, show the user `diff` against the current template and ask. Merge the kit's changes into their version only with their OK.
-4a. **Ledger upgrade** (from v2): if the existing ledger's Active table has no `Waiting on` column, show the user the change and, with their OK, add it right after `Status` (header, separator, and an extra cell in every row). Fill it for each Active row: `child <taskId>` or `review <taskId>` if a task is in flight, `ci` if you're watching checks, `human: <why>` if it waits on them, otherwise `lead: <next action>`. Add the `Waiting on` and `Type` legend lines from the template under the Status line. If there's no `## Suggestions` section, add it (with `Last health scan: never`) above `## Log`.
+4a. **Ledger upgrade** (from v2): if the existing ledger's Active table has no `Waiting on` column, show the user the change and, with their OK, add it right after `Status` (header, separator, and an extra cell in every row). Fill it for each Active row: `child <clientRequestId>` or `review <clientRequestId>` if a task is in flight, `ci` if you're watching checks, `human: <why>` if it waits on them, otherwise `lead: <next action>`. Add the `Waiting on` and `Type` legend lines from the template under the Status line. If there's no `## Suggestions` section, add it (with `Last health scan: never`) above `## Log`.
 4b. **Routing upgrade** (from v5): for each `_MODEL` in `.ph-orch.json` that is a pinned id, propose the matching sentinel (`gpt-*-sol` → `latest:sol`, `claude-sonnet-*` → `latest:sonnet`, `claude-opus-*` → `latest:opus`). Show the user the diff of `.ph-orch.json` and, with their OK, apply it. Keep any pin the user wants to keep, and leave ids with no obvious family alone.
 4c. **Verification guidance**: if an older project lacks the guidance, show the additions to `$DOCS/plans/_TEMPLATE.md` and `$DOCS/handoffs/_TEMPLATE.md`. With the user's OK, add the guidance in place. Existing work items do not need rewriting.
 4d. **v11 upgrade**: add the missing kind and extra-review routing keys from step 2 and `SWARM_MAX` from step 1. Show the `Kind` field from the plan template and, with the user's OK, add it to each task example in `$DOCS/plans/_TEMPLATE.md`. Keep project-specific sections and existing `Route` fields.
+4e. **v11 → v11.1 upgrade**: re-render the managed blocks in step 3. The only config edit for this upgrade is the `kitVersion` bump.
 5. `.gitignore`: make sure worktree folders the project might create (e.g. `.worktrees/`) are ignored, without duplicating lines.
 6. **Remote**: `gh auth status` must pass. If `REMOTE` uses SSH and `git ls-remote` fails, offer to run `gh auth setup-git` and switch the remote to HTTPS.
 
