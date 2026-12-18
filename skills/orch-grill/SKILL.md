@@ -59,7 +59,7 @@ The grill ends when the frontier is empty: every branch visited, every fact look
 
 Ask the human to confirm this is a shared understanding. Don't spec, plan or build until they do.
 
-After confirmation: inside `orch-spec`, continue to its writing phase. Standalone, offer to start `orch-spec`. A lead may instead record the outcome as a ledger Suggestion or a `proposed` row. A non-lead session gives the summary to the human to pass on.
+After confirmation: inside `orch-spec`, continue to its writing phase. Standalone, offer to start `orch-spec`. A lead may instead record the outcome as a ledger Suggestion or a `proposed` row, and keeps the confirmed summary in the ledger log or the next handoff so `orch-spec` can reuse it. A non-lead session gives the summary to the human to pass on.
 
 ---
 Draws on `grilling` from [mattpocock/skills](https://github.com/mattpocock/skills) (c) 2026 Matt Pocock, MIT, and on `office-hours`, `plan-ceo-review` and `plan-eng-review` from [gstack](https://github.com/garrytan/gstack) (c) 2026 Garry Tan, MIT. See `licenses/` in the kit.

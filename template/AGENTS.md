@@ -10,7 +10,7 @@ It covers where things live, who does what, and the words that trigger a protoco
 |---|---|---|
 | Doc index (start here) | `{{DOCS}}/README.md` | lead |
 | Specs (what and why) | `{{DOCS}}/specs/NNNN-<slug>.md` | lead or spec author |
-| Plans (how, task breakdown) | `{{DOCS}}/plans/NNNN-<slug>.md` | lead |
+| Plans (how, task breakdown) | `{{DOCS}}/plans/NNNN-<slug>.md` | lead or spec author |
 | Handoffs (shared understanding between agents) | `{{DOCS}}/handoffs/YYYY-MM-DD-K-<slug>--<from>-to-<to>.md` | whoever is handing over |
 | Decisions (ADRs) | `{{DECISIONS}}/<next free number>-<slug>.md` (their own numbering) | lead; implementers propose them in their return handoff |
 | **WIP ledger** | `{{LEDGER}}` | **lead only, on `{{MAIN_BRANCH}}`** |
@@ -27,7 +27,7 @@ Any capable model can hold any role. Which one you are depends on where you're r
 
 - **Lead** (harness: `{{LEAD_HARNESS}}`, in the **main checkout**): talks with the human, writes specs and plans with the human (`orch-spec`) or opens a spec session for them, records decisions, uses `orch-dispatch` and `orch-sweep` to dispatch, review and merge work, and owns the ledger and GBrain write-back.
 - **Implementer** (in its **own worktree**): carries out one plan task within its declared scope, opens a PR, and hands back.
-- **Spec author** (a spec session on the `spec` route, in the main checkout): works a spec out with the human and hands it back to the lead. It writes only its own spec, plan and handoff docs. It never edits the ledger, dispatches, reviews or merges. See `orch-spec`.
+- **Spec author** (a spec session on the `spec` route, in its **own worktree** on branch `spec/NNNN-<slug>`): works a spec out with the human and hands it back to the lead, who merges the branch. It writes only its own spec, plan and handoff docs, and never commits to `{{MAIN_BRANCH}}`. It never edits the ledger, dispatches, reviews or merges. See `orch-spec`.
 - **Reviewer**: reviews a plan or PR in a fresh session. It never edits files. See `orch-dispatch` §A for plan reviews and `orch-review` for PR reviews.
 
 ### What the lead does inline, and what it dispatches
@@ -55,7 +55,7 @@ Everything else is a task, however small: a one-line fix, a refactor, a dependen
 | review (default for Anthropic work) | {{ALT_REVIEW_PROVIDER}} | {{ALT_REVIEW_MODEL}} | {{ALT_REVIEW_OPTIONS}} |
 | extra review (optional) | {{EXTRA_REVIEW_PROVIDER}} | {{EXTRA_REVIEW_MODEL}} | {{EXTRA_REVIEW_OPTIONS}} |
 
-**Specs are worked out with the human.** Grill the idea first (`orch-grill`), then write and self-review the spec (`orch-spec`). If the lead already runs on the `spec` route's model, it runs `orch-spec` inline. Otherwise the lead opens a spec session on that route with `t3_thread_launch` (`orch-spec` §A), and the human works with it directly. Never write a spec with a one-shot `delegate_task`. To pressure-test an idea before deciding whether it's worth a spec, use `orch-grill` on its own.
+**Specs are worked out with the human.** Grill the idea first (`orch-grill`), then write and self-review the spec (`orch-spec`). The lead runs `orch-spec` inline by default. When the human asks for it, or a standing authorisation is recorded, the lead opens a spec session on the `spec` route instead (`orch-spec` §A) and the human works with it directly. Never write a spec with a one-shot `delegate_task`. To pressure-test an idea before deciding whether it's worth a spec, use `orch-grill` on its own.
 
 Use the task's `Kind` to pick the row. `impl` uses `implement (default)` and a missing `Kind` means `impl`. An explicit `Route` overrides `Kind`, including the existing `implement (default)` and `implement (alt)` names.
 
@@ -84,7 +84,7 @@ Related words: **"park"** means write a handoff addressed to `future` and set th
 
 ## 4. Worktrees and PRs — never share a checkout
 
-- The main checkout (`{{MAIN_BRANCH}}`) is only for docs, the ledger and project setup files such as the context profile, regardless of harness.
+- The main checkout (`{{MAIN_BRANCH}}`) is only for docs, the ledger and project setup files such as the context profile, regardless of harness. The lead is its only writer. Spec sessions commit on their own `spec/NNNN-<slug>` branch, and the lead merges it.
 - Every implementation task runs in its **own worktree on its own branch**: `orch/K-<slug>`. One agent per worktree, always.
 - Parallel tasks must own **disjoint files**, as declared in the plan. If you need to touch a file you don't own, stop and note it in your return handoff. Don't edit it.
 - Every implementer **also owns its own handoff files** for its task key `K`: the ack section of its dispatch handoff, and its `…-K-…--<impl>-to-lead.md` return handoff. It owns no other docs.
