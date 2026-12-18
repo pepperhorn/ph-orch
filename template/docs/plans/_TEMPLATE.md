@@ -29,6 +29,14 @@
 - **Kind:** impl (default) | ui | arch | perf
 - **Risk:** low | high (required for swarm shards)
 
+## Self-review (author, before plan review or dispatch)
+<!-- Check each item, then delete this section if you like.
+- [ ] Every spec acceptance criterion maps to at least one task's Acceptance.
+- [ ] No "TBD", "similar to T2" or "add error handling" placeholders: each task says what to build.
+- [ ] Each task names its exact Owns paths, and parallel tasks don't overlap.
+- [ ] Names (types, functions, env vars, collections) are the same in every task that uses them.
+- [ ] Nothing outside the spec's scope crept in. Existing code is reused where it already does the job. -->
+
 ## Merge order
 T1 → T2
 

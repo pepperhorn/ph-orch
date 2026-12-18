@@ -1,6 +1,6 @@
 ---
 name: orch-fix
-description: Implementer fix-round playbook (Claude or Codex) for failing PR checks and merge conflicts on an orch/ branch. Use when the lead resumes you with failing check output, when `gh pr checks` is red, when the PR conflicts with main, or on "fix CI" / "fix merge conflicts".
+description: Implementer fix-round playbook (Claude or Codex) for failing PR checks, bugs, review findings and merge conflicts on an orch/ branch. Use when the lead resumes you with failing check output or review findings, when `gh pr checks` is red, when the PR conflicts with main, when a bug-fix task needs its root cause, or on "fix CI" / "fix merge conflicts" / "address review".
 ---
 
 # orch-fix
@@ -10,8 +10,22 @@ You're in your own worktree, on `orch/K-<slug>` or its `-rN` replacement. The PR
 ## Failing checks
 1. `gh pr checks <n> --json name,bucket,state,workflow,link` for the current head. Sort the checks by `bucket`: `fail` (and `cancel`) are failures, `pending` are still running, `pass` and `skipping` are fine.
 2. Work only on finished failures. For each one, find the **first** actionable error: `gh run view <run-id> --log-failed`, or the check's link for external checks.
-3. Reproduce it locally if you can, then make the smallest safe fix. One failure at a time. Run the candidate **Verify with** checks and commit.
+3. Reproduce it locally if you can, then find its cause with **Debugging** below and make the smallest safe fix. One failure at a time. Run the candidate **Verify with** checks and commit.
 4. If a fix needs something outside your files or your scope, stop and write `Blocked: …` in the return handoff.
+
+## Debugging (failing checks and bug-fix tasks)
+1. **Root cause before any fix.** Read the whole error and stack trace. Reproduce the failure reliably. Check what changed recently (`git log -p`, the diff against main). In a multi-step path, log what goes in and out at each boundary to find the step that breaks, then trace the bad value back to where it starts.
+2. **Start from a failing test.** For a bug, write the smallest test that reproduces it and watch it fail for the expected reason before you change code. It becomes the must-not-break evidence in the return handoff.
+3. **One hypothesis at a time.** Write it down ("X fails because Y"), make the smallest change that tests it, and check. If it's wrong, undo it and form a new one. Don't stack fixes.
+4. **After 3 failed fixes, stop.** Three wrong fixes usually mean the design is wrong, not the last guess. Write `Blocked: …` with the hypotheses tried, what each showed, and the design question, so the lead can take it to an `arch` route or the human.
+5. Never weaken or skip a test, or add a sleep or retry, to make a check pass. If you think a test is wrong, say why in the handoff.
+
+## Review findings
+The lead resumes you with the findings and a disposition for each (`accept` or `reject`). Work only on accepted ones.
+1. **Verify before changing.** Read the code each finding points at and confirm the problem is real at your head. A reviewer can be wrong, or right about a different line.
+2. **Push back with evidence.** If an accepted finding is wrong for this code (it breaks something, misreads the contract, or conflicts with the spec), don't make the change. Reply on the PR with the evidence (`file:line`, a test, a command's output) and record it in the return handoff.
+3. **No agreement for its own sake.** Skip "good catch" and "you're right". State what you changed, or why you didn't.
+4. Fix one finding at a time, testing each. Re-run the candidate **Verify with** checks and `orch-deslop` before pushing.
 
 ## Merge conflicts
 1. `git fetch <REMOTE> && git merge --no-ff --no-commit <REMOTE>/<MAIN>`. Merge, don't rebase a pushed branch. "Already up to date" means there's nothing to merge, so say so and hand back. A clean merge leaves `MERGE_HEAD` with no conflicts, so skip to step 4. Any other error: stop and write `Blocked: …`.
@@ -22,11 +36,11 @@ You're in your own worktree, on `orch/K-<slug>` or its `-rN` replacement. The PR
 6. Run the candidate **Verify with** checks. Commit (`git commit --no-edit`) only once they pass.
 
 ## Hand back
-1. Update the return handoff with the root error or conflicted files, the fixes in order, key resolution choices, and the verify output. Refresh the passing result for any named must-not-break check. If its claim, check, or broken-case setup changed, refresh the failing evidence too. Commit the handoff **before** the final push, so the SHA you report contains it.
+1. Update the return handoff with the root error or conflicted files, the root cause, the fixes in order, findings you pushed back on and why, key resolution choices, and the verify output. Refresh the passing result for any named must-not-break check. If its claim, check, or broken-case setup changed, refresh the failing evidence too. Commit the handoff **before** the final push, so the SHA you report contains it.
 2. `git push <REMOTE> HEAD:orch/K-<slug>`, then reply on the PR with the same summary.
 3. Read `gh pr checks <n>` once for the pushed SHA and report what it shows. Don't wait for pending checks, and don't guess whether CI will run. The lead watches CI. If it prints "no checks reported", report exactly that.
 
 Final message: outcome, the pushed head SHA (`git rev-parse HEAD`), and the check status at that SHA: passed, failed, pending, or "no checks reported".
 
 ---
-Adapted from `fix-ci` and `fix-merge-conflicts` (c) 2026 Cursor, MIT, via [pstack-claude](https://github.com/michael-denyer/pstack-claude). See `licenses/` in the kit.
+Adapted from `fix-ci` and `fix-merge-conflicts` (c) 2026 Cursor, MIT, via [pstack-claude](https://github.com/michael-denyer/pstack-claude). Debugging and review findings draw on `systematic-debugging`, `test-driven-development` and `receiving-code-review` from [superpowers](https://github.com/obra/superpowers) (c) 2025 Jesse Vincent, MIT. See `licenses/` in the kit.
