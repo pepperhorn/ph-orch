@@ -23,6 +23,8 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
 
 **Kit v11** adds opt-in swarms for large plans, task routing by kind, and plan review for swarms and high-risk work. Reviews record coverage and limitations. Re-run `orch-init` to add the new settings and refresh managed blocks. Changes to existing plan and handoff templates need your OK.
 
+**Kit v12** adds `orch-grill` and `orch-spec`: ideas are pressure-tested in rounds with the human, then specced section by section and self-reviewed, inline or in a spec session on the new `spec` route that hands back to the lead. Fix rounds now find the root cause first, stop after 3 failed fixes, and verify review findings before changing code, with room to push back. Plan reviews challenge scope, and the plan template gains a self-review checklist. Re-run `orch-init` to add the `spec` route and refresh managed blocks. The plan template change needs your OK.
+
 **Kit v11.1** tests reviewed PRs with stale bases against current main before merging and tracks open child PRs by task branch before their numbers land in the ledger. It also clarifies review routing, plan approval, and cleanup. Re-run `orch-init` to refresh the managed blocks.
 
 ## TokenEconomizer
@@ -51,15 +53,19 @@ Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-sp
 |---|---|---|
 | `orch-init` | lead | Scaffold or upgrade a new or existing project: AGENTS.md, CLAUDE.md, docs tree, ledger, routing, `.ph-orch.json` |
 | `orch-context` | lead | Inventory and choose a committed per-project context profile |
+| `orch-grill` | lead, spec author | Pressure-tests an idea in rounds before anyone specs it: premises, the open decisions with recommended answers, required alternatives, and a complexity check. Ends on a confirmed shared understanding |
+| `orch-spec NNNN` | lead, spec author | Grills, then writes and self-reviews the spec with the human section by section. The lead can open it as a spec session on the `spec` route, which hands back with `spec NNNN ready` |
 | `orch-dispatch NNNN` | lead | Plan review when required, handoffs, dispatch, draft PRs, review, merge, GBrain write-back |
 | `orch-swarm NNNN` | lead | Opt-in dispatch in waves after a shared interfaces task merges. Requires plan approval |
 | `orch-sweep` | lead | Finds and acts on outstanding work: ledger rows waiting on the lead, open PRs not in the ledger (adopt → review → merge), and small issues or follow-ups (quick lane) |
 | `handoff` | anyone | Auto-triggers on "hand over" / "handoff to" / "park this" and writes a handoff doc |
 | `orch-review` | reviewer | The review rubric: correctness, breakage, security, devex and feature leaks, then maintainability. Audits before reading the PR discussion, calibrates severity, posts one `--comment` review with a `Verdict:` line |
 | `orch-deslop` | implementer | Before pushing: strips AI slop from the code diff and from the PR body, handoff and commit messages, then re-runs verify |
-| `orch-fix` | implementer | Fix rounds: failing PR checks (first actionable error, smallest fix, repeat) and merge conflicts (merge main, regenerate lockfiles, verify) |
+| `orch-fix` | implementer | Fix rounds: failing PR checks and bugs (root cause first, failing test, one hypothesis at a time, stop after 3 failed fixes), review findings (verify, then fix or push back with evidence) and merge conflicts (merge main, regenerate lockfiles, verify) |
 
 `orch-review`, `orch-deslop` and `orch-fix` are adapted from [pstack-claude](https://github.com/michael-denyer/pstack-claude) (MIT). Upstream licenses are in [`licenses/`](licenses/).
+
+`orch-grill` draws on [Matt Pocock's skills](https://github.com/mattpocock/skills) and [gstack](https://github.com/garrytan/gstack). `orch-spec` and parts of `orch-fix` draw on [superpowers](https://github.com/obra/superpowers). All MIT.
 
 Plan review, blind opinions, and tie-breaks draw on [Council](https://github.com/chaseai-yt/council) (MIT).
 
@@ -75,7 +81,7 @@ docs/wip/LEDGER.md         # the WIP ledger (lead is the only writer; Waiting on
 ```
 
 ## Flow
-1. You describe a feature → the lead checks GBrain, writes `specs/NNNN`, and you approve it.
+1. You describe a feature → it's grilled and specced with you (`orch-grill`, `orch-spec`), by the lead or in a spec session on the `spec` route, after a GBrain check. You approve `specs/NNNN`.
 2. The lead writes `plans/NNNN` with tasks that own disjoint files. High-risk and swarm plans need review before dispatch. Approval applies to the reviewed plan blob.
 3. `orch-dispatch NNNN` → handoffs are committed and pushed → each task goes to its own worktree and branch `orch/K-…`.
 4. The implementer pushes and opens a **draft PR**, plus a return handoff.

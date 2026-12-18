@@ -53,6 +53,7 @@ On upgrade, validate and add the missing routes. Keep saved routes unless the us
 
 | Keys | `_PROVIDER` | `_MODEL` | `_OPTIONS` |
 |---|---|---|---|
+| `SPEC_*` | the user's Claude instance | `latest:opus` | `{"effort":"high"}` |
 | `IMPL_*` | `codex` | `latest:sol` | `{"reasoningEffort":"high"}` |
 | `ALT_*` | the user's Claude instance (the authenticated `claudeAgent*` one the user works in) | `latest:sonnet` | `{"effort":"high"}` |
 | `UI_*` | the user's Claude instance | `latest:opus` | `{"effort":"high"}` |
@@ -70,7 +71,7 @@ Offer `latest:fable` for UI where it resolves. For long perf runs, offer `persis
 
 ## 3. Write files
 
-1. Remember the previous `kitVersion`, then write or update `.ph-orch.json`. Set `kitVersion` to the value in `$KIT/VERSION` (v11.1) and keep existing keys, including `context`. On upgrade, add missing settings with their defaults and missing routes from step 2.
+1. Remember the previous `kitVersion`, then write or update `.ph-orch.json`. Set `kitVersion` to the value in `$KIT/VERSION` (v12) and keep existing keys, including `context`. On upgrade, add missing settings with their defaults and missing routes from step 2.
 2. **New files**: render them from `$KIT/template/` by replacing every `{{KEY}}` with its value. Rendered paths follow the config: decision templates go to `DECISIONS/`, the ledger to `LEDGER`. Never overwrite an existing `_TEMPLATE.md`, `LEDGER.md`, or ADR without asking.
 3. **`AGENTS.md` / `CLAUDE.md`**: render the template block, then:
    - If the file has no `ph-orch:begin` marker, insert the block at the **top** and keep the existing content below it.
@@ -84,6 +85,7 @@ Offer `latest:fable` for UI where it resolves. For long perf runs, offer `persis
 4c. **Verification guidance**: if an older project lacks the guidance, show the additions to `$DOCS/plans/_TEMPLATE.md` and `$DOCS/handoffs/_TEMPLATE.md`. With the user's OK, add the guidance in place. Existing work items do not need rewriting.
 4d. **v11 upgrade**: add the missing kind and extra-review routing keys from step 2 and `SWARM_MAX` from step 1. Show the `Kind` field from the plan template and, with the user's OK, add it to each task example in `$DOCS/plans/_TEMPLATE.md`. Keep project-specific sections and existing `Route` fields.
 4e. **v11 → v11.1 upgrade**: re-render the managed blocks in step 3. The only config edit for this upgrade is the `kitVersion` bump.
+4f. **v12 upgrade**: add the `SPEC_*` route from step 2. If the project already names a spec author in a repo-local rule outside the managed blocks, propose that route instead and offer to remove the now-duplicated rule text. Show the plan template's **Self-review** section and, with the user's OK, add it above `## Merge order` in `$DOCS/plans/_TEMPLATE.md`. Re-render the managed blocks in step 3.
 5. `.gitignore`: make sure worktree folders the project might create (e.g. `.worktrees/`) are ignored, without duplicating lines.
 6. **Remote**: `gh auth status` must pass. If `REMOTE` uses SSH and `git ls-remote` fails, offer to run `gh auth setup-git` and switch the remote to HTTPS.
 
@@ -109,7 +111,7 @@ If GBrain is available, create or update the project page (`GBRAIN_PROJECT`) wit
 - The routing table
 - The lead harness (`LEAD_HARNESS`)
 - The plan review gate for high-risk or swarm plans, followed by PR review and merge. Everyone reads GBrain and the lead writes to it
-- How to start: describe a feature → the lead (Opus or Codex) specs and plans it → `orch-dispatch NNNN`
+- How to start: describe a feature → it is grilled and specced with you (`orch-grill`, `orch-spec`, inline or in a spec session on the `spec` route) → the lead plans it → `orch-dispatch NNNN`. `orch-grill` alone pressure-tests an idea
 - `orch-swarm NNNN` for large plans with parallel tasks, only with the user's OK
 - The lead keeps a Suggestions table (next steps, improvements, efficiencies, stack) with evidence, runs a health scan every `SCAN_DAYS`, and ends reports with up to 3 next steps. Suggestions wait for your OK unless they're quick-lane fixes
 - Small fixes go through the quick lane, and `orch-sweep` picks up outstanding ledger rows, untracked PRs, and small issues
