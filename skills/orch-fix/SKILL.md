@@ -8,7 +8,7 @@ description: Implementer fix-round playbook (Claude or Codex) for failing PR che
 You're in your own worktree, on `orch/K-<slug>` or its `-rN` replacement. The PR branch on the remote is always `orch/K-<slug>`. Push with `git push <REMOTE> HEAD:orch/K-<slug>`. Touch only files you own. Never push to main, never force-push, and never watch or poll checks.
 
 ## Failing checks
-1. `gh pr checks <n> --json name,bucket,state,workflow,link` for the current head. Sort the checks by `bucket`: `fail` (and `cancel`) are failures, `pending` are still running, `pass` and `skipping` are fine.
+1. `gh pr checks <n> --json name,bucket,state,workflow,link` for the current head. Sort the checks by `bucket`. Investigate `fail` and `cancel`, leave `pending` to the lead, and report `skipping` separately from `pass`.
 2. Work only on finished failures. For each one, find the **first** actionable error: `gh run view <run-id> --log-failed`, or the check's link for external checks.
 3. Reproduce it locally if you can, then find its cause with **Debugging** below and make the smallest safe fix. One failure at a time. Run the candidate **Verify with** checks and commit.
 4. If a fix needs something outside your files or your scope, stop and write `Blocked: …` in the return handoff.
@@ -38,9 +38,9 @@ The lead resumes you with the findings and a disposition for each (`accept` or `
 ## Hand back
 1. Update the return handoff with the root error or conflicted files, the root cause, the fixes in order, findings you pushed back on and why, key resolution choices, and the verify output. Refresh the passing result for any named must-not-break check. If its claim, check, or broken-case setup changed, refresh the failing evidence too. Commit the handoff **before** the final push, so the SHA you report contains it.
 2. `git push <REMOTE> HEAD:orch/K-<slug>`, then reply on the PR with the same summary.
-3. Read `gh pr checks <n>` once for the pushed SHA and report what it shows. Don't wait for pending checks, and don't guess whether CI will run. The lead watches CI. If it prints "no checks reported", report exactly that.
+3. Read `gh pr checks <n>` once for the pushed SHA and report what it shows, including skipped jobs. Don't wait or change readiness or CI labels. The push may already have triggered CI. The lead handles it under `orch-dispatch` §F2. If it prints "no checks reported", report exactly that.
 
-Final message: outcome, the pushed head SHA (`git rev-parse HEAD`), and the check status at that SHA: passed, failed, pending, or "no checks reported".
+Report the outcome, pushed head SHA (`git rev-parse HEAD`) and checks at that SHA, distinguishing passed, failed, pending, skipped and "no checks reported".
 
 ---
 Adapted from `fix-ci` and `fix-merge-conflicts` (c) 2026 Cursor, MIT, via [pstack-claude](https://github.com/michael-denyer/pstack-claude). Debugging and review findings draw on `systematic-debugging`, `test-driven-development` and `receiving-code-review` from [superpowers](https://github.com/obra/superpowers) (c) 2025 Jesse Vincent, MIT. See `licenses/` in the kit.
