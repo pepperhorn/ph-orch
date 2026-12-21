@@ -72,7 +72,7 @@ Once the candidate Verify with checks pass, run the `orch-deslop` skill (`~/.cla
 In the return handoff …--<you>-to-lead.md, record proof for each criterion: tested SHA, environment, check, result (pass, fail, or not run), and evidence or reason it was not run. For a named must-not-break check, record the expected failure on the broken base or fixture and the passing result on the candidate, or explain the gap. For a changed user journey, include the preview click-through actions and observed end state. Report partial if required pre-merge proof remains missing, or blocked if you cannot proceed. Commit the handoff, then
   git push -u <REMOTE> orch/K-<slug>
   gh pr create --draft --base <MAIN> --head orch/K-<slug> --title "K: <title>" --body "<links to spec, plan, both handoffs; proof summary and outstanding checks>"
-Don't watch or poll the PR.
+Leave the PR in draft. The lead handles readiness and CI labels. Don't watch or poll the PR.
 Final message: outcome, PR URL, branch, worktree path (`git rev-parse --show-toplevel`), head SHA, return-handoff path.
 ```
 If the call fails or its response is lost, check `task_status` or `t3_thread_list` before retrying, and retry with the **same** `clientRequestId`.
@@ -121,11 +121,15 @@ Don't use `t3_thread_send` on a childThreadId to continue a review. Each round i
 
 ## F. Merge
 Merge in the plan's merge order:
-1. Fetch the current main branch and PR head. Read the PR state with `gh pr view <n> --json mergeable,headRefOid`.
+1. Fetch the current main branch and PR head. Read the PR state with `gh pr view <n> --json mergeable,mergeStateStatus,headRefOid,isDraft,labels`. If the head differs from the reviewed SHA, return to E.
    - If the PR conflicts, set the ledger to `changes-requested`, resume the implementer (D) with "PR <url> conflicts with $MAIN. Use the `orch-fix` skill.", set Waiting on to `child <clientRequestId>`, commit, and end the turn.
    - For a mergeable PR, run `gh pr update-branch <n>` only if a change merged since the PR's base touches a file the PR imports or tests against. Send every new head through E before returning to F.
-2. `gh pr ready <n>`. If the repo has CI, call `watch_pull_request`, set Waiting on to `ci`, commit, and end the turn. T3 wakes you when checks finish, **whether they pass or fail**.
-3. **Gate on checks for the current head**: `gh pr checks <n>`. Every check must pass, and the head SHA (`gh pr view <n> --json headRefOid`) must be the one that was reviewed. If anything failed, set the ledger to `changes-requested` and resume the implementer with the failing check output and: "Use the `orch-fix` skill." Don't merge. If the head changed after review, run another review round.
+2. **Start CI once per reviewed revision.** Only the lead changes readiness or CI labels. Follow the repo's CI policy and inspect workflow triggers. Before any action, check this SHA for runs covering the required candidate, including runs from a push (`synchronize`). Reuse passes, watch pending runs and take failures to step 3.
+   - **Draft without a CI label.** After review and merge permission, mark ready first (`gh pr ready <n>`). When both `ready_for_review` and `labeled` can start the same jobs, adding `run-ci` first pays for both. Confirm readiness and an unchanged head before the separate label step.
+   - **Ready PR.** If the repo uses opt-in CI and hosted verification is needed, add `run-ci` once only when the label and qualifying run are both absent. Never toggle the label to retry. Keep automatic, manual and local-only workflows on their own triggers.
+   - **Draft already labelled.** If readiness would repeat a passing run, record its SHA and link. Remove the lead's opt-in label before marking ready only when removal is safe and the repo accepts that evidence. Otherwise respect required checks. If CI has yet to run, let readiness trigger it with the existing label.
+   - **Pending checks.** Set Waiting on to `ci`, commit, call `watch_pull_request` unless already watching, and end the turn. On wake, recheck the head and results without repeating the trigger.
+3. **Gate on checks for the current head.** Inspect job conclusions and run links. Skipped or missing jobs cannot prove required work ran. Require passing evidence for every applicable gate and confirm the reviewed SHA still matches. If anything failed, set the ledger to `changes-requested` and resume the implementer with the failing check output and "Use the `orch-fix` skill." Don't merge. If the head changed after review, run another review round.
 4. **Check the candidate against current main.** Fetch main and compare `git merge-base "$REMOTE/$MAIN" <reviewed sha>` with `git rev-parse "$REMOTE/$MAIN"`. If they differ, including when GitHub reports `CLEAN`, run `git merge --no-ff --no-commit <reviewed sha>` in a detached scratch worktree at `$REMOTE/$MAIN`. If the merge succeeds, run the task's Verify and the item's verify there. Discard the scratch worktree with `git worktree remove --force <scratch path>`.
    - If the merge or verification fails, set the ledger to `changes-requested` and Waiting on to `child <clientRequestId>`. Resume the implementer (D) with the failing output and "Use the `orch-fix` skill." Keep the fix in the implementer's worktree. Commit the ledger and end the turn. Send the new head through E.
    - Fetch main again before merging. If the tip moved since you checked it, recheck step 1 and repeat this step against the new tip.
