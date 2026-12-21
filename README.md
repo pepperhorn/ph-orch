@@ -29,7 +29,7 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
 
 Run `/orch-context` in Claude or `$orch-context` in Codex. From v7, `orch-init` offers it on setup and upgrade. It inventories MCP servers, Claude connectors, plugins, and skills, estimates startup cost, and asks which to keep. Commit the approved profile and settings so new worktrees inherit them.
 
-Claude can prune plugins, skills, MCP servers, and signed-in claude.ai connectors (project `deniedMcpServers` removes them). In a trusted Codex project, MCP and plugin overrides work. Standalone Codex skills are inventory-only: Codex 0.166.0 loaded project skill overrides but still included the disabled fixture skill in its model prompt. The helper uses Bash, jq, and Python 3.11+ for TOML. See [the verification notes](tests/context-verification.md).
+Claude can prune plugins, skills, and MCP servers. Hosted connectors may still need to be toggled in `/mcp` in each checkout. In a trusted Codex project, MCP and plugin overrides work. Standalone Codex skills are inventory-only: Codex 0.166.0 loaded project skill overrides but still included the disabled fixture skill in its model prompt. The helper uses Bash, jq, and Python 3.11+ for TOML. See [the verification notes](tests/context-verification.md).
 
 ## Shared GBrain
 One brain serves every box. make-1 runs `gbrain serve --http` as the systemd user service `gbrain-http` (bound to `127.0.0.1:3131`), and `tailscale serve` exposes it tailnet-only at `https://make-1.piranha-bitterling.ts.net:8448/mcp`. The brain's pages still sync to the private repo `pepperhorn/personal-brain`.

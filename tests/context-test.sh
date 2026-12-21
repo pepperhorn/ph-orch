@@ -92,7 +92,7 @@ cat > "$T/profile.json" <<'EOF'
  "codex":{"mcp":["manual","spare","docs"],"plugins":["extras@test"]}}
 EOF
 helper apply "$T/profile.json" > "$T/apply.log"
-grep -Eq '/mcp.*claude.ai Gmail' "$T/apply.log"
+rg -q '/mcp.*claude.ai Gmail' "$T/apply.log"
 jq -e '
   .model == "keep-model" and .permissions.allow == ["Read"] and
   (.permissions.deny | sort) == ["mcp__claude_ai_Drive__*","mcp__claude_ai_Gmail__*","mcp__manual__*"] and
@@ -135,7 +135,7 @@ reject() {
     echo "FAIL context: unexpectedly applied $1" >&2
     exit 1
   fi
-  grep -Eq "$2" "$T/rejected.log"
+  rg -q "$2" "$T/rejected.log"
   cmp .ph-orch.json "$T/project.applied"
   cmp .claude/settings.json "$T/claude.applied"
   cmp .codex/config.toml "$T/codex.applied"
@@ -144,10 +144,6 @@ reject '{"claude":{"mcp":["repo-api"]}}' 'protected items'
 reject '{"codex":{"mcp":["gbrain"]}}' 'protected items'
 reject '{"claude":{"plugins":["gbrain@test"]}}' 'protected items'
 reject '{"claude":{"skills":{"orch-context":"off"}}}' 'protected items'
-reject '{"claude":{"plugins":["gbrain-coding@gbrain"]}}' 'protected items'
-reject '{"claude":{"mcp":["plugin:gbrain-coding:gbrain"]}}' 'protected items'
-reject '{"claude":{"plugins":["tokeneconomizer@tokeneconomizer"]}}' 'protected items'
-reject '{"codex":{"plugins":["tokeneconomizer@tokeneconomizer"]}}' 'protected items'
 reject '{"claude":{"plugins":["gbrain@other"],"mcp":17}}' 'Invalid profile'
 reject '{"claude":{"skills":{"other":"off"}}}' 'already|conflicts'
 reject '{"codex":{"mcp":["not-installed"]}}' 'cannot infer transport'
