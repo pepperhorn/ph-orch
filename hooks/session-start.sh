@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SessionStart hook (Claude Code + Codex). Never fails the session.
-# - Configured repo, main checkout: nudge the lead harness to sweep outstanding items.
+# - Configured repo, main checkout: tell the lead harness to read LEAD.md, and nudge it to sweep outstanding items.
 #   On a new thread, offer an orch-init upgrade when kitVersion differs from VERSION.
 # - Unconfigured git repo: tell the agent to offer orch-init (startup only).
 #   Opt a repo out with `.ph-orch.skip` at the root (committed) or `.git/ph-orch-skip` (local only).
@@ -28,14 +28,12 @@ if [ -e "$root/.ph-orch.json" ]; then
      && ! grep -qx "$kitv" "$common/ph-orch-upgrade-skip" 2>/dev/null; then
     upgrade="ph-orch: this repo was set up with kit ${repov}, and the installed kit is ${kitv}. Before starting other work, ask the user once whether to run the orch-init skill to upgrade it. If they say no or not now, carry on. If they say skip this version, append ${kitv} as a line to \`$common/ph-orch-upgrade-skip\` (local, not committed) so it isn't offered again until the next kit version."
   fi
-  items="" prs=""
+  items="" prs="" lead=""
   if ph_lead_harness_matches; then
+    doc="$(ph_docs)/LEAD.md"
+    [ -f "$root/$doc" ] && lead="ph-orch lead: read \`$doc\` before acting as lead in this checkout."   # absent until orch-init upgrades the repo
     items="$(ph_ledger_needs_lead)"
     prs="$(ph_untracked_prs | cut -f1)"
-  fi
-  if [ -z "$items" ] && [ -z "$prs" ]; then
-    [ -n "$upgrade" ] && jq -n --arg m "$upgrade" '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$m}}'
-    exit 0
   fi
   parts=()
   if [ -n "$items" ]; then
@@ -44,9 +42,10 @@ if [ -e "$root/.ph-orch.json" ]; then
   if [ -n "$prs" ]; then
     parts+=("$(printf '%s\n' "$prs" | grep -c .) open PR(s) not in the ledger ($(printf '%s\n' "$prs" | paste -sd',' | sed 's/,/, /g'))")
   fi
-  msg="ph-orch lead: $(printf '%s; ' "${parts[@]}" | sed 's/; $//'). Run the orch-sweep skill before other work unless the user's request says otherwise."
-  [ -n "$upgrade" ] && msg="$upgrade"$'\n'"$msg"
-  jq -n --arg m "$msg" '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$m}}'
+  sweep=""
+  [ "${#parts[@]}" -gt 0 ] && sweep="ph-orch lead: $(printf '%s; ' "${parts[@]}" | sed 's/; $//'). Run the orch-sweep skill before other work unless the user's request says otherwise."
+  msg="$(printf '%s\n' "$upgrade" "$lead" "$sweep" | sed '/^$/d')"
+  [ -n "$msg" ] && jq -n --arg m "$msg" '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$m}}'
   exit 0
 fi
 
