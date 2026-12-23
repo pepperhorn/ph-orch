@@ -5,7 +5,7 @@ description: Implementer pre-push cleanup (Claude or Codex). Removes AI-generate
 
 # orch-deslop
 
-Run this after the candidate **Verify with** checks pass and before you push.
+Run this after the candidate **Verify with** checks pass and before you push. Before you first open the PR, do the self-check (`orch-review` §2, "Correctness and breakage") first, so the re-verify in step 2 covers its fixes too.
 
 ## 1. Code
 Read `git diff <main>...HEAD` plus uncommitted changes. Remove slop the branch introduced:
