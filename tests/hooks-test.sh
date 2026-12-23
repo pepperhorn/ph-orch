@@ -98,6 +98,11 @@ expect_deny  "guard: relative Write src denied" "$(j --arg c "$R" '{cwd:$c,tool_
 expect_allow "guard: Edit docs allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:($c+"/docs/specs/0001-x.md")}}')"
 expect_allow "guard: Edit ledger allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:($c+"/docs/wip/LEDGER.md")}}')"
 expect_allow "guard: AGENTS.md allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/AGENTS.md")}}')"
+expect_allow "guard: GEMINI.md allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/GEMINI.md")}}')"
+expect_deny  "guard: nested GEMINI.md denied" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/src/GEMINI.md")}}')"
+cp .ph-orch.json .cfg; jq '.LEDGER="wip/LEDGER.md"' .cfg > .ph-orch.json   # a ledger outside DOCS
+expect_allow "guard: archive beside the ledger allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:($c+"/wip/LEDGER-archive.md")}}')"
+mv .cfg .ph-orch.json
 expect_allow "guard: kit agent file allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/.claude/agents/orch-reviewer.md")}}')"
 expect_allow "guard: project Claude settings allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/.claude/settings.json")}}')"
 expect_allow "guard: project Codex config allowed" "$(j --arg c "$R" '{cwd:$c,tool_name:"Write",tool_input:{file_path:($c+"/.codex/config.toml")}}')"
@@ -189,6 +194,20 @@ echo e > docs/a.md; git commit -qam docs
 o="$(guard "$(cmd 'git push origin main')")"; [ -z "$o" ] && ok "guard: push allowed for docs-only commits" || bad "guard: push allowed for docs-only commits" "$o"
 git push -q origin main 2>/dev/null
 o="$(guard "$(cmd 'git log | grep push')")"; [ -z "$o" ] && ok "guard: push-looking command allowed when clean" || bad "guard: push-looking command allowed when clean" "$o"
+
+# lead scripts: allowed by the guard, quiet afterwards, and no way around the push rule
+sed -i 's/| Owner | PR |/| Owner | PR | Updated |/; s/^|---|---|---|---|---|---|$/|---|---|---|---|---|---|---|/' docs/wip/LEDGER.md; git commit -qam ledger; git push -q origin main 2>/dev/null
+shellrun "lead scripts: orch-ledger set passes guard and post" quiet "'$KIT/scripts/orch-ledger' set 0002 --status ready --waiting 'lead: merge' --log 'then git push'"
+[ "$(git log -1 --format=%s origin/main)" = "docs(ledger): 0002 in-review→ready" ] && ok "lead scripts: orch-ledger pushed its commit" || bad "lead scripts: orch-ledger pushed its commit" "$(git log -1 --format=%s origin/main)"
+expect_allow "lead scripts: orch-merge allowed" "$(cmd "orch-merge 5 --sha $(git rev-parse HEAD)")"
+echo y > src/app.js; git commit -qam code; before="$(git rev-parse origin/main)"
+expect_deny "lead scripts: a chained git push of code is still denied" "$(cmd "orch-ledger set 0002 --log x && git push")"
+o="$("$KIT/scripts/orch-ledger" set 0002 --log x)"; rc=$?
+[ "$rc" = 2 ] && [[ "$o" == *src/app.js* ]] && [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$before" ] \
+  && ok "lead scripts: orch-ledger refuses to push code commits" || bad "lead scripts: orch-ledger refuses to push code commits" "rc=$rc $o"
+o="$("$KIT/scripts/orch-merge" 5 --sha "$before")"; rc=$?
+[ "$rc" = 2 ] && ok "lead scripts: orch-merge refuses with code commits on main" || bad "lead scripts: orch-merge refuses with code commits on main" "rc=$rc $o"
+fresh; write_ledger; git commit -qam "ledger back"; git push -q origin main 2>/dev/null
 
 # shell edits of code
 fresh; echo y > src/app.js   # already dirty before the call
@@ -304,8 +323,11 @@ for doc in AGENTS.md CLAUDE.md; do
   grep -qF "<!-- ph-orch:begin $KV —" "$KIT/template/$doc" && ok "template: $doc matches kit version" || bad "template: $doc matches kit version"
 done
 grep -qF "\`\$KIT/VERSION\` ($KV)" "$KIT/skills/orch-init/SKILL.md" && ok "orch-init: version note matches kit version" || bad "orch-init: version note matches kit version"
-awk '/^## 5a\./ { in_section=1; next } /^## / { in_section=0 } in_section' "$KIT/template/AGENTS.md" |
-  grep -qFx "  ~/.t3/projects/mybuddy/bin/buddy-verify --marker '[mybuddy #<id>]' --thread '<your own T3 thread id>'" &&
+# The relay text sits in LEAD.md from v13, in AGENTS.md §5a before it.
+relay_doc="$KIT/template/docs/LEAD.md"; relay_head='^## Mybuddy relays'
+[ -f "$relay_doc" ] || { relay_doc="$KIT/template/AGENTS.md"; relay_head='^## 5a[.]'; }
+awk -v head="$relay_head" '$0 ~ head { in_section=1; next } /^## / { in_section=0 } in_section { sub(/^[ \t]+/, ""); print }' "$relay_doc" |
+  grep -qFx "~/.t3/projects/mybuddy/bin/buddy-verify --marker '[mybuddy #<id>]' --thread '<your own T3 thread id>'" &&
   ok "template: lead autonomy includes the exact Mybuddy verifier command" || bad "template: lead autonomy includes the exact Mybuddy verifier command"
 echo "$KV" > "$R/.git/ph-orch-upgrade-skip"
 [[ "$(ss "$R" startup)" != *"set up with kit"* ]] && ok "session: upgrade-skip silences this version" || bad "session: upgrade-skip silences this version"

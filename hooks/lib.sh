@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Shared helpers for ph-orch hooks (Claude Code + Codex). Sourced, never executed.
+# Shared helpers for the ph-orch hooks (Claude Code + Codex) and lead scripts. Sourced, never executed.
 # Every helper fails soft: hooks must never break a session.
 
 PH_INPUT=""
@@ -23,26 +23,29 @@ _ph_trim_path() { local p="${1#./}"; printf '%s' "${p%/}"; }
 ph_docs()      { _ph_trim_path "$(ph_cfg DOCS docs)"; }
 ph_decisions() { _ph_trim_path "$(ph_cfg DECISIONS "$(ph_docs)/decisions")"; }
 ph_ledger()    { _ph_trim_path "$(ph_cfg LEDGER "$(ph_docs)/wip/LEDGER.md")"; }
+ph_ledger_archive() { local l; l="$(ph_ledger)"; case "$l" in */*) printf '%s/LEDGER-archive.md' "${l%/*}" ;; *) printf LEDGER-archive.md ;; esac; }
 
-# ph_lead_context: cd to the hook's cwd and return 0 only in the guarded checkout:
-# configured repo, main checkout (not a linked worktree), on MAIN_BRANCH, guard not disabled.
-# Sets PH_ROOT, PH_COMMON, PH_CFG.
-ph_lead_context() {
-  [ "${PH_ORCH_GUARD:-1}" = 0 ] && return 1
+# ph_main_checkout [dir]: cd there and return 0 only in the lead's checkout: configured repo,
+# main checkout (not a linked worktree), on MAIN_BRANCH. Sets PH_ROOT, PH_COMMON, PH_CFG.
+ph_main_checkout() {
   command -v jq >/dev/null 2>&1 || return 1
-  local cwd gd main
-  cwd="$(ph_in .cwd)"
-  cd "${cwd:-$PWD}" 2>/dev/null || return 1
+  local gd main
+  cd "${1:-$PWD}" 2>/dev/null || return 1
   PH_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || return 1
   [ -f "$PH_ROOT/.ph-orch.json" ] || return 1
   PH_CFG="$PH_ROOT/.ph-orch.json"
   gd="$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 1
   PH_COMMON="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
   [ "$gd" = "$PH_COMMON" ] || return 1
-  [ -e "$PH_COMMON/ph-orch-noguard" ] && return 1
   main="$(ph_cfg MAIN_BRANCH main)"
-  [ "$(git branch --show-current 2>/dev/null)" = "$main" ] || return 1
-  return 0
+  [ "$(git branch --show-current 2>/dev/null)" = "$main" ]
+}
+
+# ph_lead_context: ph_main_checkout for the hook's cwd, unless the guard is disabled
+ph_lead_context() {
+  [ "${PH_ORCH_GUARD:-1}" = 0 ] && return 1
+  ph_main_checkout "$(ph_in .cwd)" || return 1
+  [ ! -e "$PH_COMMON/ph-orch-noguard" ]
 }
 
 # Prefer the hook payload's transcript path under the harness's config dir.
@@ -64,85 +67,96 @@ ph_lead_harness_matches() {
   [ -z "$harness" ] || [ "$harness" = "$lead" ]
 }
 
-# ph_ledger_needs_lead → one line per Active row that needs the lead: "K (status): waiting"
-ph_ledger_needs_lead() {
-  local f="$PH_ROOT/$(ph_ledger)"
+# ph_ledger_table [file] → the Active and Done tables, one record per header or data row, fields separated by \x1f:
+#   <line number> <active|done> <head|row> <cell>…
+# Every reader and editor of the ledger goes through this. A row is a header when a separator row (dashes) follows it
+# or when it's the first table row in its section, so blank lines inside a table and several tables in one section are
+# fine. An escaped pipe (\|) stays inside its cell.
+ph_ledger_table() {
+  local f="${1:-$PH_ROOT/$(ph_ledger)}"
   [ -f "$f" ] || return 0
   awk '
     function trim(s) { gsub(/^[ \t]+|[ \t\r]+$/, "", s); return s }
-    /^##[ \t]/ { active = ($0 ~ /^##[ \t]+Active[ \t]*$/); hdr = 0; next }
-    !active { next }
+    function cells(l, c,   m, i) {
+      sub(/^[ \t]*\|/, "", l); gsub(/\\\|/, "\001", l); sub(/\|[ \t\r]*$/, "", l)
+      m = split(l, c, "|")
+      for (i = 1; i <= m; i++) { c[i] = trim(c[i]); gsub(/\001/, "\\|", c[i]) }
+      return m
+    }
+    function isdiv(c, m,   i) { for (i = 1; i <= m; i++) if (c[i] !~ /^:?-+:?$/) return 0; return 1 }
+    function isblank(c, m,   i) { for (i = 1; i <= m; i++) if (c[i] !~ /^[ \t:-]*$/) return 0; return 1 }
+    function emit(kind,   i) {
+      printf "%d\037%s\037%s", at, sec, kind
+      for (i = 1; i <= n; i++) printf "\037%s", row[i]
+      print ""; have = 0; headed = 1
+    }
+    function flush() {
+      if (have && !isblank(row, n)) emit(headed ? "row" : "head")
+      have = 0
+    }
+    /^##[ \t]/ {
+      flush(); h = tolower($0); headed = 0
+      sec = (h ~ /^##[ \t]+active([^a-z]|$)/) ? "active" : (h ~ /^##[ \t]+done([^a-z]|$)/) ? "done" : ""
+      next
+    }
+    !sec { next }
     /^[ \t]*\|/ {
-      line = $0; sub(/^[ \t]*\|/, "", line); sub(/\|[ \t\r]*$/, "", line)
-      n = split(line, c, "|")
-      if (!hdr) {
-        hdr = 1; ki = si = wi = 0
-        for (i = 1; i <= n; i++) {
-          h = tolower(trim(c[i]))
-          if (h == "k" || h == "id") ki = i
-          else if (h == "status") si = i
-          else if (h == "waiting on") wi = i
-        }
-        next
+      m = cells($0, next_row)
+      if (have && m == n && isdiv(next_row, m)) { emit("head"); next }
+      flush(); n = m; at = NR; have = 1
+      for (i = 1; i <= m; i++) row[i] = next_row[i]
+      next
+    }
+    { flush() }
+    END { flush() }
+  ' "$f" 2>/dev/null
+}
+
+# ph_ledger_needs_lead → one line per Active row that needs the lead: "K (status): waiting"
+ph_ledger_needs_lead() {
+  ph_ledger_table | awk -F'\037' '
+    $2 != "active" { next }
+    $3 == "head" {
+      ki = si = wi = 0
+      for (i = 4; i <= NF; i++) {
+        h = tolower($i)
+        if (h == "k" || h == "id") ki = i
+        else if (h == "status") si = i
+        else if (h == "waiting on") wi = i
       }
-      if (line ~ /^[ \t:|-]*$/) next
-      if (!si) next
-      k = ki ? trim(c[ki]) : "?"
-      st = tolower(trim(c[si])); sub(/[ \t].*/, "", st)
-      w = wi ? trim(c[wi]) : ""
+      next
+    }
+    !si { next }
+    {
+      k = ki ? $ki : "?"
+      st = tolower($si); sub(/[ \t].*/, "", st)
+      w = wi ? $wi : ""
       if (k == "" && st == "") next
       if (st == "blocked" || st == "parked") next
-      wl = tolower(w)
       empty = (w == "" || w == "-" || w == "—" || w == "–")
-      if (wl ~ /^lead/) need = 1
+      if (tolower(w) ~ /^lead/) need = 1
       else if (empty && st ~ /^(dispatched|in-review|changes-requested|ready|merged)$/) need = 1
       else need = 0
       if (need) printf "%s (%s): %s\n", k, st, (empty ? "no Waiting on recorded" : w)
     }
-  ' "$f" 2>/dev/null
+  ' 2>/dev/null
 }
 
 # ph_ledger_pr_refs → PR cells from Active and Done, plus task keys from Active.
-# A row is a header when a separator row (dashes) follows it, so blank lines inside a table (or several tables in one
-# section) are fine; a prose line ends the current table.
 ph_ledger_pr_refs() {
-  local f="$PH_ROOT/$(ph_ledger)"
-  [ -f "$f" ] || return 0
-  awk '
-    function trim(s) { gsub(/^[ \t]+|[ \t\r]+$/, "", s); return s }
-    function isdiv(l, nh,   d, n, i) { n = split(l, d, "|"); if (n != nh) return 0
-      for (i = 1; i <= n; i++) if (d[i] !~ /^[ \t]*:?-+:?[ \t\r]*$/) return 0
-      return 1 }
-    function flush() {
-      if (have && (pi || ki)) {
-        split(buf, c, "|")
-        if (pi) print "pr:" trim(c[pi])
-        if (ki && trim(c[ki]) != "") print "key:" trim(c[ki])
+  ph_ledger_table | awk -F'\037' '
+    $3 == "head" {
+      pi = ki = 0
+      for (i = 4; i <= NF; i++) {
+        h = tolower($i)
+        if (h == "pr") pi = i
+        else if ($2 == "active" && (h == "k" || h == "id")) ki = i
       }
-      have = 0
+      next
     }
-    /^##[ \t]/ {
-      flush(); h = tolower($0); sec = (h ~ /^##[ \t]+(active|done)/)
-      active = (h ~ /^##[ \t]+active[ \t\r]*$/); pi = ki = 0; next
-    }
-    !sec { next }
-    /^[ \t]*\|/ {
-      line = $0; sub(/^[ \t]*\|/, "", line); sub(/\|[ \t\r]*$/, "", line)
-      if (have && isdiv(line, n = split(buf, c, "|"))) {
-        pi = ki = 0
-        for (i = 1; i <= n; i++) {
-          h = tolower(trim(c[i]))
-          if (h == "pr") pi = i
-          else if (active && (h == "k" || h == "id")) ki = i
-        }
-        have = 0; next
-      }
-      flush(); buf = line; have = 1; next
-    }
-    /^[ \t\r]*$/ { next }
-    { flush(); pi = ki = 0 }
-    END { flush() }
-  ' "$f" 2>/dev/null
+    pi { print "pr:" $pi }
+    ki && $ki != "" { print "key:" $ki }
+  ' 2>/dev/null
 }
 
 # ph_untracked_prs → "#n<TAB>title" for open PRs with no matching ledger PR number or Active task key
@@ -192,13 +206,13 @@ ph_lead_writable() {
 _ph_rel_writable() {
   local rel="$1" g
   case "$rel" in
-    .ph-orch.json|AGENTS.md|CLAUDE.md|.gitignore|.git/*|.claude/settings.json|.codex/config.toml|.claude/agents/orch-implementer.md|.claude/agents/orch-reviewer.md) return 0 ;;
+    .ph-orch.json|AGENTS.md|CLAUDE.md|GEMINI.md|.gitignore|.git/*|.claude/settings.json|.codex/config.toml|.claude/agents/orch-implementer.md|.claude/agents/orch-reviewer.md) return 0 ;;
   esac
   if [ -z "${_PH_LW_INIT:-}" ]; then   # look the config up once per hook run
-    _PH_LW_INIT=1; _PH_LW_LEDGER="$(ph_ledger)"; _PH_LW_DOCS="$(ph_docs)"; _PH_LW_DEC="$(ph_decisions)"
+    _PH_LW_INIT=1; _PH_LW_LEDGER="$(ph_ledger)"; _PH_LW_ARCHIVE="$(ph_ledger_archive)"; _PH_LW_DOCS="$(ph_docs)"; _PH_LW_DEC="$(ph_decisions)"
     mapfile -t _PH_LW_GLOBS < <(jq -r '.LEAD_PATHS[]? // empty' "$PH_CFG" 2>/dev/null)
   fi
-  [ "$rel" = "$_PH_LW_LEDGER" ] && return 0
+  case "$rel" in "$_PH_LW_LEDGER"|"$_PH_LW_ARCHIVE") return 0 ;; esac
   case "$rel" in "$_PH_LW_DOCS"/*|"$_PH_LW_DEC"/*) return 0 ;; esac
   for g in "${_PH_LW_GLOBS[@]}"; do
     [ -n "$g" ] || continue
