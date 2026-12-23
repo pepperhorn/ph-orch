@@ -1,0 +1,120 @@
+# Plan — Kit v13
+
+- **Spec:** ../specs/kit-v13.md
+- **Base:** main @ c9daf14
+- **Verification (whole item):** `bash tests/hooks-test.sh && bash tests/context-test.sh && bash tests/scripts-test.sh && bash tests/template-test.sh`
+
+## Approach
+
+The spec groups work by theme (A to I). This plan regroups it by file ownership, because the themes all touch the same few files (`template/AGENTS.md`, `skills/orch-dispatch/SKILL.md`, the handoff template). Each task owns whole files, so four tasks can run at once in the first wave and no file has two writers.
+
+The names every task relies on are pinned below. A task that needs a name not listed here stops and reports it.
+
+## Shared names (contract between tasks)
+
+- **Scripts:** `orch-ledger set <K> [--status S] [--waiting W] [--pr URL] [--log "note"] [--gbrain "<slugs>|none|pending"]`, `orch-ledger archive`, `orch-merge <PR> --sha <reviewed sha> [--base <branch>]`. One JSON object on stdout. Exit `0` done, `1` error, `2` refused.
+- **`orch-merge` outcomes:** `merged`, `head-moved`, `conflict`, `checks-pending`, `checks-failed`, `checks-missing`, `verify-failed`, `main-verify-failed`. JSON fields: `outcome`, `pr`, `sha`, `evidence`, `removed` (paths), `kept` (paths with reasons).
+- **Lead doc:** `{{DOCS}}/LEAD.md`, kit source `template/docs/LEAD.md`, with headings `## Routing`, `## Review routing and tiers`, `## Ledger rules`, `## Autonomy`, `## Tripwires`, `## Mybuddy relays`, `## GBrain`. Skills cite it as `LEAD.md §<heading>`.
+- **Other new template files:** `template/docs/PRODUCT.md`, `template/docs/wip/LEDGER-archive.md`, `template/GEMINI.md`.
+- **Ledger:** column `Autonomy` directly after `Waiting on`, values `gated | item | e2e`. Close log lines carry `GBrain: <slugs> | none | pending`.
+- **Spec header field:** `- **Autonomy:** gated | item | e2e`.
+- **Handoff Return fields:** `- **Self-check:**` and, under Decisions made, lines starting `Assumed:`.
+- **Review tiers:** `light`, `standard`, `high`.
+- **Item bulletin:** `{{DOCS}}/handoffs/NNNN-notes.md`.
+- **Final lines:** `RESULT <K> outcome=<done|partial|blocked> pr=<url|none> head=<sha> handoff=<path> assumptions=<n>` and `REVIEW <K> verdict=<approve|changes-requested|APPROVED|REVISE|BLOCKED> sha=<sha> url=<url|none>`.
+- **Question line:** `QUESTION <K>: <question> | default: <what I will do> | blocks: <what waits on this>`.
+- **Swarm integration branch:** `orch/NNNN-int`.
+
+## Verification risks
+
+- **`orch-merge` deletes worktrees and branches.** T1 must show, on a fixture repo, that a worktree with commits beyond the reviewed SHA is kept. This is the must-not-break check for the item: it has to fail on a deliberately broken build of the containment test and pass on the candidate.
+- **The AGENTS.md split can drop a rule a child needs.** T2 lists every paragraph it moves to `LEAD.md` in its return handoff and states which role reads it. The reviewer checks that list against both agent definitions.
+- **Boundary between T1 and T3.** T3 rewrites `orch-dispatch` §F around the script's real outcomes. T3 owns the integrated check: one dry run of §F against T1's fixture repo for `merged`, `head-moved` and `checks-failed`.
+
+## Tasks
+
+### T1 — Lead scripts
+- **Depends on:** —
+- **Kind:** impl
+- **Risk:** high
+- **Owns:** `scripts/orch-ledger`, `scripts/orch-merge`, `tests/scripts-test.sh`, `hooks/lead-guard.sh`, `hooks/lib.sh`, `tests/hooks-test.sh`
+- **May read:** anything
+- **Acceptance:** AC3, AC4, AC5, AC6, AC6a, AC7. Spec B1, B2, D6 (script side).
+- **Verify:** `bash tests/scripts-test.sh && bash tests/hooks-test.sh`
+- **Notes / gotchas:** Bash and `jq` only, in the style of `hooks/lib.sh`. Reuse its ledger parsing; do not write a second parser. `buddy notify` failure never fails a ledger update. Squash merges leave the branch unmerged in git's eyes, so removal is gated on HEAD being contained in the reviewed SHA, never on `git branch -d`. Scripts are called by name; T7 puts them on PATH.
+
+### T2 — Templates and the AGENTS.md split
+- **Depends on:** —
+- **Kind:** impl
+- **Risk:** low
+- **Owns:** `template/**`, `hooks/session-start.sh`, `tests/template-test.sh`
+- **May read:** anything
+- **Acceptance:** AC1, AC2, AC12, AC14 (template side), the template parts of AC11 and AC13, and the agent-definition part of AC17. Spec A2, A3, D1 (header field, ledger column, level table), D2, D3, E1, F2 (AGENTS.md §8, handoff template, agent definitions), H (handoff and agent-definition text), I (`GEMINI.md`).
+- **Verify:** `bash tests/template-test.sh && bash tests/hooks-test.sh`
+- **Notes / gotchas:** `tests/template-test.sh` renders the templates with sample values and checks size, the absence of lead-only text in `AGENTS.md`, and the SessionStart line in lead context versus a worktree. It may call `hooks/session-start.sh` but must not edit `tests/hooks-test.sh`. Keep the `ph-orch:begin` and `ph-orch:end` markers; `LEAD.md` gets its own managed block.
+
+### T3 — Lead playbooks: dispatch and sweep
+- **Depends on:** T1, T2
+- **Kind:** impl
+- **Risk:** low
+- **Owns:** `skills/orch-dispatch/SKILL.md`, `skills/orch-sweep/SKILL.md`
+- **May read:** anything
+- **Acceptance:** AC10, the brief parts of AC8 and AC17, the dispatch parts of AC11 and AC14. Spec A1 (sweep runs the archive), B (skills call the scripts), C3 and C6 (lead side), D4, D5, D6 (review worktrees, sweep leftovers), F2 and F3 (pre-flight search, write-back at close), H1 to H3 (lead side).
+- **Verify:** the integrated check in "Verification risks", plus `grep` checks that §F names every `orch-merge` outcome and that no brief tells a child to search GBrain.
+- **Notes / gotchas:** Every ledger change in the skill goes through `orch-ledger set`. §F keeps step F2 (CI readiness and labels) with the lead.
+
+### T4 — Swarm
+- **Depends on:** T3
+- **Kind:** impl
+- **Risk:** low
+- **Owns:** `skills/orch-swarm/SKILL.md`
+- **May read:** anything
+- **Acceptance:** AC16. Spec G1 to G6.
+- **Verify:** `grep` checks for the integration branch, `SWARM_MAX` meaning and default, approval-order merges, the five recommendation criteria and the trial metrics.
+- **Notes / gotchas:** Refers to `orch-dispatch` sections by the headings T3 leaves in place. The `SWARM_MAX` default itself changes in T7.
+
+### T5 — Child playbooks: review and fix
+- **Depends on:** —
+- **Kind:** impl
+- **Risk:** low
+- **Owns:** `skills/orch-review/SKILL.md`, `skills/orch-fix/SKILL.md`, `skills/orch-deslop/SKILL.md`
+- **May read:** anything
+- **Acceptance:** the rubric parts of AC8 and AC17. Spec C1 (the self-check list implementers run), C2, C3, C4, D3 (reviewers check assumptions; `orch-fix` applies assume-and-flag), F2 (a child writing to GBrain is a scope breach), H3.
+- **Verify:** `grep` checks for the three tiers, the diff-before-return-handoff order, the scoped-round rule and both final lines.
+
+### T6 — Grill and spec
+- **Depends on:** —
+- **Kind:** impl
+- **Risk:** low
+- **Owns:** `skills/orch-grill/SKILL.md`, `skills/orch-spec/SKILL.md`
+- **May read:** anything
+- **Acceptance:** AC9 and the skill part of AC13. Spec C5, D1 (the autonomy question and the spec header), E2.
+- **Verify:** `grep` checks for the three depths, the new questions, the open-question rule, the autonomy question, and the spec review requirement with its logged fields.
+
+### T7 — Install, init, context, release
+- **Depends on:** T1, T2, T3, T4, T5, T6
+- **Kind:** impl
+- **Risk:** low
+- **Owns:** `install.sh`, `update.sh`, `share-gbrain.sh`, `skills/orch-init/SKILL.md`, `skills/orch-context/SKILL.md`, `skills/handoff/SKILL.md`, `scripts/context-*`, `tests/context-test.sh`, `tests/context-verification.md`, `README.md`, `VERSION`, `licenses/**`
+- **May read:** anything
+- **Acceptance:** AC15, AC18, AC19. Spec A4, A5, C7, F1, I (install paths), the Upgrade section.
+- **Verify:** whole-item verification, plus an upgrade of a v12 fixture repo that leaves no `{{` placeholder and one managed block per file.
+- **Notes / gotchas:** `install.sh` links `orch-ledger` and `orch-merge` onto PATH and registers the HTTP `gbrain` server on the brain host too. `SWARM_MAX` moves to 4 only where a repo still holds the old default of 8. Never print token values.
+
+## Self-review
+
+- [x] Every spec acceptance criterion maps to at least one task's Acceptance (AC1 to AC19 and AC6a).
+- [x] No placeholders: each task says what to build and where.
+- [x] Each task names its exact Owns paths, and no path has two owners.
+- [x] Names used by more than one task are pinned under "Shared names".
+- [x] Nothing outside the spec's scope is included. The Mybuddy and infra work stays in "Companion work" in the spec.
+
+## Merge order
+
+Wave 1 (parallel): T1, T2, T5, T6 → Wave 2: T3 → Wave 3: T4 → Wave 4: T7
+
+## Risks
+
+- T3 is the largest task and sits on the critical path. If it grows past about 300 changed lines, split the sweep changes into their own task.
+- T5 and T6 start before `LEAD.md` exists and rely on the pinned headings. A heading T2 has to change means a follow-up edit in those skills.
+- This repo is the kit, not a ph-orch project, so it has no ledger or hooks guarding the lead. Track the seven tasks in the PR description of each task and in this plan's merge order.
