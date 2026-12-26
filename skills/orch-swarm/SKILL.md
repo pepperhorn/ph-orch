@@ -18,7 +18,7 @@ A swarm is `orch-dispatch` with an integration branch: shards merge into `orch/N
 
 It is a poor fit for coupled logic, uncertain design, refactors through shared files, ordered migrations, or a total under about 1,500 changed lines.
 
-**Check for automatic CI first.** For each file in `.github/workflows`, check the `pull_request` and `pull_request_target` triggers for PRs into `orch/NNNN-int`, and `push` for `orch/` branches. Compare their activity types with what a shard PR does (opened, pushed to, marked ready), their branch filters with those branches, and their path filters with the Owns of T0 and each shard. Conclude whether **all, some or none** of these PRs would run CI, and which.
+**Check for automatic CI first.** For each file in `.github/workflows`, check the `pull_request` and `pull_request_target` triggers for PRs into `orch/NNNN-int`, and `push` for `orch/` branches. Compare their activity types with what a shard PR does (opened, pushed to, marked ready), their branch filters with those branches, and their path filters with the paths each PR changes: the Owns of T0 or the shard, plus its return handoff in `<DOCS>/handoffs/`. Once a PR or push exists, use the paths it really changed. Conclude whether **all, some or none** of these PRs would run CI, and which.
 
 **Then suggest it and wait**, with your evidence for each point. If the human asked for the swarm, name any point that fails. Either way, tell them in plain words:
 > Shards merge into the integration branch after review without asking you again. The final PR to main follows the item's autonomy level and the `AUTO_MERGE` limits.
@@ -69,12 +69,23 @@ A **wave** is the shards at one dependency level, including any fix or interface
 - **Verify the wave** yourself, in the turn its last shard merges. If you can't, set the integration row to `--waiting "lead: verify wave <n>"`. Run one command per step and check its result before the next:
   1. `git fetch $REMOTE orch/NNNN-int`, then `git rev-parse FETCH_HEAD`. That SHA is the tip you verify.
   2. `git worktree add --detach <new path outside the checkout> <tip>`.
-  3. Read the setup command: `jq -er '.WORKTREE_SETUP // ""' <path>/.ph-orch.json`. Exit 0 with no text means there is none.
+  3. Read the setup command, under the type rule `orch-merge` applies. Exit 0 with no text means there is none (missing, null or `""`). Any other type, or a file that isn't one JSON object, is an error.
+     ```bash
+     jq -rs 'if length == 1 and (.[0] | type == "object") then .[0].WORKTREE_SETUP | if . == null then "" elif type == "string" then . else error("not a string") end else error("not one JSON object") end' <path>/.ph-orch.json
+     ```
   4. Run what it printed, if anything, in that worktree.
   5. Run each command of the wave's list there.
   6. Whatever happened, `git worktree remove --force <path>`. It is your own scratch copy.
 
-  A failure in steps 1 to 4, a failed read included, is **yours, not a shard's**: run no list command, and the wave stays PARTIAL. After a repair, start again at step 1. To repair `WORKTREE_SETUP`, fix it on `$MAIN` and push. Then copy only that file to the integration branch, where `orch-merge` reads it too. In a fresh scratch worktree from steps 1 and 2, run one at a time `git checkout $REMOTE/$MAIN -- .ph-orch.json`, `git commit -m "NNNN: repair WORKTREE_SETUP"` and `git push $REMOTE HEAD:refs/heads/orch/NNNN-int`.
+  A failure in steps 1 to 4, a failed read included, is **yours, not a shard's**: run no list command, and the wave stays PARTIAL. After a repair, start again at step 1.
+- **Repair `WORKTREE_SETUP`** by fixing it on `$MAIN` and pushing. Then copy that one file to the integration branch, where `orch-merge` reads it too. This is the only direct push you may make to `orch/NNNN-int` once it exists, and it covers nothing else. In a fresh scratch worktree from steps 1 and 2, again one command per step:
+  1. `git rev-parse $REMOTE/$MAIN` gives `<main sha>`.
+  2. `git checkout <main sha> -- .ph-orch.json`
+  3. `git commit -m "NNNN: repair WORKTREE_SETUP"`, then `git rev-parse HEAD` gives `<repair sha>`.
+  4. `git diff-tree --no-commit-id --name-only -r <repair sha>` must print `.ph-orch.json` and nothing else.
+  5. `git rev-parse <main sha>:.ph-orch.json <repair sha>:.ph-orch.json` must print the same blob twice.
+  6. `git push --no-follow-tags $REMOTE <repair sha>:refs/heads/orch/NNNN-int`
+  7. `orch-ledger set <K> --log "WORKTREE_SETUP repair: .ph-orch.json from <main sha> as <repair sha>"` on the integration row.
 - **Log the result** on the integration row after each verification, and when only blocked shards are left unmerged. Use `orch-ledger set <K> --waiting "deps: wave <n>" --log "…"`, where `<n>` is the wave still to pass (`lead: delegate` after the last PASS):
   - `wave <n> PASS at <tip>: <commands>`
   - `wave <n> PARTIAL at <tip>: unmerged <shards>; failed <commands>; deferred <commands not run>`
