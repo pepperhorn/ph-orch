@@ -235,7 +235,7 @@ cleanup_task() {
   PH_STEP="cleaning up; the PR is merged"
   SAFE=("$SHA") SAFE_NAME="the reviewed SHA"
   if [[ "$BRANCH" != orch/* ]] || [ "$FORK" != false ]; then keep "$BRANCH" "not one of this repo's orch/ branches"; return; fi
-  ph_cli_worktrees || { keep "$BRANCH" "$WHY"; return; }
+  ph_cli_lock && ph_cli_worktrees || { keep "$BRANCH" "$WHY"; return; }
   paths=("${WT_PATHS[@]}") branches=("${WT_BRANCHES[@]}")
   for i in "${!paths[@]}"; do
     is_task_branch "${branches[$i]}" || continue

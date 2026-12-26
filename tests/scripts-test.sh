@@ -550,6 +550,12 @@ hook on-git 'case "$*" in *force-with-lease*) touch "$FAKE/pushed" ;; esac'; rac
 check "cleanup: a remote branch that is already gone is absent, not kept, and isn't pushed to" "$RC $O" eval 'is 0 ".removed == [\"$T/w1\"] and .kept == [] and .absent == [\"origin/$BR\"]" && [ ! -e "$FAKE/pushed" ]'
 merge_repo; hook on-git 'case "$*" in *"ls-remote --symref"*) exit 97 ;; esac'; racy merge
 check "cleanup: one that can't be read is kept, not absent" "$RC $O" is 0 ".absent == [] and (.kept | length == 1) and .kept[0].path == \"origin/$BR\" and (.kept[0].reason | test(\"inspected\"))"
+# the lock it shares with orch-cleanup
+merge_repo; start="$(remote_refs | grep orch/)"; exec 7>> .git/ph-orch-cleanup.lock; flock 7; PH_ORCH_LOCK_WAIT=0 merge
+check "cleanup: while orch-cleanup runs, the merge stands and nothing is removed" "$RC $O" eval 'is 0 ".outcome == \"merged\" and .removed == [] and .evidence.branchesDeleted == null and (.kept | length == 1) and (.kept[0].reason | test(\"holds the cleanup lock\"))" && [ -d "$T/w1" ] && git show-ref -q --verify "refs/heads/$BR" && [ "$(remote_refs | grep orch/)" = "$start" ]'
+exec 7>&-; merge; check "cleanup: and another run finishes it" "$RC $O" is 0 ".removed == [\"$T/w1\"] and .kept == []"
+merge_repo; git branch t3/free main; hook on-git "case \"\$*\" in *force-with-lease*) PH_ORCH_LOCK_WAIT=0 '$KIT/scripts/orch-cleanup' --safe origin/main --branch t3/free > '$FAKE/second' 2>/dev/null ;; esac"; racy merge
+check "cleanup: orch-cleanup is refused until it is done" "$RC $O $(cat "$FAKE/second")" eval 'is 0 ".kept == []" && jq -e ".outcome == \"refused\"" "$FAKE/second" >/dev/null && git show-ref -q --verify refs/heads/t3/free'
 # a worktree git can't identify: listed with exit 0, but without the branch it is on, or not listed at all
 untold() { # <name> <reason>: merged, but every branch and worktree is still there
   chmod 644 .git/worktrees/w1/HEAD
@@ -787,7 +793,7 @@ check "clean: and nothing else" "$(git branch)" [ "$(git branch --format='%(refn
 spec
 check "clean: a spec session's worktree, both branches and the remote one go" "$RC $O" removed "[\"$T/w3\",\"refs/heads/$SP\",\"refs/heads/t3/spec\",\"origin/$SP\"]"
 check "clean: their refs, config and folder are gone" "" [ "$(git branch --list 'spec/*' 't3/spec')$(git ls-remote origin "refs/heads/$SP")$(git config --get-regexp '^branch\.spec')$(ls -d "$T/w3" 2>/dev/null)" = "" ]
-check "clean: no lock or temp folder left" "" [ -z "$(ls -A "$TMPDIR")$(find .git -name '*.lock')" ]
+check "clean: no lock or temp folder left" "" [ -z "$(ls -A "$TMPDIR")$(find .git -name '*.lock' ! -name 'ph-orch-*.lock')" ]
 clean_repo; git worktree remove --force "$T/w2"; clean --safe origin/main --branch t3/review --remote-branch "$SP"
 check "clean: branches alone, local and remote" "$RC $O" removed "[\"refs/heads/t3/review\",\"origin/$SP\"]"
 clean_repo; git branch t3/one "$SHA"; git branch orch/two main; git config branch.orch/two.remote origin; clean --safe "$SHA" --branch t3/one --branch orch/two
@@ -883,6 +889,25 @@ done
 own_repo; git push -q origin "$own:refs/pull/7/head"; git tag kept "$own"; unmerged "clean: nor if a tag and a closed PR hold it" --branch t3/new --remote-branch t3/new
 unmerged "clean: nor on its own" --remote-branch t3/new
 unmerged "clean: nor with a merged one, and that one stays too" --branch t3/spec --remote-branch "$SP"
+
+# one run at a time: two branches can't each be removed on the proof that the other one is there
+held() { git for-each-ref --contains "$own" | wc -l; }
+pair() { clean_repo; own="$(later main)"; git branch t3/review1 "$own"; git branch t3/review2 "$own"; rm -f "$FAKE/second"; }
+second="'$KIT/scripts/orch-cleanup' --safe \$own --branch t3/review2 > '$FAKE/second' 2>/dev/null; echo \$? >> '$FAKE/second'"; export own
+pair; hook on-git "case \"\$*\" in 'update-ref '*t3/review1*) PH_ORCH_LOCK_WAIT=0 $second ;; esac"; racy clean --safe "$own" --branch t3/review1
+check "lock: a second run in the middle of the first is refused and changes nothing" "$RC $O $(cat "$FAKE/second")" eval 'removed "[\"refs/heads/t3/review1\"]" && [ "$(tail -n 1 "$FAKE/second") $(held)" = "2 1" ] && jq -e ".outcome == \"refused\" and .removed == [] and (.error | test(\"holds the cleanup lock\"))" <<< "$(head -n 1 "$FAKE/second")" >/dev/null'
+pair; hook on-git "case \"\$*\" in 'update-ref '*t3/review1*) touch '$FAKE/busy'; sleep 1 ;; esac"
+racy clean --safe "$own" --branch t3/review1 > /dev/null & pid=$!
+while [ ! -e "$FAKE/busy" ] && kill -0 "$pid" 2>/dev/null; do sleep 0.05; done
+clean --safe "$own" --branch t3/review2; wait "$pid"
+check "lock: one that waits for the first sees what is left" "$RC $O $(held)" eval 'is 2 ".removed == [] and (.error | test(\"leaves alone reaches it\"))" && [ "$(held)" = 1 ] && has t3/review2'
+pair; (clean --safe "$own" --branch t3/review1; echo "$RC $(jq -c .removed <<< "$O")" > "$T/o1") & pid=$!; clean --safe "$own" --branch t3/review2; wait "$pid"
+check "lock: with two at the same time, one branch stays" "$RC $O $(cat "$T/o1")" [ "$(held) $(printf '%s\n' "$RC" "$(cut -d' ' -f1 "$T/o1")" | sort | tr '\n' ' ')" = "1 0 2 " ]
+pair; hook on-git "case \"\$*\" in *ls-remote*) sleep 5 & ;; esac"; racy clean --safe origin/main --branch t3/review
+(PH_ORCH_LOCK_WAIT=0; export PH_ORCH_LOCK_WAIT; clean --safe origin/main --branch t3/spec; [ "$RC" = 0 ]); check "lock: a process that git leaves behind doesn't hold it" "" [ $? = 0 ]
+pair; mkdir "$T/noflock"; for p in bash dirname readlink jq git mktemp realpath cat rm tail tr head; do ln -s "$(command -v "$p")" "$T/noflock/"; done; start="$(world)"
+O="$(PATH="$T/noflock" "$KIT/scripts/orch-cleanup" --safe origin/main --branch t3/review 2>/dev/null)"; RC=$?; turned_down "lock: without flock installed nothing is removed" "flock is not installed"
+rm -f .git/ph-orch-cleanup.lock; mkdir .git/ph-orch-cleanup.lock; clean --safe origin/main --branch t3/review; turned_down "lock: nor if it can't be opened" "can.t open the cleanup lock"
 
 fi
 

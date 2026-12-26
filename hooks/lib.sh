@@ -331,7 +331,7 @@ ph_cli_end() {
 # failed inspection never reads as an empty answer. Look with this, or check the status of a redirect to a file.
 ph_look() {
   GOT=""
-  "$@" >"$PH_TMP/look" 2>"$PH_TMP/err" || return $?   # in a trap handler, a bare return gives the status from before the trap
+  "$@" >"$PH_TMP/look" 2>"$PH_TMP/err" 8>&- || return $?   # in a trap handler, a bare return gives the status from before the trap
   GOT="$(<"$PH_TMP/look")"
 }
 ph_look_quiet() { ph_look "$@" && [ ! -s "$PH_TMP/err" ]; }   # the same for one that only warns about what it couldn't read
@@ -442,8 +442,20 @@ ph_said() { tail -c 2000 "$1" 2>/dev/null | tr -d '\000'; }
 # Nothing is removed unless every fact it depends on was read and understood. The three ph_cli_drop_ functions return 0
 # if the thing is gone because of them, 3 if it didn't exist, and otherwise 1, with the reason in WHY.
 SAFE=() SAFE_NAME=""   # the script sets these: the commits that keep the work reachable, and how to call them
-PH_LOCKS=()
+PH_LOCKS=()   # the lock files held in a worktree
 PH_GOING=()   # the removal under way: worktree <path> <its git folder>, branch <name> or remote <name>
+
+# ph_cli_lock: take the one cleanup lock of this repository and hold it until the script exits; 1 and WHY if that takes
+# too long. Take it before any proof is read and before any lock in a worktree, so that no other run can remove what this
+# one relies on. Commands that can leave a process behind (a credential helper, git gc) get 8>&-, or that would hold it.
+ph_cli_lock() {
+  WHY="can't take the cleanup lock: flock is not installed"
+  command -v flock >/dev/null 2>&1 || return 1
+  WHY="can't open the cleanup lock"
+  { exec 8>> "$PH_COMMON/ph-orch-cleanup.lock"; } 2>/dev/null || return 1
+  WHY="another orch-cleanup or orch-merge run holds the cleanup lock; run this again"
+  flock -w "${PH_ORCH_LOCK_WAIT:-30}" 8 2>/dev/null
+}
 
 # ph_cli_contained <commit>: is it part of a commit in SAFE? If not, or if git can't tell, 1 and WHY
 ph_cli_contained() {
@@ -658,7 +670,7 @@ ph_cli_drop_remote_branch() {
   [ "$GOT" = "$url" ] || { WHY="$REMOTE doesn't push to exactly the one repository it fetches from"; return 1; }
   ph_cli_worktrees && ph_cli_contained "$tip" && ph_cli_tracking "$1" || return 1
   PH_GOING=(remote "$1")
-  if ! git push -q --no-follow-tags --force-with-lease="$ref:$tip" "$REMOTE" ":$ref" >/dev/null 2>"$PH_TMP/err"; then
+  if ! git push -q --no-follow-tags --force-with-lease="$ref:$tip" "$REMOTE" ":$ref" >/dev/null 2>"$PH_TMP/err" 8>&-; then
     said="$(ph_said "$PH_TMP/err")"
     ph_cli_went || { WHY="${said:-the push to delete it failed}"; return 1; }
   fi

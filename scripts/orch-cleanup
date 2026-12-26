@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # orch-cleanup --safe <sha>|<remote>/<main> [--worktree <path>] [--branch <name>]… [--remote-branch <name>]…
 # Removes what one finished piece of work left behind: a worktree, then local branches, then branches on the remote.
-# Each has to be fully contained in --safe or in the live remote main branch. --safe is a full commit id or exactly
-# <remote>/<main>, no other expression. A worktree also has to be clean, with nothing hidden from git status, and to have
-# been on every --branch. If T3 renamed a branch while the worktree was on it, the new name is followed. --force is never
-# used.
+# A tip is removable when the safe commit OR the pinned main tip contains it: work that is already in main is safe to
+# remove, whatever --safe is. The pinned main tip is the live remote main branch, read once at the start. --safe is a full
+# commit id or exactly <remote>/<main>, no other expression. A worktree also has to be clean, with nothing hidden from git
+# status, and to have been on every --branch. If T3 renamed a branch while the worktree was on it, the new name is
+# followed. --force is never used.
 #
 # If the main branch doesn't contain --safe (it isn't merged, or it was by a squash or rebase):
 # - No branch on the remote is deleted: a call with --remote-branch is refused. So the remote branch of a closed, unmerged
@@ -16,6 +17,9 @@
 # It works through them in that order and stops at the first one it can't prove safe: that one and all after it are
 # kept. So use one call per leftover. A branch that doesn't exist doesn't stop it: a local one is reported as kept, a
 # remote one as absent.
+# One run at a time: this script and orch-merge's cleanup take the same lock in the git common dir, from before the first
+# inspection to the end, so neither can remove a ref that the other relies on. If it isn't free within 30 seconds
+# (PH_ORCH_LOCK_WAIT), the call is refused and nothing is changed.
 # Only orch/, spec/ and t3/ branches can be named, so the main branch can't be deleted.
 #
 # Threat model: this protects against mistakes, races with other agents and failed commands, not against a hostile
@@ -135,7 +139,7 @@ while [ $# -gt 0 ]; do
   shift 2
 done
 [ -n "$REV" ] && [ -n "$WORKTREE${BRANCHES[*]-}${REMOTES[*]-}" ] ||
-  fail "usage: orch-cleanup --safe <sha>|<remote>/<main> [--worktree <path>] [--branch <name>]… [--remote-branch <name>]…"
+  fail "usage: orch-cleanup --safe <sha>|<remote>/<main> [--worktree <path>] [--branch <name>]… [--remote-branch <name>]…. A tip is removable when the safe commit or the pinned main tip contains it"
 case "$WORKTREE" in ""|/*) ;; *) WORKTREE="$PWD/$WORKTREE" ;; esac
 
 PH_STEP="checking the repo"
@@ -144,6 +148,7 @@ for b in ${BRANCHES[@]+"${BRANCHES[@]}"} ${REMOTES[@]+"${REMOTES[@]}"}; do
   ours "$b" && [ "$b" != "$MAIN" ] || refuse "$b isn't an orch/, spec/ or t3/ branch"
 done
 ph_is_oid "$REV" || [ "$REV" = "$REMOTE/$MAIN" ] || refuse "--safe has to be a full commit id or $REMOTE/$MAIN"
+ph_cli_lock || refuse "$WHY"
 ph_cli_tracking "$MAIN" || refuse "$WHY"
 ph_cli_fetch "$MAIN" || fail "$WHY"
 MAIN_TIP="$GOT"

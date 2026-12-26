@@ -60,7 +60,7 @@ Final message: a markdown table | Kind | Suggestion | Evidence | Effort S/M/L | 
 When it returns, add its findings to the Suggestions table (`Source: scan YYYY-MM-DD`) and update `Last health scan:` by hand in one commit, remove the scan's logged worktree and branch (`orch-dispatch` "Safe removal", `--safe` is `$REMOTE/$MAIN`), and route any that fit the quick lane to step 3. The rest wait for the human.
 
 ## 5. Leftover worktrees and branches
-`orch-merge` and the reviewer cleanup normally leave none. Find what they missed with `git worktree list` and `git for-each-ref --format='%(refname:short)' refs/heads/orch refs/heads/spec refs/heads/t3`. Look up each branch's PR with `gh pr list --head <branch> --state all --json number,state,headRefOid,baseRefName`. Something is a leftover only if no open PR uses it, no Active row or running thread needs it, and one of these holds. `--safe` is the commit that must already contain its work:
+`orch-merge` and the reviewer cleanup normally leave none. Find what they missed with `git worktree list` and `git for-each-ref --format='%(refname:short)' refs/heads/orch refs/heads/spec refs/heads/t3`, and what is only on the remote with `git ls-remote --heads $REMOTE 'refs/heads/orch/*' 'refs/heads/spec/*'`. Look up each branch's PR with `gh pr list --head <branch> --state all --json number,state,headRefOid,baseRefName`. Something is a leftover only if no open PR uses it, no Active row or running thread needs it, and one of these holds. `--safe` is the commit that must already contain its work:
 
 | Leftover | `--safe` |
 |---|---|
@@ -70,7 +70,7 @@ When it returns, add its findings to the Suggestions table (`Source: scan YYYY-M
 
 Leave everything else alone, above all a `t3/…` branch you can't tie to a PR or a logged review or scan: it may be another thread's work.
 
-For a **merged** `orch/` PR into the main branch, run `orch-merge <n> --sha <headRefOid>` again. It skips the merge, verifies `$MAIN` and cleans up under its own rules. For the rest, run `orch-cleanup` once per leftover (`orch-dispatch` "Safe removal"). Pass `--remote-branch` only with `--safe $REMOTE/$MAIN`, never for unmerged work. List for the human to delete, each with its PR: the remote branch of every closed, unmerged PR, and any left from a squash or rebase merge. If there are any, recommend turning on GitHub's "Automatically delete head branches". Report what was removed, the space it freed (`du -sh` before removing), and each kept path with the reason.
+For a **merged** `orch/` PR into the main branch, run `orch-merge <n> --sha <headRefOid>` again. It skips the merge, verifies `$MAIN` and cleans up under its own rules. For the rest, run `orch-cleanup` once per leftover (`orch-dispatch` "Safe removal"). It removes a tip that `--safe` or the live `$REMOTE/$MAIN` contains. If `--safe` isn't in `$REMOTE/$MAIN`, a non-symbolic local branch, tag or remote-tracking ref that the call doesn't delete must still reach it. Pass `--remote-branch` only with `--safe $REMOTE/$MAIN`, never for unmerged work. List for the human to delete, each with its PR: the remote branch of every closed, unmerged PR, any left from a squash or rebase merge, and any leftover that is only on the remote. If there are any, recommend turning on GitHub's "Automatically delete head branches". Report what was removed, the space it freed (`du -sh` before removing), and each kept path with the reason.
 
 ## 6. Batch, commit, report
 - Dispatch everything from 1-4 in **this one turn** (all `delegate_task` calls before waiting on any).
