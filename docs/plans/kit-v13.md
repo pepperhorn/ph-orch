@@ -177,3 +177,15 @@ T3, T4 and a new task T8 are merged into `kit-v13-int`. Only T7 remains.
 - Spec text to bring into line: G1 (lead runs wave checks), D6 line 119 (who deletes which remote branch), G4 (a `Risk: high` shard gets the `high` tier), C4 verdict token.
 
 **Accepted residuals in the scripts:** two `ls-files` calls returning the same truncated output; truncated-but-successful reads other than blobs and `ls-files`; a remote delete also removes the local ref the fetch mapping points at; the cleanup lock covers only kit scripts, not T3 or `git fetch --prune`; interrupted `orch-merge` cleanup does not report the removal in flight (a re-run finishes it); the window between the last PR re-read and GitHub's merge; hostile local checkouts. Not yet exercised for real: a GitHub merge, hosted CI, a Mybuddy notification, a swarm.
+
+## Amendments after the release review (lead, 2026-12-27)
+
+- **T9** (#32) fixed nine integration findings from the release review of #31, and six more found in its own two review rounds. No script under `scripts/orch-*` or `hooks/` changed.
+- **`REQUIRED_CHECKS`** supersedes the two lines above that say the upgrade writes `[]` where a repo has no CI: the upgrade preserves an existing value, never infers `[]`, and writes `null` until the human confirms the check list. `[]` is written only after the human confirms the repo has no CI of any kind. While it is `null`, merges to main report `checks-missing`.
+- **Autonomy column** is a required part of the v12 to v13 upgrade. Only the ledger archive is an offer, and the sweep never archives unasked.
+- **Levels that differ**: when the item row and the spec header name different autonomy levels, the more restrictive applies and the lead asks the human before raising either (`LEAD.md` §Autonomy).
+- **Item rows** of multi-task items stay open at `deps: <task keys>`, go to `lead: close` before the last task closes, and the sweep finishes them.
+- **Final-PR test** (`orch-swarm` "Final PR") decides whether a merged PR from `orch/NNNN-int` may close shard rows. Every swarm logs `swarm started` on its integration row.
+- **Ledger relocation**: `orch-init` pushes the move before `LEDGER` changes.
+- **`orch-fix` and `orch-deslop`** take the PR's real base and head from `gh pr view`.
+- **Follow-ups, not done**: propagate read failures in `hooks/lib.sh` helpers (branch read, PR-reference scan); `update.sh` installs and records an unpushed local commit on a checkout ahead of origin; `install.sh` links skills and hooks into the default home directories even when a harness config override is set; the "no CI" wording in `orch-init` noted in T9 round 2.
