@@ -472,8 +472,7 @@ o="$(HOME="$FH" PATH="$T/tebin:$PATH" PH_ORCH_TOKENECONOMIZER=1 PH_ORCH_TE_DIR="
 cat > "$T/tebin/claude" <<FAKE
 #!/usr/bin/env bash
 echo "\$*" >> "$T/claude.log"
-[ "\$1 \$2" = "mcp get" ] && [ -e "$T/claude.mcp" ] && cat "$T/claude.mcp"
-[ "\$1 \$2" = "mcp add" ] && echo "\$*" > "$T/claude.mcp"
+[ "\$1 \$2" = "mcp add" ] && printf '{"mcpServers":{"gbrain":{"type":"http","url":"%s","headers":{"Authorization":"%s"}}}}' "\$8" "\${10#Authorization: }" > "\$HOME/.claude.json"
 exit 0
 FAKE
 mkdir -p "$FH/.config/ph-orch"; printf 'GBRAIN_URL=https://brain.example/mcp\nGBRAIN_TOKEN=gbrain_test\n' > "$FH/.config/ph-orch/gbrain.env"
