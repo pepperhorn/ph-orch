@@ -23,7 +23,8 @@ _ph_trim_path() { local p="${1#./}"; printf '%s' "${p%/}"; }
 ph_docs()      { _ph_trim_path "$(ph_cfg DOCS docs)"; }
 ph_decisions() { _ph_trim_path "$(ph_cfg DECISIONS "$(ph_docs)/decisions")"; }
 ph_ledger()    { _ph_trim_path "$(ph_cfg LEDGER "$(ph_docs)/wip/LEDGER.md")"; }
-ph_ledger_archive() { local l; l="$(ph_ledger)"; case "$l" in */*) printf '%s/LEDGER-archive.md' "${l%/*}" ;; *) printf LEDGER-archive.md ;; esac; }
+ph_ledger_archive() { _ph_archive_beside "$(ph_ledger)"; }
+_ph_archive_beside() { case "$1" in */*) printf '%s/LEDGER-archive.md' "${1%/*}" ;; *) printf LEDGER-archive.md ;; esac; }
 
 # ph_main_checkout [dir]: cd there and return 0 only in the lead's checkout: configured repo,
 # main checkout (not a linked worktree), on MAIN_BRANCH. Sets PH_ROOT, PH_COMMON, PH_CFG.
@@ -318,6 +319,44 @@ ph_cli_end() {
   if declare -F cli_cleanup >/dev/null; then cli_cleanup; fi
   [ -z "$PH_TMP" ] || rm -rf "$PH_TMP"
   exit "$rc"
+}
+
+# ph_look <command…> → its exit status, with what it printed in GOT and its errors in $PH_TMP/err.
+# The rule both scripts follow: a command that inspects something has its status checked before its output is used, so a
+# failed inspection never reads as an empty answer. Look with this, or check the status of a redirect to a file.
+ph_look() {
+  GOT=""
+  "$@" >"$PH_TMP/look" 2>"$PH_TMP/err" || return
+  GOT="$(<"$PH_TMP/look")"
+}
+ph_is_oid() { [[ "$1" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; }
+ph_look_oid() { ph_look "$@" && ph_is_oid "$GOT"; }   # the same for a command that must print one object id
+
+# ph_look_hidden <dir> [path…] → 0 with GOT set to the tracked files there that git status can't see edits in
+# (assume-unchanged, skip-worktree or unmerged), one per line; other statuses mean it couldn't tell
+ph_look_hidden() {
+  local dir="$1" line hidden=""; shift
+  ph_look git -C "$dir" ls-files -v -- "$@" || return
+  while IFS= read -r line; do
+    case "$line" in ""|"H "*) ;; *) hidden+="${hidden:+$'\n'}${line#* }" ;; esac
+  done <<< "$GOT"
+  GOT="$hidden"
+}
+
+# ph_cli_config <commit>: read .ph-orch.json as committed there. 1 and WHY if that fails, or if its main branch or
+# remote aren't the MAIN and REMOTE in use. ph_cli_cfg then reads from it.
+ph_cli_config() {
+  WHY="can't read a valid .ph-orch.json at $1"
+  git cat-file blob "$1:.ph-orch.json" > "$PH_TMP/config" 2>"$PH_TMP/err" &&
+    ph_look jq -es 'length == 1 and (.[0] | type == "object")' "$PH_TMP/config" || return 1
+  ph_cli_cfg MAIN_BRANCH main && [ "$GOT" = "$MAIN" ] || { WHY="MAIN_BRANCH here is '$MAIN', but not in the committed .ph-orch.json"; return 1; }
+  ph_cli_cfg REMOTE origin && [ "$GOT" = "$REMOTE" ] || { WHY="REMOTE here is '$REMOTE', but not in the committed .ph-orch.json"; return 1; }
+}
+# ph_cli_cfg <KEY> [default] → GOT; 1 and WHY if it can't be read or isn't a string
+ph_cli_cfg() {
+  WHY="$1 in the committed .ph-orch.json can't be read as a string"
+  ph_look jq -r --arg k "$1" '.[$k] | if . == null then "" elif type == "string" then . else error("not a string") end' "$PH_TMP/config" || return 1
+  GOT="${GOT:-${2:-}}"
 }
 
 # ph_said <file> → the end of a command's output, short enough to pass as an argument
