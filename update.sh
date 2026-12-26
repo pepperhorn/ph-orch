@@ -40,7 +40,7 @@ before="$(commit git rev-parse HEAD)"
 git -c gc.auto=0 merge -q --ff-only "origin/$main" 2>> "$LOG" 9>&- || { log "skip: local commits, can't fast-forward"; exit 0; }
 after="$(commit git rev-parse HEAD)"
 [ -z "$before" ] || [ -z "$after" ] || [ "$before" = "$after" ] || log "updated ${before:0:7}..${after:0:7}"
-# install.sh records the commit it finished for this checkout. Without two good ids that match, it runs.
-installed=""; id="$(cd "$KIT" && pwd -P | sha256sum)" && id="${id%% *}" && [[ "$id" =~ ^[0-9a-f]{64}$ ]] && installed="$(commit cat "$HOME/.config/ph-orch/installed-$id")"
-[ -z "$after" ] || [ "$installed" != "$after" ] || { log "up to date at ${after:0:7}"; exit 0; }
+# install.sh records the commit it finished for this checkout. Unless both reads of HEAD worked and the record matches, it runs.
+installed=""; id="$(cd "$KIT" && pwd -P | sha256sum)" && id="${id%% *}" && [[ "$id" =~ ^[0-9a-f]{64}$ ]] && installed="$(commit cat "$HOME/.config/ph-orch/installed/$id")"
+[ -z "$before" ] || [ -z "$after" ] || [ "$installed" != "$after" ] || { log "up to date at ${after:0:7}"; exit 0; }
 if bash "$KIT/install.sh" >> "$LOG" 2>&1 9>&- </dev/null; then log "install.sh ok"; else log "install.sh reported problems and runs again next time, see $LOG"; exit 1; fi

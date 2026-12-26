@@ -586,6 +586,20 @@ printf '#!/usr/bin/env bash\ncase "$*" in *.gbrain.env.*) echo "${@:$#-1}" > %q 
 o="$(GBRAIN_SHARED_URL=https://five.example/mcp share --local)"; rm "$B/mv"; r="$(regs https://five.example/mcp gbrain_FAKE_minted)"
 [ -z "$r" ] && [ -L "$E" ] && grep -q five.example "$IH/vault/real.env" && [[ "$(cat "$T/moved")" == "$IH/vault/.gbrain.env."*" $IH/vault/real.env" ]] && ok "share: a linked file is replaced where it is, by a rename in its folder" || bad "share: a linked file is replaced where it is, by a rename in its folder" "$r $(cat "$T/moved") $o"
 
+# Without a hash of the checkout's path, nothing is deleted or claimed. The credential file may have any name.
+L="$IH/.config/ph-orch/installed-laptop.env"
+laptop() { rm -f "$L"*; (umask 077; printf 'GBRAIN_URL=https://seven.example/mcp\nGBRAIN_TOKEN=gbrain_FAKE_seven\n' > "$L"; echo '# older' | cat - "$L" > "$L.bak.1"); cp "$L" "$T/l"; cp "$L.bak.1" "$T/l.bak"; }
+for c in 'exit 7' 'exit 0' 'echo "abc  -"'; do
+  printf '#!/usr/bin/env bash\n%s\n' "$c" > "$B/sha256sum"; chmod +x "$B/sha256sum"
+  laptop; o="$(PH_ORCH_GBRAIN_ENV="$L" inst)"; rc=$?
+  [ "$rc" != 0 ] && cmp -s "$L" "$T/l" && cmp -s "$L.bak.1" "$T/l.bak" && [[ "$o" == *"nothing was installed"* && "$o" != *"connected "* ]] && ok "install: no usable hash ($c) deletes nothing and claims nothing" || bad "install: no usable hash ($c) deletes nothing and claims nothing" "$rc $(ls "$L"*) $o"
+  laptop; o="$(PH_ORCH_GBRAIN_ENV="$L" share --local)"; rc=$?
+  [ "$rc" != 0 ] && grep -q gbrain_FAKE_minted "$L" && cmp -s "$L.bak.1" "$T/l.bak" && [ "$(for f in "$L".bak.*; do cmp -s "$f" "$T/l" && echo same; done)" = same ] && [[ "$o" == *"install.sh failed"* && "$o" != *"connected "* && "$o" != *gbrain_FAKE* ]] \
+    && ok "share: no usable hash ($c) keeps the new file and both backups, and fails" || bad "share: no usable hash ($c) keeps the new file and both backups, and fails" "$rc $(ls "$L"*) $o"
+done; rm "$B/sha256sum"
+laptop; o="$(PH_ORCH_GBRAIN_ENV="$L" inst)"; rc=$?; r="$(regs https://seven.example/mcp gbrain_FAKE_seven)"
+[ "$rc$r" = 0 ] && cmp -s "$L" "$T/l" && cmp -s "$L.bak.1" "$T/l.bak" && [ "$(ls "$IH/.config/ph-orch/installed" | grep -cE '^[0-9a-f]{64}$')" = 1 ] && ok "install: only its own record is replaced" || bad "install: only its own record is replaced" "$rc $r"
+
 # --- update.sh: from the v12 updater, with this kit as the new version, until install.sh has worked ------
 UO="$T/uo.git"; UC="$T/uc"; UH="$T/uh"; git init -q --bare -b main "$UO"
 git clone -q "$KIT" "$UC" 2>/dev/null; git -C "$UC" checkout -q -B main 3c1026d; git -C "$UC" remote set-url origin "$UO"
@@ -600,7 +614,7 @@ o="$(upd)"; [ "$o $(jq -r .mcpServers.gbrain.url "$UH/.claude.json")" = "0 $U2" 
 : > "$UH/calls"; rm "$UH/.claude.json"; o="$(upd)"; [ "$o" = 0 ] && [ ! -s "$UH/calls" ] && ok "update: and then it doesn't" || bad "update: and then it doesn't" "$o"
 HOME="$UH" PH_ORCH_TOKENECONOMIZER=0 PATH="$B:$PATH" FAKE_FAIL=add bash "$UC/install.sh" >/dev/null 2>&1; upd >/dev/null; [ -s "$UH/calls" ] && ok "update: a failed install by hand is tried again too" || bad "update: a failed install by hand is tried again too"
 # A commit or record that can't be read, or isn't a full commit id, runs the installer and claims nothing
-upd >/dev/null; rec="$(ls "$UH"/.config/ph-orch/installed-*)"; o=""
+upd >/dev/null; rec="$(ls "$UH"/.config/ph-orch/installed/*)"; o=""
 ran() { # <case>: the next update runs install.sh, works and doesn't say it is up to date
   : > "$UH/.cache/ph-orch/update.log"; [ "$(upd)" = 0 ] && grep -q 'install.sh ok' "$UH/.cache/ph-orch/update.log" && ! grep -q 'up to date' "$UH/.cache/ph-orch/update.log" || o+="$1; "
 }
@@ -608,8 +622,12 @@ real="$(command -v git)"
 for c in 'exit 7' 'echo; exit 0' 'echo abc1234; exit 0' 'exec "$real" "$@" --verify --short'; do
   printf '#!/usr/bin/env bash\nreal=%q\n[ "$*" != "rev-parse HEAD" ] || { %s; }\nexec "$real" "$@"\n' "$real" "$c" > "$B/git"; chmod +x "$B/git"; for MODE in "" "-e" "-o pipefail" "-euo pipefail"; do ran "bash $MODE, rev-parse: $c"; done; MODE=""; rm "$B/git"
 done
+for c in 'exit 7' 'echo abc1234; exit 0' 'exec "$real" "$@" --verify --short'; do   # only the first read
+  printf '#!/usr/bin/env bash\nreal=%q first=%q\n[ "$*" != "rev-parse HEAD" ] || [ ! -e "$first" ] || { rm "$first"; %s; }\nexec "$real" "$@"\n' "$real" "$T/first" "$c" > "$B/git"; chmod +x "$B/git"
+  for MODE in "" "-e" "-o pipefail" "-euo pipefail"; do touch "$T/first"; ran "bash $MODE, first rev-parse: $c"; [ ! -e "$T/first" ] || o+="the first read wasn't reached; "; done; MODE=""; rm "$B/git"
+done
 for c in "" abc1234 "$(git -C "$UC" rev-parse HEAD) x" "$(git -C "$UC" rev-parse HEAD | cut -c1-39)"; do printf '%s\n' "$c" > "$rec"; ran "record: $c"; done
-printf '#!/usr/bin/env bash\ncase "$*" in *installed-*) exec %q "$@"; esac\nexec %q "$@"\n' "$(command -v false)" "$(command -v cat)" > "$B/cat"; chmod +x "$B/cat"; ran "record: unreadable"; rm "$B/cat"
+printf '#!/usr/bin/env bash\ncase "$*" in */installed/*) exec %q "$@"; esac\nexec %q "$@"\n' "$(command -v false)" "$(command -v cat)" > "$B/cat"; chmod +x "$B/cat"; ran "record: unreadable"; rm "$B/cat"
 [ -z "$o" ] && ok "update: a commit or record it can't read means install again" || bad "update: a commit or record it can't read means install again" "$o"
 [ "$(upd)" = 0 ] && tail -1 "$UH/.cache/ph-orch/update.log" | grep -q 'up to date' && ok "update: a good record is believed" || bad "update: a good record is believed"
 mkdir -p "$T/w/work"; cp -r "$UC" "$T/w/work/kit"; cp -r "$UC" "$T/w/work-kit"
