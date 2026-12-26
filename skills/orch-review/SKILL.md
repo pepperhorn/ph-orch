@@ -28,9 +28,10 @@ Read `AGENTS.md`, the spec, the plan task, and the dispatch handoff. **Don't ope
 **Round 1:** review `git diff <REMOTE>/<base>...<sha> -- . ':(exclude)<return handoff path>'`.
 
 **Round 2 and later:** the brief gives the previously reviewed SHA and the unresolved findings. Review `git diff <previous reviewed sha>..<sha>` with the same exclusion, and check every unresolved finding against the code. Earlier rounds already covered the rest. If the brief gives no previous SHA, review the full diff.
-- After a merge from the base branch, the delta also shows the base's own changes. Keep a delta path if it appears in either list below, and skip it only if it's in neither. The earlier list matters because conflict resolution can drop a change the PR made before, and that file then leaves the current diff.
-  - earlier PR diff: `git diff --name-only <REMOTE>/<base>...<previous reviewed sha>`
-  - current PR diff: `git diff --name-only <REMOTE>/<base>...<sha>`
+- After a merge from the base branch, the delta also shows the base's own changes. Keep a delta path if it appears in either PR diff below, and skip it only if it's in neither. The earlier list matters because conflict resolution can drop a change the PR made before, and that file then leaves the current diff. Use `--no-renames` in all three, because a rename otherwise lists only its new path and a reverted one goes unseen.
+  - delta paths: `git diff --no-renames --name-only <previous reviewed sha>..<sha>`
+  - earlier PR diff: `git diff --no-renames --name-only <REMOTE>/<base>...<previous reviewed sha>`
+  - current PR diff: `git diff --no-renames --name-only <REMOTE>/<base>...<sha>`
 - Widen to the full round 1 diff only when a kept path is outside the earlier PR diff, or a change in a kept path alters a contract (a signature, schema, env var, or type that other code relies on). Say under Coverage that you widened and why.
 
 Apart from the findings in your brief, don't read the PR's comments or earlier reviews until step 4.
