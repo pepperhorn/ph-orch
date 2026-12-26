@@ -23,7 +23,7 @@ set +e -uo pipefail   # every status is checked where it matters, also under bas
 . "$(dirname "$(readlink -f "$0")")/../hooks/lib.sh" || { echo '{"outcome":"error","error":"hooks/lib.sh could not be loaded"}'; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo '{"outcome":"error","error":"jq is not installed"}'; exit 1; }
 
-PR="" SHA="" BASE="" URL="" STATE="" POLICY="" MERGED=false LOST="" TREE="" VERIFIES=() LOCKS=()
+PR="" SHA="" BASE="" URL="" STATE="" POLICY="" MERGED=false MERGED_AS="" LOST="" TREE="" VERIFIES=() LOCKS=()
 
 # The parts of the report that grow are kept in a file: they can be too big for an argument.
 note() { # [jq args] <filter>
@@ -39,6 +39,10 @@ report() { # <outcome> <exit code> [error]
 }
 fail()   { report error 1 "$1"; }
 refuse() { report refused 2 "$1"; }
+cli_known() {
+  printf ',"merged":%s' "${MERGED/unknown/\"unknown\"}"
+  if [ "$MERGED" = true ] && ph_is_oid "$MERGED_AS"; then printf ',"evidence":{"mergeCommit":"%s"}' "$MERGED_AS"; fi
+}
 
 drop_tree() { # the scratch worktree and its registration, even if a command moved or broke the folder
   local reg
@@ -91,11 +95,12 @@ refresh() {
   [ "$PR_HEAD" = "$SHA" ] || head_moved
 }
 
-fetch() { # <branch> → FETCHED
-  ph_look git fetch -q "$REMOTE" "+refs/heads/$1:refs/remotes/$REMOTE/$1" &&
-    ph_look_oid git rev-parse -q --verify "refs/remotes/$REMOTE/$1^{commit}" || fail "can't fetch $1: $(ph_said "$PH_TMP/err")"
+fetch() { # <branch> → FETCHED, its live tip
+  ph_cli_tracking "$1" || { [ "$MERGED" != false ] || refuse "$WHY"; fail "$WHY"; }
+  ph_cli_fetch "$1" || fail "$WHY"
   FETCHED="$GOT"
 }
+have_commit() { ph_look_oid git rev-parse -q --verify "$SHA^{commit}"; }   # 1 if it isn't here
 
 load_policy() { # <commit> → REQUIRED, METHOD, SETUP, VERIFY; or 1 and WHY
   ph_cli_config "$1" || return 1
@@ -106,7 +111,9 @@ load_policy() { # <commit> → REQUIRED, METHOD, SETUP, VERIFY; or 1 and WHY
   ph_cli_cfg VERIFY_CMD || return 1; VERIFY="$GOT"
   ph_cli_cfg MERGE squash || return 1; METHOD="$GOT"
   case "$METHOD" in squash|merge|rebase) ;; *) WHY="unknown MERGE '$METHOD' on $BASE"; return 1 ;; esac
-  if [ "$POLICY" = main ]; then case "$VERIFY" in ""|TODO*) WHY="VERIFY_CMD isn't set on $BASE, so nothing can be verified"; return 1 ;; esac; fi
+  if [ "$POLICY" = main ]; then
+    [[ "$VERIFY" =~ [^[:space:]] && "$VERIFY" != TODO* ]] || { WHY="VERIFY_CMD isn't set on $BASE, so nothing can be verified"; return 1; }
+  fi
 }
 
 scratch() { # <commit>: a clean checkout of it at TREE
@@ -273,8 +280,8 @@ drop_remote_branch() {
   while IFS=$'\t' read -r oid at; do [ "$at" != "$ref" ] || tip="$oid"; done <<< "$GOT"
   [ -n "$GOT" ] || return 0   # already gone
   if ! ph_is_oid "$tip"; then keep "$name" "can't be inspected"
-  elif ! contained "$tip"; then keep "$name" "$WHY"
-  elif err="$(git push -q --force-with-lease="$ref:$tip" "$REMOTE" ":$ref" 2>&1)"; then
+  elif ! contained "$tip" || ! ph_cli_tracking "$BRANCH"; then keep "$name" "$WHY"
+  elif err="$(git push -q --no-follow-tags --force-with-lease="$ref:$tip" "$REMOTE" ":$ref" 2>&1)"; then
     note --arg b "$name" '.evidence.branchesDeleted += [$b]'
   else keep "$name" "${err:-the push to delete it failed}"; fi
 }
@@ -315,7 +322,8 @@ echo '{"evidence":{},"removed":[],"kept":[]}' > "$PH_TMP/state"
 while [ $# -gt 0 ]; do
   case "$1" in
     --sha|--base|--verify)
-      [ $# -ge 2 ] && [ -n "$2" ] || fail "$1 needs a value"
+      [ $# -ge 2 ] || fail "$1 needs a value"
+      [[ "$2" =~ [^[:space:]] ]] || refuse "$1 is empty"
       case "$1" in --sha) SHA="$2" ;; --base) BASE="$2" ;; --verify) VERIFIES+=("$2") ;; esac
       shift 2 ;;
     -*) fail "unknown argument: $1" ;;
@@ -326,26 +334,30 @@ done
 [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || fail "--sha must be the full 40-character reviewed SHA"
 command -v setsid >/dev/null 2>&1 || fail "setsid is not installed"
 
-ph_main_checkout || refuse "run this in the lead's main checkout of a ph-orch repo, on its main branch"
-cd "$PH_ROOT" || fail "can't enter $PH_ROOT"
-MAIN="$(ph_cfg MAIN_BRANCH main)"; REMOTE="$(ph_cfg REMOTE origin)"; BASE="${BASE:-$MAIN}"
+ph_cli_checkout || refuse "$WHY"
+BASE="${BASE:-$MAIN}"
 if [ "$BASE" = "$MAIN" ]; then POLICY=main
 elif [[ "$BASE" =~ ^orch/[0-9]{4}-int$ ]]; then
   POLICY=integration
   [ "${#VERIFIES[@]}" -gt 0 ] || refuse "a merge into $BASE needs at least one --verify: no CI and no VERIFY_CMD stand behind it"
 else refuse "--base must be $MAIN or an integration branch, orch/NNNN-int"; fi
 
-# --- 1. the state of main, the PR and its head
+# --- 1. the PR and its head, and the state of main
 PH_STEP="reading the PR"
-fetch "$MAIN"
-ph_cli_config "$FETCHED" || refuse "$WHY"
-git merge-base --is-ancestor HEAD "$FETCHED" || refuse "local $MAIN has unpushed commits, so it can't follow the merge; push or undo them first"
 ARG="$PR"; PR="${PR##*/}"
 refresh
 case "$ARG" in http*) [ "$ARG" = "$URL" ] || refuse "$ARG isn't a PR of this repo" ;; esac
 if [ "$POLICY" = integration ] && [[ "$BRANCH" != "${BASE%int}"* ]]; then refuse "$BRANCH isn't a shard of $BASE"; fi
-git cat-file -e "$SHA^{commit}" 2>/dev/null || git fetch -q "$REMOTE" "refs/pull/$PR/head" 2>/dev/null
-git cat-file -e "$SHA^{commit}" 2>/dev/null || fail "can't fetch $SHA"
+for b in "$MAIN" "$BASE" "$BRANCH"; do ph_cli_tracking "$b" || refuse "$WHY"; done   # before anything is written
+fetch "$MAIN"
+ph_cli_config "$FETCHED" || refuse "$WHY"
+git merge-base --is-ancestor HEAD "$FETCHED" || refuse "local $MAIN has unpushed commits, so it can't follow the merge; push or undo them first"
+have_commit
+case $? in
+  0) ;;
+  1) git fetch -q --no-tags --refmap= "$REMOTE" "refs/pull/$PR/head" 2>/dev/null; have_commit || fail "can't fetch $SHA" ;;
+  *) fail "can't look for $SHA" ;;
+esac
 [ "$BASE" = "$MAIN" ] || fetch "$BASE"
 TIP="$FETCHED"
 
@@ -365,14 +377,16 @@ if [ "$STATE" = OPEN ]; then
     if [ "$FETCHED" = "$TIP" ]; then
       gate final
       [ "$STATE" = OPEN ] || break
-      fetch "$BASE"   # the last read before the merge: is the base still the one that was verified?
-      [ "$FETCHED" != "$TIP" ] || break
+      ph_cli_live "$BASE" || fail "$WHY"   # the last read before the merge: is the base still the one that was verified?
+      [ "$GOT" != "$TIP" ] || break
+      fetch "$BASE"
     fi
     [ "$try" -lt 3 ] || fail "$BASE keeps moving while the candidate is verified; run this again"
     TIP="$FETCHED"
   done
   drop_tree
   if [ "$STATE" = OPEN ]; then
+    [ -z "$LOST" ] || fail "can't record the evidence, so nothing was merged"
     PH_STEP="merging; check whether the PR is merged, then run this again"
     MERGED=unknown
     gh pr merge "$PR" "--$METHOD" --match-head-commit "$SHA" >"$PH_TMP/log" 2>&1

@@ -14,6 +14,7 @@ cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 [ -n "${FAKE_GH_FAIL:-}" ] && exit 1
 [[ "$*" == *headRefName* ]] || exit 1
+[ -z "${FAKE_GH_PR:-}" ] || { echo "$FAKE_GH_PR"; exit; }
 echo '[{"number":5,"title":"tracked by hash","headRefName":"fix/hash"},
 {"number":7,"title":"tracked by url","headRefName":"fix/url"},
 {"number":9,"title":"stray pr","headRefName":"orch/0001-t10-stray"},
@@ -208,8 +209,9 @@ expect_deny "lead scripts: a chained git push of code is still denied" "$(cmd "o
 o="$("$KIT/scripts/orch-ledger" set 0002 --log x)"; rc=$?
 [ "$rc" = 2 ] && [[ "$o" == *src/app.js* ]] && [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$before" ] \
   && ok "lead scripts: orch-ledger refuses to push code commits" || bad "lead scripts: orch-ledger refuses to push code commits" "rc=$rc $o"
-o="$("$KIT/scripts/orch-merge" 5 --sha "$before")"; rc=$?
-[ "$rc" = 2 ] && ok "lead scripts: orch-merge refuses with code commits on main" || bad "lead scripts: orch-merge refuses with code commits on main" "rc=$rc $o"
+o="$(FAKE_GH_PR='{"number":5,"url":"https://x/pull/5","state":"OPEN","isDraft":false,"isCrossRepository":false,"headRefName":"orch/0002-x","headRefOid":"'"$before"'","baseRefName":"main"}' \
+  "$KIT/scripts/orch-merge" 5 --sha "$before")"; rc=$?
+[ "$rc" = 2 ] && [[ "$o" == *"unpushed commits"* ]] && ok "lead scripts: orch-merge refuses with code commits on main" || bad "lead scripts: orch-merge refuses with code commits on main" "rc=$rc $o"
 fresh; write_ledger; git commit -qam "ledger back"; git push -q origin main 2>/dev/null
 
 # shell edits of code

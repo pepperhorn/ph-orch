@@ -287,7 +287,8 @@ ph_list() {
 
 # --- lead scripts (orch-ledger, orch-merge) ---
 # Each prints exactly one JSON object, whatever happens. The script defines fail <message>, which reports an error,
-# and may define cli_cleanup. PH_STEP says what it is doing, for messages about an interruption.
+# and may define cli_cleanup, and cli_known, which prints what it has written so far as JSON members, each after a
+# comma, without needing jq. PH_STEP says what it is doing, for messages about an interruption.
 PH_TMP="" PH_REPORTED="" PH_CHILD="" PH_STEP=starting
 
 ph_cli_start() {
@@ -297,14 +298,18 @@ ph_cli_start() {
 }
 
 # ph_cli_report <outcome> <exit code> <jq args…>: print the object the jq program builds, then exit.
-# If it can't be built, a plain object with the outcome still goes out.
+# If it can't be built, a plain object with the outcome and cli_known still goes out.
 ph_cli_report() {
   local outcome="$1" code="$2" out; shift 2
   trap '' INT TERM HUP
   if out="$(jq -cn "$@" 2>/dev/null)" && [ -n "$out" ]; then printf '%s\n' "$out"
-  else printf '{"outcome":"%s","error":"the full report could not be built"}\n' "$outcome"; fi
+  else _ph_cli_plain "$outcome" "the full report could not be built"; fi
   PH_REPORTED=1
   exit "$code"
+}
+
+_ph_cli_plain() { # <outcome> <error, without quotes>
+  printf '{"outcome":"%s"%s,"error":"%s"}\n' "$1" "$(if declare -F cli_known >/dev/null; then cli_known; fi)" "$2"
 }
 
 ph_cli_signal() {
@@ -315,7 +320,7 @@ ph_cli_signal() {
 ph_cli_end() {
   local rc=$?
   trap '' INT TERM HUP
-  [ -n "$PH_REPORTED" ] || { rc=1; printf '{"outcome":"error","error":"stopped unexpectedly while %s"}\n' "$PH_STEP"; }
+  [ -n "$PH_REPORTED" ] || { rc=1; _ph_cli_plain error "stopped unexpectedly while $PH_STEP"; }
   if declare -F cli_cleanup >/dev/null; then cli_cleanup; fi
   [ -z "$PH_TMP" ] || rm -rf "$PH_TMP"
   exit "$rc"
@@ -333,28 +338,89 @@ ph_is_oid() { [[ "$1" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; }
 ph_look_oid() { ph_look "$@" && ph_is_oid "$GOT"; }   # the same for a command that must print one object id
 
 # ph_look_hidden <dir> [path…] → 0 with GOT set to the tracked files there that git status can't see edits in
-# (assume-unchanged, skip-worktree or unmerged), one per line; other statuses mean it couldn't tell
+# (assume-unchanged, skip-worktree or unmerged), one per line; other statuses mean it couldn't tell. The flagged listing
+# must match a plain one record for record, so one that is cut short doesn't pass.
 ph_look_hidden() {
-  local dir="$1" line hidden=""; shift
+  local dir="$1" i hidden="" paths flagged; shift
+  ph_look git -C "$dir" ls-files -- "$@" || return
+  mapfile -t paths <<< "$GOT"
   ph_look git -C "$dir" ls-files -v -- "$@" || return
-  while IFS= read -r line; do
-    case "$line" in ""|"H "*) ;; *) hidden+="${hidden:+$'\n'}${line#* }" ;; esac
-  done <<< "$GOT"
+  mapfile -t flagged <<< "$GOT"
+  GOT=""
+  [ "${#paths[@]}" -eq "${#flagged[@]}" ] || return 1
+  [ "${#paths[@]}" -gt 1 ] || [ -n "${paths[0]}${flagged[0]}" ] || return 0   # nothing tracked
+  for i in "${!paths[@]}"; do
+    [ -n "${paths[$i]}" ] && [ "${flagged[$i]:1}" = " ${paths[$i]}" ] || return 1
+    [ "${flagged[$i]:0:1}" = H ] || hidden+="${hidden:+$'\n'}${paths[$i]}"
+  done
   GOT="$hidden"
+}
+
+# ph_look_blob <oid> <file>: copy the blob to <file>; non-zero if it can't be read or what arrived isn't that blob
+ph_look_blob() {
+  git cat-file blob "$1" > "$2" 2>"$PH_TMP/err" && ph_look_oid git hash-object --stdin < "$2" && [ "$GOT" = "$1" ]
+}
+
+# ph_cli_checkout: ph_main_checkout for the lead scripts, with every read checked → PH_ROOT, PH_COMMON, MAIN, REMOTE
+ph_cli_checkout() {
+  WHY="run this in the lead's main checkout of a ph-orch repo, on its main branch"
+  ph_look git rev-parse --show-toplevel && [[ "$GOT" == /* ]] && cd "$GOT" || return 1
+  PH_ROOT="$GOT"
+  ph_look git rev-parse --path-format=absolute --git-common-dir && [[ "$GOT" == /* ]] || return 1
+  PH_COMMON="$GOT"
+  ph_look git rev-parse --path-format=absolute --git-dir && [ "$GOT" = "$PH_COMMON" ] && [ -f .ph-orch.json ] || return 1
+  cat .ph-orch.json > "$PH_TMP/config" && _ph_cli_config_valid || { WHY="can't read a valid .ph-orch.json"; return 1; }
+  ph_cli_cfg MAIN_BRANCH main || return 1; MAIN="$GOT"
+  ph_cli_cfg REMOTE origin || return 1; REMOTE="$GOT"
+  WHY="run this on $MAIN, in the lead's main checkout"
+  ph_look git symbolic-ref -q HEAD && [ "$GOT" = "refs/heads/$MAIN" ]
+}
+_ph_cli_config_valid() { ph_look jq -es 'length == 1 and (.[0] | type == "object")' "$PH_TMP/config"; }
+
+# ph_cli_tracking <branch>: may git write its remote-tracking ref? 1 and WHY if that is symbolic, as git would write
+# through it to another ref, or if it can't be inspected
+ph_cli_tracking() {
+  local ref="refs/remotes/$REMOTE/$1"
+  git symbolic-ref -q "$ref" >/dev/null 2>&1
+  case $? in
+    1) return 0 ;;
+    0) WHY="$ref is a symbolic ref, so updating it would change another ref; remove it first" ;;
+    *) WHY="can't inspect $ref" ;;
+  esac
+  return 1
+}
+
+# ph_cli_live <branch> → GOT, its tip on the remote right now; or 1 and WHY
+ph_cli_live() {
+  local ref="refs/heads/$1"
+  WHY="can't read $1 on $REMOTE"
+  ph_look git ls-remote "$REMOTE" "$ref" || { WHY+=": $(ph_said "$PH_TMP/err")"; return 1; }
+  [[ "$GOT" != *$'\n'* && "$GOT" == *$'\t'"$ref" ]] && ph_is_oid "${GOT%%$'\t'*}" || return 1
+  GOT="${GOT%%$'\t'*}"
+}
+
+# ph_cli_fetch <branch> → GOT, its live tip, with the commit available here; or 1 and WHY. The answer never comes from
+# the tracking ref, which another process may move. Call ph_cli_tracking first.
+ph_cli_fetch() {
+  local tip
+  ph_cli_live "$1" || return 1
+  tip="$GOT"
+  WHY="can't fetch $1"
+  ph_look git fetch -q --no-tags --refmap= "$REMOTE" "+refs/heads/$1:refs/remotes/$REMOTE/$1" &&
+    ph_look_oid git rev-parse -q --verify "$tip^{commit}" && [ "$GOT" = "$tip" ] || { WHY+=": $(ph_said "$PH_TMP/err")"; return 1; }
 }
 
 # ph_cli_config <commit>: read .ph-orch.json as committed there. 1 and WHY if that fails, or if its main branch or
 # remote aren't the MAIN and REMOTE in use. ph_cli_cfg then reads from it.
 ph_cli_config() {
   WHY="can't read a valid .ph-orch.json at $1"
-  git cat-file blob "$1:.ph-orch.json" > "$PH_TMP/config" 2>"$PH_TMP/err" &&
-    ph_look jq -es 'length == 1 and (.[0] | type == "object")' "$PH_TMP/config" || return 1
+  ph_look_oid git rev-parse -q --verify "$1:.ph-orch.json" && ph_look_blob "$GOT" "$PH_TMP/config" && _ph_cli_config_valid || return 1
   ph_cli_cfg MAIN_BRANCH main && [ "$GOT" = "$MAIN" ] || { WHY="MAIN_BRANCH here is '$MAIN', but not in the committed .ph-orch.json"; return 1; }
   ph_cli_cfg REMOTE origin && [ "$GOT" = "$REMOTE" ] || { WHY="REMOTE here is '$REMOTE', but not in the committed .ph-orch.json"; return 1; }
 }
-# ph_cli_cfg <KEY> [default] → GOT; 1 and WHY if it can't be read or isn't a string
+# ph_cli_cfg <KEY> [default] → GOT, from the config read last; 1 and WHY if it can't be read or isn't a string
 ph_cli_cfg() {
-  WHY="$1 in the committed .ph-orch.json can't be read as a string"
+  WHY="$1 in .ph-orch.json can't be read as a string"
   ph_look jq -r --arg k "$1" '.[$k] | if . == null then "" elif type == "string" then . else error("not a string") end' "$PH_TMP/config" || return 1
   GOT="${GOT:-${2:-}}"
 }

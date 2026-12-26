@@ -6,7 +6,7 @@
 set -u
 KIT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-PARTS="ledger ledger-fail archive cleanup outcomes verify races report fault-set fault-archive fault-gate fault-cleanup-1 fault-cleanup-2 fault-cleanup-3"; PART="${1:-}"; export FAULT_STEP="${FAULT_STEP:-4}"
+PARTS="ledger ledger-fail archive cleanup refs outcomes verify races report fault-set fault-archive fault-gate fault-base fault-cleanup-1 fault-cleanup-2 fault-cleanup-3"; PART="${1:-}"; export FAULT_STEP="${FAULT_STEP:-4}"
 [ "$PART" != full ] || { FAULT_STEP=1; PART=""; }
 if [ -z "$PART" ]; then
   n=0; for p in $PARTS; do [ $((n += 1)) -le 8 ] || wait -n; bash "$0" "$p" > "$T/$p.log" 2>&1 & done; wait
@@ -32,11 +32,14 @@ run() { local s="$1"; shift; O="$("$KIT/scripts/$s" "$@" 2>"$T/stderr")"; RC=$?;
 is() { [ "$RC" = "$1" ] && jq -es "length == 1 and (.[0] | $2)" >/dev/null 2>&1 <<< "$O"; }   # is <exit code> <jq test on the one JSON object>
 
 # A git that first runs $FAKE/on-git with the same arguments, for changes between two of the script's own git calls.
-# If on-git exits 97, the call fails without output.
+# If on-git exits 97, the call fails without output. 98: it works, but then fails. 96: it succeeds, but its output goes
+# through $FAKE/cut.
 REALGIT="$(command -v git)"; mkdir -p "$T/gitbin"; export REALGIT
 cat > "$T/gitbin/git" <<'EOG'
 #!/bin/sh
-if [ -x "$FAKE/on-git" ]; then PATH="${PATH#*:}" "$FAKE/on-git" "$@" >/dev/null 2>&1; [ $? -ne 97 ] || exit 128; fi
+if [ -x "$FAKE/on-git" ]; then PATH="${PATH#*:}" "$FAKE/on-git" "$@" >/dev/null 2>&1
+  case $? in 96) "$REALGIT" "$@" | "$FAKE/cut"; exit 0 ;; 97) exit 128 ;; 98) "$REALGIT" "$@"; exit 2 ;; esac
+fi
 exec "$REALGIT" "$@"
 EOG
 chmod +x "$T/gitbin/git"
@@ -56,21 +59,46 @@ exit 2
 EOG
 chmod +x "$T/faultbin/git"; for p in jq gh awk sort; do ln -s git "$T/faultbin/$p"; done
 faulty() { local -x FAULT_AT="$1" FAULT_MODE="$2" PATH="$T/faultbin:$PATH"; shift 2; rm -f "$FAULT/calls"; "$@"; }
+# The same for jq: on-jq exits 97 to make a call fail.
+cat > "$T/gitbin/jq" <<'EOG'
+#!/bin/sh
+PATH="${PATH#*:}"
+if [ -x "$FAKE/on-jq" ]; then "$FAKE/on-jq" "$@" >/dev/null 2>&1; [ $? -ne 97 ] || exit 127; fi
+exec jq "$@"
+EOG
+chmod +x "$T/gitbin/jq"
+# Everything a script could have written: all refs on both sides, what is checked out where, and the files themselves.
+remote_refs() { git -C "$T/origin.git" for-each-ref --format='%(refname) %(objectname)'; }
+world() {
+  remote_refs; git for-each-ref --format='%(refname) %(objectname) %(symref)'; git symbolic-ref HEAD; git status --porcelain
+  git worktree list --porcelain; cat "$L" "$A" "$T/w1/a" "$T/w1/b" 2>/dev/null; ls "$TMPDIR" .git/*.pending 2>/dev/null
+}
 one_json() { jq -es 'length == 1 and (.[0].outcome | type == "string")' >/dev/null 2>&1 <<< "$O"; }
 snapshot() { rm -rf "$T/snap"; mkdir "$T/snap"; for p in repo origin.git fake w1 w2; do [ ! -e "$T/$p" ] || cp -a "$T/$p" "$T/snap/"; done; }
 restore()  { cd "$T" || exit 1; for p in repo origin.git fake w1 w2; do rm -rf "${T:?}/$p"; [ ! -e "$T/snap/$p" ] || cp -a "$T/snap/$p" "$T/"; done; cd "$R" || exit 1; }
-# sweep <name> <share> <of> <command> <check>: fail each call (or each FAULT_STEP-th) both ways, and <check> each time.
+# sweep <name> <share> <of> <command> <first write> <check>: fail each call both ways, or only the first write and each
+# FAULT_STEP-th call. A fault before the first call matching <first write> must stop the command with nothing changed
+# anywhere. From that call on, <check> decides. With <first write> "none", the command must stop even without a fault.
+# SCRATCH calls only tidy the scratch worktree and have a fallback, so <check> decides there too.
+SCRATCH='^git worktree remove --force .*/tree$'
+stopped() { one_json && [ "$RC" != 0 ] && ! jq -e '.merged == true or .pushed == true' >/dev/null <<< "$O" && [ "$(world)" = "$start" ]; }
 sweep() {
-  local name="$1" share="$2" of="$3" cmd="$4" chk="$5" n mode total broken="" cases=0
-  snapshot; faulty 0 early $cmd; total="$(wc -l < "$FAULT/calls")"
-  [ "$total" -gt 10 ] || broken="only $total calls seen"
-  for ((n = share; n <= total; n += of * FAULT_STEP)); do
+  local name="$1" share="$2" of="$3" cmd="$4" write="$5" chk="$6" n mode total first call start broken="" early=0 late=0
+  snapshot; start="$(world)"; faulty 0 early $cmd; total="$(wc -l < "$FAULT/calls")"
+  if [ "$write" = none ]; then first=$((total + 1)); stopped || broken="not stopped without a fault: $O"
+  else
+    first="$(grep -nE "$write" "$FAULT/calls" | head -n 1 | cut -d: -f1)"
+    [ "$RC" = 0 ] && [ "${first:-0}" -gt 10 ] || broken="no clean run to compare with (first write at call '$first'): $O"
+  fi
+  for ((n = 1; n <= total; n++)); do
+    [ $((n % (of * FAULT_STEP))) = $((share % (of * FAULT_STEP))) ] || [ "$share $n" = "1 $first" ] || continue
     for mode in early late; do
-      restore; faulty "$n" "$mode" $cmd; cases=$((cases + 1))
-      $chk || broken+="${broken:+; }$mode failure of call $n ($(sed -n "${n}p" "$FAULT/calls")): rc=$RC ${O:0:600}"
+      restore; faulty "$n" "$mode" $cmd; call="$(sed -n "${n}p" "$FAULT/calls")"
+      if [ "$n" -lt "$first" ] && [[ ! "$call" =~ $SCRATCH ]]; then early=$((early + 1)); stopped
+      else late=$((late + 1)); $chk; fi || broken+="${broken:+; }$mode failure of call $n of $total, first write $first ($call): rc=$RC ${O:0:600}"
     done
   done
-  check "$name ($cases cases)" "${broken:0:3000}" [ -z "$broken" ]
+  check "$name ($early cases before the first write, $late from there on)" "${broken:0:3000}" [ -z "$broken" ]
 }
 
 # --- orch-ledger ------------------------------------------------------------------
@@ -276,6 +304,21 @@ check "ledger: an uncommitted LEDGER setting is ignored" "$RC $O" [ "$RC $(git s
 git commit -qam cfg; git push -q; refused "ledger: a LEDGER outside the docs folder refused" set 0001 --log hold
 jq '.LEDGER="docs/../src/notes.py"' .ph-orch.json > .p && mv .p .ph-orch.json; git commit -qam cfg; git push -q; refused "ledger: a LEDGER that climbs out of it refused" set 0001 --log hold
 
+# Reads that fail only at the end, or only once, stop it before anything is written.
+halts() { [ "$RC" != 0 ] && [ "$(world)" = "$start" ]; }
+branch_read='case "$*" in "branch --show-current"|"symbolic-ref -q HEAD") exit 98 ;; esac'
+ledger_repo; start="$(world)"; hook on-git "$branch_read"; racy run orch-ledger set 0001 --log x; check "ledger: a branch name from a failed command doesn't count" "$RC $O" halts
+for key in MAIN_BRANCH REMOTE; do
+  hook on-jq "case \"\$*\" in *'--arg k $key '*) [ -e '$FAKE/asked' ] || { touch '$FAKE/asked'; exit 97; } ;; esac"
+  racy run orch-ledger set 0001 --log x; check "ledger: $key that can't be read isn't replaced by the default" "$RC $O" halts; rm -f "$FAKE/on-jq" "$FAKE/asked"
+done
+# A read that is cut short but succeeds: the blob's id gives it away.
+ledger_repo; run orch-ledger archive; run orch-ledger set 0014 --gbrain x; start="$(world)"; id="$(git rev-parse "HEAD:$A")"
+hook cut "sed '\$d'"; hook on-git "case \"\$*\" in 'cat-file blob $id') exit 96 ;; esac"
+racy run orch-ledger archive; check "archive: an archive that is cut short on reading isn't published" "$RC $O" halts
+id="$(git rev-parse "HEAD:$L")"; hook on-git "case \"\$*\" in 'cat-file blob $id') exit 96 ;; esac"
+racy run orch-ledger set 0001 --log x; check "ledger: nor is a ledger" "$RC $O" halts
+
 # The remote is rolled back just before the push: the withdrawn commit stays withdrawn.
 ledger_repo; old="$(git rev-parse HEAD)"; echo y > src/app.js; git commit -qam withdrawn; git push -q
 hook on-git "case \"\$*\" in *push*) \$REALGIT -C '$T/origin.git' update-ref refs/heads/main $old ;; esac"
@@ -450,6 +493,12 @@ for flag in assume-unchanged skip-worktree; do
   racy merge; kept "cleanup: $flag edits keep the worktree when they can't be listed" "inspected"
   check "cleanup: and the $flag edit is intact" "" [ "$(cat "$T/w1/b" 2>/dev/null)" = x ]
 done
+for flag in assume-unchanged skip-worktree; do
+  merge_repo; echo x > "$T/w1/b"; git -C "$T/w1" update-index "--$flag" b; hook cut 'head -c 2'; hook on-git 'case "$*" in *"ls-files -v"*) exit 96 ;; esac'
+  racy merge; kept "cleanup: $flag edits keep the worktree when their listing is cut short" "inspected"
+done
+merge_repo; echo x > "$T/w1/b"; git -C "$T/w1" update-index --assume-unchanged b; hook cut 'head -n 3'; hook on-git 'case "$*" in *"ls-files -v"*) exit 96 ;; esac'
+racy merge; kept "cleanup: also when it is cut between records" "inspected"
 merge_repo; git branch keep main; git symbolic-ref "refs/heads/$BR-r9" refs/heads/keep; merge
 check "cleanup: a symbolic ref is kept, and so is its target" "$O" is 0 "[.kept[].path] == [\"refs/heads/$BR-r9\"] and (.kept[0].reason | test(\"symbolic\"))"
 check "cleanup: and the target branch still exists" "$(git branch)" git show-ref -q --verify refs/heads/keep
@@ -486,6 +535,32 @@ check "cleanup: a remote branch pushed to after the merge is kept" "$O" is 0 "[.
 check "cleanup: and still exists" "" [ -n "$(git ls-remote origin "refs/heads/$BR")" ]
 merge_repo; echo '{"isCrossRepository":true}' > "$FAKE/over"; merge
 check "cleanup: a fork's PR cleans nothing" "$O" is 0 '.removed == [] and (.kept | length == 1)'
+
+fi
+
+if part refs; then
+# Refs that aren't the script's business: a symbolic tracking ref, which git would write through, and local tags.
+untouched() { is 2 '.outcome == "refused" and (.error | test("symbolic"))' && [ "$(world)" = "$start" ]; }
+alias_ref() { # <branch>: its tracking ref becomes an alias of keep, the only branch with an unpublished commit
+  git branch keep "$(git commit-tree -p main -m private 'main^{tree}')"; git symbolic-ref "refs/remotes/origin/$1" refs/heads/keep; start="$(world)"
+}
+merge_repo; alias_ref "$BR"; merge; check "refs: merge refused with a symbolic tracking ref for the PR branch" "$RC $O" untouched
+merge_repo; alias_ref main; merge; check "refs: and for main" "$RC $O" untouched
+merge_repo orch/0001-t1-x; git push -q origin main:refs/heads/orch/0001-int; echo orch/0001-int > "$FAKE/base"; alias_ref orch/0001-int
+merge --base orch/0001-int --verify true; check "refs: and for an integration base" "$RC $O" untouched
+merge_repo; git remote set-head origin main; merge; check "refs: origin/HEAD is symbolic and fine" "$RC $O" is 0 '.outcome == "merged" and .kept == []'
+ledger_repo; alias_ref main; run orch-ledger set 0001 --log x; check "refs: ledger update refused with a symbolic tracking ref" "$RC $O" untouched
+ledger_repo; alias_ref main; run orch-ledger set 0404 --log x; check "refs: also when the update would be refused anyway" "$RC $O" untouched
+
+tagged() { git config push.followTags true; git tag -a local-release -m local; }
+only_moved() { [ "$(remote_refs | cut -d' ' -f1 | tr '\n' ' ')" = "$1" ]; }   # the refs left on the remote
+ledger_repo; tagged; run orch-ledger set 0001 --log x; check "refs: a ledger push takes no tags along" "$RC $(remote_refs)" only_moved "refs/heads/main "
+run orch-ledger archive; check "refs: nor does an archive" "$RC $(remote_refs)" only_moved "refs/heads/main "
+merge_repo; tagged; merge; check "refs: nor does deleting the branch" "$RC $(remote_refs)" only_moved "refs/heads/main "
+ledger_repo; old="$(git rev-parse HEAD)"; echo y > src/app.js; git commit -qam withdrawn; git push -q; tagged
+hook on-git "case \"\$*\" in push*) \$REALGIT -C '$T/origin.git' update-ref refs/heads/main $old ;; esac"
+racy run orch-ledger set 0001 --log x
+check "refs: a rejected push leaves every remote ref alone" "$RC $O $(remote_refs)" [ "$(jq -r .pushed <<< "$O") $(remote_refs)" = "false refs/heads/main $old" ]
 
 fi
 
@@ -588,6 +663,11 @@ hook on-checks "$second cd '$T/w9' && jq '.VERIFY_CMD=\"exit 9\" | .REQUIRED_CHE
 merge; outcome "race: a base that changes during the final gate is checked again" 2 checks-missing '.missing == ["safety"]'
 merge_repo; git clone -q "$T/origin.git" "$T/w9"; hook on-view "$second cd '$T/w9' && echo four > b && git commit -qam four && git push -q; rm -f '$FAKE/on-view'"
 merge; check "race: a base that moves during the final PR read is verified again" "$RC $O" is 0 ".evidence.verified[1].commit == \"$(git -C "$T/w9" rev-parse HEAD)\""
+# the same change, while another process keeps putting the shared tracking ref back
+merge_repo; old="$(git rev-parse HEAD)"; git clone -q "$T/origin.git" "$T/w9"
+hook on-checks "$second cd '$T/w9' && jq '.VERIFY_CMD=\"exit 9\" | .REQUIRED_CHECKS=[\"safety\"]' .ph-orch.json > .p && mv .p .ph-orch.json && git commit -qam strict && git push -q"
+hook on-git "case \"\$*\" in rev-parse*) \$REALGIT -C '$R' update-ref refs/remotes/origin/main $old ;; esac"
+racy merge; outcome "race: a tracking ref that lies doesn't hide a changed base" 2 checks-missing '.missing == ["safety"]'
 merge_repo; hook on-view "$second echo '{\"mergeStateStatus\":\"UNSTABLE\"}' > '$FAKE/over'"; merge
 outcome "race: a PR that turns unstable at the final read isn't merged" 2 checks-pending '.reason | test("UNSTABLE")'
 merge_repo; hook on-view "$second [ ! -e '$TMPDIR'/*/tree ] && touch '$FAKE/torn-down'; rm '$FAKE/on-view'"; merge
@@ -626,6 +706,14 @@ outcome "report: a huge output line is cut to size" 2 verify-failed '.output | l
 merge_repo; policy --arg v "mv \"\$PWD\" '$T/w8'; exit 1" '.VERIFY_CMD=$v'; merge; outcome "report: a scratch folder that vanished leaves no registration" 2 verify-failed .step
 merge_repo; policy --arg v "rm -rf '$TMPDIR'/*; exit 1" '.VERIFY_CMD=$v'; merge
 check "report: losing the temp folder still reports the outcome" "$RC $O" [ "$RC $(jq -r .outcome <<< "$O") $(git worktree list | wc -l)" = "2 verify-failed 2" ]
+# jq stops working once the merge or the push is done
+merge_repo; hook on-merge "touch '$FAKE/nojq'"; hook on-jq '[ ! -e "$FAKE/nojq" ] || exit 97'; racy merge; rm "$FAKE/on-jq"
+check "report: without jq the merge state is still told" "$RC $O" is 1 '.outcome == "error" and .merged == "unknown"'
+merge_repo; hook on-jq 'case "$*" in *.evidence.mergeCommit*) touch "$FAKE/nojq" ;; esac; [ ! -e "$FAKE/nojq" ] || exit 97'; racy merge; rm "$FAKE/on-jq"
+check "report: and so is the merge commit" "$RC $O" is "$RC" ".merged == true and .evidence.mergeCommit == \"$(cat "$FAKE/merged")\""
+ledger_repo; rm -f "$FAKE/nojq"; printf '#!/bin/sh\ntouch "$FAKE/nojq"\n' > .git/hooks/pre-push; chmod +x .git/hooks/pre-push
+hook on-jq '[ ! -e "$FAKE/nojq" ] || exit 97'; racy run orch-ledger set 0001 --waiting ci; rm -f "$FAKE/on-jq" "$FAKE/nojq"
+check "report: without jq the pushed commit is still told" "$RC $O" is 0 ".pushed == true and .commit == \"$(git -C "$T/origin.git" rev-parse main)\""
 merge_repo; policy --arg v "touch '$FAKE/running'; sleep 30; touch '$FAKE/finished'" '.VERIFY_CMD=$v'
 "$KIT/scripts/orch-merge" 1 --sha "$SHA" > "$T/o1" 2>/dev/null & p1=$!
 for _ in $(seq 200); do [ -e "$FAKE/running" ] && break; sleep 0.05; done
@@ -634,50 +722,55 @@ check "report: TERM during verify reports at once" "$RC $O" is 1 '.outcome == "e
 check "report: and stops the command and the scratch worktree" "" eval '[ $((SECONDS - t0)) -lt 10 ] && no_scratch && ! pgrep -f "touch .$FAKE/running" >/dev/null'
 
 merge_repo; run orch-merge 1 --sha "${SHA:0:12}"; check "args: a short SHA is an error" "$RC $O" is 1 '.outcome == "error"'
-merge --verify ""; check "args: an empty --verify is an error" "$RC $O" is 1 '.outcome == "error"'
+merge --verify ""; check "args: an empty --verify is refused" "$RC $O" is 2 '.outcome == "refused"'
+merge --verify $' \t'; check "args: a blank --verify is refused" "$RC $O" is 2 '.outcome == "refused"'
+merge_repo; policy '.VERIFY_CMD="  "'; merge; check "args: a blank VERIFY_CMD is refused" "$RC $O" is 2 '.outcome == "refused" and .merged == false'
 run orch-merge https://y/pull/1 --sha "$SHA"; check "args: a PR of another repo is refused" "$RC $O" is 2 '.outcome == "refused"'
 echo d > docs/d.md; git add -A; git commit -qm docs; merge
 check "args: refused while main has unpushed commits" "$RC $O" is 2 '.error | test("unpushed")'
-cd "$T/w1" || exit 1; merge; check "args: refused in a linked worktree" "$RC $O" is 2 '.outcome == "refused"'
+merge_repo; cd "$T/w1" || exit 1; merge; check "args: refused in a linked worktree" "$RC $O" is 2 '.outcome == "refused"'
 
 fi
 
-# --- every inspection may fail ------------------------------------------------------
-# Whatever single call fails, the ledger is either untouched or exactly what a clean run writes, and the report says so.
-published() { git -C "$T/origin.git" rev-parse main~0:"$L" "main:$A" 2>/dev/null; git -C "$T/origin.git" rev-list --count main; }
-ledger_sound() {
-  local now; now="$(published)"
+# --- every call may fail ------------------------------------------------------------
+# From the push on, the remote is either untouched or exactly what a clean run leaves, and the report says which.
+content() { git -C "$T/origin.git" rev-parse "main:$L" "main:$A" 2>/dev/null; git -C "$T/origin.git" rev-list --count main; }
+ledger_told() {
+  local now tip; now="$(content)"; tip="$(git -C "$T/origin.git" rev-parse main)"
   one_json || return 1
   case "$now" in
-    "$before") ! jq -e '.outcome == "updated" or .outcome == "archived" or .pushed == true' >/dev/null <<< "$O" ;;
-    "$after") ! jq -e '.pushed == false or (.error // "" | test("nothing was changed"))' >/dev/null <<< "$O" ;;
+    "$before") [ "$RC" != 0 ] && jq -e '.pushed == false or .pushed == "unknown"' >/dev/null <<< "$O" ;;
+    "$after") jq -e --arg c "$tip" '.commit == $c and (.outcome == "updated" or .outcome == "archived" or .pushed == true or .pushed == "unknown")
+        and .pushed != false and (.error // "" | test("nothing was changed") | not)' >/dev/null <<< "$O" ;;
     *) return 1 ;;
   esac
 }
 if part fault-set; then
   ledger_repo; set_one() { run orch-ledger set 0003 --status closed --gbrain none --log done; }
-  before="$(published)"; snapshot; set_one; after="$(published)"; restore
-  sweep "fault: orch-ledger set never half-publishes or misreports" 1 1 set_one ledger_sound
+  before="$(content)"; snapshot; set_one; after="$(content)"; restore
+  sweep "fault: orch-ledger set writes nothing or reports what landed" 1 1 set_one '^git push ' ledger_told
 fi
 if part fault-archive; then
   ledger_repo; run orch-ledger archive; run orch-ledger set 0014 --gbrain x; do_archive() { run orch-ledger archive; }
-  before="$(published)"; snapshot; do_archive; after="$(published)"; restore
-  sweep "fault: orch-ledger archive never half-publishes or misreports" 1 1 do_archive ledger_sound
+  before="$(content)"; snapshot; do_archive; after="$(content)"; restore
+  sweep "fault: orch-ledger archive writes nothing or reports what landed" 1 1 do_archive '^git push ' ledger_told
 fi
 
-# Whatever single call fails, a PR that lacks proof isn't merged.
+# A PR that lacks proof: no single fault gets it merged, or anything else changed.
 if part fault-gate; then
   merge_repo; jq -c ". + [$SKIPPED]" <<< "$PASS_CI" > "$FAKE/checks"
-  never_merged() { one_json && ! grep -q '^pr merge' "$FAKE/calls" 2>/dev/null && ! jq -e '.outcome == "merged"' >/dev/null <<< "$O"; }
-  sweep "fault: orch-merge never merges without the proof" 1 1 merge never_merged
+  no_merge() { one_json && [ "$RC" != 0 ] && [ ! -e "$FAKE/merged" ] && jq -e '.merged == false' >/dev/null <<< "$O"; }
+  sweep "fault: orch-merge never merges without the proof" 1 1 merge none no_merge
 fi
 
-# Whatever single call fails, unmerged and hidden work survives and is reported, and only a verified candidate merges.
-work_survives() {
-  one_json && [ "$(cat "$T/w1/b" 2>/dev/null)" = hidden ] && [ "$(git rev-parse -q --verify "refs/heads/$BR-r2")" = "$later" ] &&
+# From the merge on, the report says whether it landed, and unmerged and hidden work survives and is reported.
+merge_told() {
+  local landed=false; [ ! -e "$FAKE/merged" ] || landed=true
+  one_json && jq -e --argjson l "$landed" '.merged == $l or .merged == "unknown"' >/dev/null <<< "$O" &&
+    [ "$(cat "$T/w1/b" 2>/dev/null)" = hidden ] && [ "$(git rev-parse -q --verify "refs/heads/$BR-r2")" = "$later" ] &&
     git show-ref -q --verify refs/heads/keep && [ ! -e "$FAKE/unverified" ] && [ -z "$(ls -A "$TMPDIR")" ] &&
     jq -e --arg w "$T/w1" --arg b "refs/heads/$BR-r2" '.outcome != "merged" or .warning or (.error // "" | test("could not be built")) or any(.kept[]; .reason | test("^can.t (list|find) the worktree")) or
-      ([.kept[].path] | (index($w) != null and (index($b) != null or index("refs/heads/orch/0001-x") != null)))' >/dev/null <<< "$O"
+      ([.kept[].path] | (index($w) != null and (index($b) != null or index("refs/heads/'"$BR"'") != null)))' >/dev/null <<< "$O"
 }
 for i in 1 2 3; do
   if part "fault-cleanup-$i"; then
@@ -685,9 +778,17 @@ for i in 1 2 3; do
     later="$(git commit-tree -p "$SHA" -m later "$SHA^{tree}")"; git branch "$BR-r2" "$later"
     git branch keep main; git symbolic-ref "refs/heads/$BR-r9" refs/heads/keep
     hook on-merge '[ -s "$FAKE/verified" ] || touch "$FAKE/unverified"'
-    sweep "fault: orch-merge keeps and reports unmerged work, $i/3" "$i" 3 merge work_survives
+    sweep "fault: orch-merge writes nothing or reports what landed, $i/3" "$i" 3 merge '^gh pr merge ' merge_told
   fi
 done
+if part fault-base; then   # the same with an integration base
+  merge_repo orch/0001-t1-x; git push -q origin main:refs/heads/orch/0001-int; echo orch/0001-int > "$FAKE/base"; : > "$FAKE/checks"
+  echo hidden > "$T/w1/b"; git -C "$T/w1" update-index --skip-worktree b
+  later="$(git commit-tree -p "$SHA" -m later "$SHA^{tree}")"; git branch "$BR-r2" "$later"; git branch keep main
+  hook on-merge '[ -s "$FAKE/verified" ] || touch "$FAKE/unverified"'
+  git fetch -q; merge_shard() { merge --base orch/0001-int --verify "echo t >> '$FAKE/verified'"; }
+  sweep "fault: orch-merge into an integration base, the same" 1 2 merge_shard '^gh pr merge ' merge_told
+fi
 
 echo "TOTAL $pass $fail"
 [ "$fail" -eq 0 ]

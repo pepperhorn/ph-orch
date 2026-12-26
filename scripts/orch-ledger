@@ -22,6 +22,7 @@ fail() {
   ph_cli_report error 1 --arg e "${1:0:4000}" --arg c "$COMMIT" --arg p "$PUSHED" \
     '{outcome:"error",error:$e} + (if $p == "" then {} else {commit:$c,pushed:(if $p == "unknown" then $p else $p == "true" end)} end)'
 }
+cli_known() { if [ -n "$PUSHED" ]; then printf ',"commit":"%s","pushed":%s' "$COMMIT" "${PUSHED/unknown/\"unknown\"}"; fi; }
 refuse() { ph_cli_report refused 2 --arg e "${1:0:4000}" '{outcome:"refused",error:$e}'; }
 
 clean() { local s="${1//[$'\t\r\n']/ }"; s="${s#"${s%%[![:space:]]*}"}"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
@@ -98,11 +99,7 @@ find_log() {
 }
 
 # --- git
-fetch_tip() {
-  ph_look git fetch -q "$REMOTE" "+refs/heads/$MAIN:refs/remotes/$REMOTE/$MAIN" &&
-    ph_look_oid git rev-parse -q --verify "refs/remotes/$REMOTE/$MAIN^{commit}" || return 1
-  TIP="$GOT"
-}
+fetch_tip() { ph_cli_tracking "$MAIN" && ph_cli_fetch "$MAIN" && TIP="$GOT"; }
 
 # at_tip <path> <file>: copy the committed file to <file>, and set MODE. 1 and WHY if it can't be read, or if it is
 # proven absent, with MODE empty.
@@ -113,7 +110,7 @@ at_tip() {
   if [ -z "$GOT" ]; then MODE=""; WHY="no committed $1"; return 1; fi
   read -r MODE type oid _ <<< "$GOT"
   [[ "$GOT" != *$'\n'* && "$type $MODE" == "blob 100"* ]] && ph_is_oid "$oid" || { MODE=unread; WHY="$1 isn't a regular file at the fetched tip"; return 1; }
-  git cat-file blob "$oid" > "$2" 2>"$PH_TMP/err" || { MODE=unread; return 1; }
+  ph_look_blob "$oid" "$2" || { MODE=unread; return 1; }
 }
 
 # unedited <path>: is the checkout's copy exactly the fetched tip's, with nothing hidden from git? If not, 1 and WHY
@@ -132,9 +129,7 @@ unedited() {
 enter() {
   local docs path files pending
   PH_STEP="checking the repo"
-  ph_main_checkout || refuse "run this in the lead's main checkout of a ph-orch repo, on its main branch"
-  cd "$PH_ROOT" || fail "can't enter $PH_ROOT"
-  MAIN="$(ph_cfg MAIN_BRANCH main)"; REMOTE="$(ph_cfg REMOTE origin)"
+  ph_cli_checkout || refuse "$WHY"
   TODAY="$(date +%F)" && [[ "$TODAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || fail "can't read the date"
   command -v flock >/dev/null 2>&1 || fail "flock is not installed"
   PENDING="$PH_COMMON/ph-orch-ledger.pending"
@@ -142,7 +137,8 @@ enter() {
   flock -w "${PH_ORCH_LOCK_WAIT:-60}" 9 || refuse "another orch-ledger run holds the lock"
   git() { command git "$@" 9>&-; }   # git's background maintenance would keep the lock
 
-  fetch_tip || fail "can't fetch $MAIN: $(ph_said "$PH_TMP/err")"
+  ph_cli_tracking "$MAIN" || refuse "$WHY"
+  fetch_tip || fail "$WHY"
   if [ -e "$PENDING" ]; then   # an earlier run couldn't tell whether its push landed
     ph_look_oid cat "$PENDING" || fail "can't read $PENDING; check the ledger, then remove that file"
     pending="$GOT"
@@ -208,7 +204,7 @@ publish() {
   echo "$COMMIT" > "$PENDING" || fail "can't record the push in $PENDING"
   PH_STEP="pushing $COMMIT"; PUSHED=unknown
   # the lease: the remote must still be at TIP, so a rollback there isn't undone
-  if ! git push -q --force-with-lease="$ref:$TIP" "$REMOTE" "$COMMIT:$ref" >"$PH_TMP/push" 2>&1; then
+  if ! git push -q --no-follow-tags --force-with-lease="$ref:$TIP" "$REMOTE" "$COMMIT:$ref" >"$PH_TMP/push" 2>&1; then
     # a lost connection can hide a push that landed
     fetch_tip || fail "the push failed and $REMOTE can't be read back, so it may have landed. Check for $COMMIT on $REMOTE/$MAIN before repeating this: $(ph_said "$PH_TMP/push")"
     git merge-base --is-ancestor "$COMMIT" "$TIP" 2>/dev/null
