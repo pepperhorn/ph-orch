@@ -103,7 +103,7 @@ Use `t3_thread_launch` (a top-level conversation) **only when the human explicit
 ```bash
 orch-ledger set <K> --status dispatched --waiting "child <clientRequestId>" --log "<taskId>, thread <childThreadId>, <model id>, <vendor>; worktree <path>, started on <t3/… branch>"
 ```
-Fix rounds need the thread id, and cleanup needs the path and branch, for reviewers too. If the delegate result doesn't give them, `t3_worktree_list` with the child's `threadId` does, in its `current` entry. Run the end-of-turn audit (H), then **end the turn.** Don't poll, because the completion notification wakes you.
+Fix rounds need the thread id, and cleanup needs the path and branch, for reviewers too. If the delegate result doesn't give them, `t3_worktree_list` with the child's `threadId` may, under `current`, but it can omit a detached worktree. If neither does, log `worktree unknown`, keep it and report it. Run the end-of-turn audit (H), then **end the turn.** Don't poll, because the completion notification wakes you.
 
 **A `QUESTION` line** from a running child doesn't stop it: it is already working on its default. Reply with `t3_thread_send` to its `childThreadId` only when the default is wrong. The message queues until its turn ends. Take it to the human only if it is theirs to decide. If siblings need the answer, add it to the bulletin (`LEAD.md` §Ledger rules).
 
@@ -228,10 +228,12 @@ Never do a quick fix yourself in the main checkout, however small.
 ## Safe removal
 The one way to remove a review or spec worktree, or a leftover (`orch-sweep` §5). Identify a worktree by the path and branch the ledger log records, or by its own `orch/` or `spec/` branch, never by SHA. `SAFE` is the commit that must already contain the work; work on `$REMOTE/$MAIN` is safe too.
 ```bash
-safe_remove() ( # <worktree path, or ""> <SAFE> <branch>…
+safe_remove() ( # <worktree path, or ""> <SAFE> <branch>…, or "" <SAFE> $REMOTE/<branch>
   p=$1 safe=$2 names=(); shift 2
   keep() { echo "kept $1: $2"; }; stop() { keep "$p" "$1"; exit 1; }
   held() { git merge-base --is-ancestor "$1" "$safe" || git merge-base --is-ancestor "$1" "$REMOTE/$MAIN"; } 2>/dev/null
+  used() { { git worktree list --porcelain || echo "$1"; cat "$(git rev-parse --git-common-dir)"/{,worktrees/*/}{rebase-*/head-name,BISECT_START}; } 2>/dev/null |
+    grep -qxF -e "$1" -e "refs/heads/$1" -e "branch refs/heads/$1"; }
   if [ -n "$p" ]; then
     [ "$(git -C "$p" rev-parse --show-toplevel)" = "$(realpath "$p")" ] && head=$(git -C "$p" rev-parse --verify HEAD) &&
       log=$(git -C "$p" reflog --format=%gs HEAD && git -C "$p" branch --show-current) && flags=$(git -C "$p" ls-files -v) &&
@@ -249,12 +251,19 @@ safe_remove() ( # <worktree path, or ""> <SAFE> <branch>…
     echo "removed $p"
   else names=("$@"); fi
   for b in "${names[@]}"; do
-    if ! held "refs/heads/$b"; then keep "$b" "missing, or has commits outside $safe"
-    elif err=$(git branch -D "$b" 2>&1); then echo "removed $b"; else keep "$b" "$err"; fi
+    ref=refs/heads/${b#"$REMOTE/"}   # delete only the tip that was checked: git refuses if it has moved
+    if [[ $b == "$REMOTE"/* ]]; then
+      tip=$(git fetch -q "$REMOTE" "$ref" && git rev-parse FETCH_HEAD); del=(push -q --no-follow-tags --force-with-lease="$ref:$tip" "$REMOTE" ":$ref")
+    else
+      tip=$(git rev-parse -q --verify "$ref"); del=(update-ref --no-deref -d "$ref" "$tip")
+      ! used "$b" || { keep "$b" "in use in a worktree"; continue; }
+    fi
+    held "$tip" || { keep "$b" "missing, or has commits outside $safe"; continue; }
+    if err=$(git "${del[@]}" 2>&1); then echo "removed $b"; git config --remove-section "branch.$b" 2>/dev/null; else keep "$b" "$err"; fi
   done
 )
 ```
-Never add `--force` or `rm` a worktree. Report whatever it keeps, and keep anything you can't identify. Delete a remote branch (`git push $REMOTE --delete <branch>`) only when its freshly fetched tip passes the same containment test.
+Never add `--force` or `rm` a worktree. Report whatever it keeps, and keep anything you can't identify.
 
 ## Ledger discipline
 You are the only writer (`LEAD.md` §Ledger rules, which also lists the Waiting on values). Every status change is one `orch-ledger set`, with `--waiting` unless it closes the row.

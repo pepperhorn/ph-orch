@@ -47,7 +47,7 @@ Also read "Follow-ups" and "Out-of-scope issues found" in recent return handoffs
 - Skip anything already in the ledger.
 
 ## 4. Health scan (at most every `SCAN_DAYS`, default 7)
-Skip if the ledger's `Last health scan:` date is newer than `SCAN_DAYS` days, or `SCAN_DAYS` is `0`. Otherwise dispatch **one read-only research task** (a native read-only subagent, or `delegate_task` with `role:"review"` and `isolation:"worktree"` on a cheaper route) in parallel with the rest of the sweep. Brief:
+Skip if the ledger's `Last health scan:` date is newer than `SCAN_DAYS` days, or `SCAN_DAYS` is `0`. Otherwise dispatch **one read-only research task** (a native read-only subagent, or `delegate_task` with `role:"review"` and `isolation:"worktree"` on a cheaper route) in parallel with the rest of the sweep. Record a delegated one in the ledger Log by hand at launch, worktree and branch included (`orch-dispatch` C). Brief:
 ```
 Read-only. Do not edit files. Survey this repo and report at most 8 findings, ranked by value/effort, each with evidence (file:line, command output, or a doc/changelog link):
 - outdated or vulnerable dependencies (e.g. `npm outdated`, `npm audit --omit=dev`, or the stack's equivalent)
@@ -57,7 +57,7 @@ Read-only. Do not edit files. Survey this repo and report at most 8 findings, ra
 Skip anything listed in the ledger's Suggestions table, including declined rows: <paste the table>.
 Final message: a markdown table | Kind | Suggestion | Evidence | Effort S/M/L | Value |.
 ```
-When it returns, add its findings to the Suggestions table (`Source: scan YYYY-MM-DD`) and update `Last health scan:` by hand in one commit, remove the scan's worktree if its delegate result names one (`orch-dispatch` "Safe removal", `SAFE` is `$REMOTE/$MAIN`), and route any that fit the quick lane to step 3. The rest wait for the human.
+When it returns, add its findings to the Suggestions table (`Source: scan YYYY-MM-DD`) and update `Last health scan:` by hand in one commit, remove the scan's logged worktree and branch (`orch-dispatch` "Safe removal", `SAFE` is `$REMOTE/$MAIN`), and route any that fit the quick lane to step 3. The rest wait for the human.
 
 ## 5. Leftover worktrees and branches
 `orch-merge` and the reviewer cleanup normally leave none. Find what they missed with `git worktree list` and `git for-each-ref --format='%(refname:short)' refs/heads/orch refs/heads/spec refs/heads/t3`. Look up each branch's PR with `gh pr list --head <branch> --state all --json number,state,headRefOid,baseRefName`. Something is a leftover only if no open PR uses it, no Active row or running thread needs it, and one of these holds. `SAFE` is the commit that must already contain its work:
@@ -66,9 +66,9 @@ When it returns, add its findings to the Suggestions table (`Source: scan YYYY-M
 |---|---|
 | `orch/K-<slug>`, any `-rN`, or a `t3/…` branch, whose PR is merged or closed and whose row, if it has one, is in Done | the PR's `headRefOid`, after `git fetch -q $REMOTE refs/pull/<n>/head` |
 | `spec/NNNN-<slug>` whose spec is merged, or whose row left through the quick lane | `$REMOTE/$MAIN` |
-| a review worktree and the `t3/…` branch it started on, both recorded in the ledger log with a verdict | the reviewed SHA |
+| a worktree and the `t3/…` branch it started on, both in the ledger log, of a review with a verdict or a finished health scan | the reviewed SHA, or `$REMOTE/$MAIN` for a scan |
 
-Leave everything else alone, above all a `t3/…` branch you can't tie to a PR or a logged review: it may be another thread's work.
+Leave everything else alone, above all a `t3/…` branch you can't tie to a PR or a logged review or scan: it may be another thread's work.
 
 For a **merged** `orch/` PR into the main branch, run `orch-merge <n> --sha <headRefOid>` again. It skips the merge, verifies `$MAIN` and cleans up under its own rules. For the rest, use `orch-dispatch` "Safe removal". Report what was removed, the space it freed (`du -sh` before removing), and each kept path with the reason.
 
