@@ -25,23 +25,27 @@ command -v jq >/dev/null 2>&1 || { echo '{"outcome":"error","error":"jq is not i
 
 PR="" SHA="" BASE="" URL="" STATE="" POLICY="" MERGED=false MERGED_AS="" LOST="" TREE="" VERIFIES=() LOCKS=()
 
-# The parts of the report that grow are kept in a file: they can be too big for an argument.
+# The parts of the report that grow are kept in a file: they can be too big for an argument. What was merged stays in
+# MERGED and MERGED_AS, so a failed note can't lose it.
 note() { # [jq args] <filter>
   jq -c "$@" < "$PH_TMP/state" > "$PH_TMP/state.new" 2>/dev/null && mv "$PH_TMP/state.new" "$PH_TMP/state" || LOST=1
 }
 keep() { note --arg p "$1" --arg r "${2:0:500}" '.kept += [{path:$p,reason:$r}]'; }
+merge_id() { if [ "$MERGED" = true ] && ph_is_oid "$MERGED_AS"; then printf '%s' "$MERGED_AS"; fi; }   # if known
 report() { # <outcome> <exit code> [error]
   ph_cli_report "$1" "$2" --arg o "$1" --arg e "${3-}" --arg pr "${URL:-$PR}" --arg sha "$SHA" --arg p "$POLICY" --arg m "$MERGED" \
-    --arg lost "$LOST" --slurpfile s "$PH_TMP/state" \
+    --arg lost "$LOST" --arg id "$(merge_id)" --slurpfile s "$PH_TMP/state" \
     '{outcome:$o,pr:$pr,sha:$sha,policy:($p | select(. != "") // null),merged:(if $m == "unknown" then $m else $m == "true" end)} + $s[0]
+     | (if $id == "" then . else .evidence += {mergeCommit:$id} end)
      + (if $e == "" then {} else {error:$e} end)
      + (if $lost == "" then {} else {warning:"part of this report could not be recorded; check the worktrees and branches"} end)'
 }
 fail()   { report error 1 "$1"; }
 refuse() { report refused 2 "$1"; }
 cli_known() {
+  local id; id="$(merge_id)"
   printf ',"merged":%s' "${MERGED/unknown/\"unknown\"}"
-  if [ "$MERGED" = true ] && ph_is_oid "$MERGED_AS"; then printf ',"evidence":{"mergeCommit":"%s"}' "$MERGED_AS"; fi
+  [ -z "$id" ] || printf ',"evidence":{"mergeCommit":"%s"}' "$id"
 }
 
 drop_tree() { # the scratch worktree and its registration, even if a command moved or broke the folder
@@ -402,7 +406,6 @@ fi
 # --- 3. confirm where it landed, then verify main and clean up
 MERGED=true
 PH_STEP="confirming the merge; the PR is merged"
-note --arg m "$MERGED_AS" '.evidence.mergeCommit = $m'
 if [ "$PR_BASE" != "$BASE" ] || [ "$PR_HEAD" != "$SHA" ]; then
   fail "the PR was merged into $PR_BASE at head $PR_HEAD, not as reviewed. Nothing was cleaned up"
 fi

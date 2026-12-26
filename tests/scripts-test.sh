@@ -709,8 +709,11 @@ check "report: losing the temp folder still reports the outcome" "$RC $O" [ "$RC
 # jq stops working once the merge or the push is done
 merge_repo; hook on-merge "touch '$FAKE/nojq'"; hook on-jq '[ ! -e "$FAKE/nojq" ] || exit 97'; racy merge; rm "$FAKE/on-jq"
 check "report: without jq the merge state is still told" "$RC $O" is 1 '.outcome == "error" and .merged == "unknown"'
-merge_repo; hook on-jq 'case "$*" in *.evidence.mergeCommit*) touch "$FAKE/nojq" ;; esac; [ ! -e "$FAKE/nojq" ] || exit 97'; racy merge; rm "$FAKE/on-jq"
+merge_repo; hook on-jq 'case "$*" in *evidence*) [ ! -e "$FAKE/merged" ] || touch "$FAKE/nojq" ;; esac; [ ! -e "$FAKE/nojq" ] || exit 97'; racy merge; rm "$FAKE/on-jq"
 check "report: and so is the merge commit" "$RC $O" is "$RC" ".merged == true and .evidence.mergeCommit == \"$(cat "$FAKE/merged")\""
+merge_repo; rm -f "$FAKE/nojq"; once='case "$*" in *evidence*) [ ! -e "$FAKE/merged" ] || [ -e "$FAKE/once" ] || { touch "$FAKE/once"; exit 97; } ;; esac'
+hook on-jq "$once"; racy merge; rm -f "$FAKE/on-jq" "$FAKE/once"
+check "report: nor does losing one jq call after the merge drop its commit" "$RC $O" is 0 ".merged == true and .warning and .evidence.mergeCommit == \"$(cat "$FAKE/merged")\""
 ledger_repo; rm -f "$FAKE/nojq"; printf '#!/bin/sh\ntouch "$FAKE/nojq"\n' > .git/hooks/pre-push; chmod +x .git/hooks/pre-push
 hook on-jq '[ ! -e "$FAKE/nojq" ] || exit 97'; racy run orch-ledger set 0001 --waiting ci; rm -f "$FAKE/on-jq" "$FAKE/nojq"
 check "report: without jq the pushed commit is still told" "$RC $O" is 0 ".pushed == true and .commit == \"$(git -C "$T/origin.git" rev-parse main)\""
@@ -739,7 +742,7 @@ ledger_told() {
   local now tip; now="$(content)"; tip="$(git -C "$T/origin.git" rev-parse main)"
   one_json || return 1
   case "$now" in
-    "$before") [ "$RC" != 0 ] && jq -e '.pushed == false or .pushed == "unknown"' >/dev/null <<< "$O" ;;
+    "$before") [ "$RC" != 0 ] && jq -e '(.pushed == false or .pushed == "unknown") and (.commit | test("^[0-9a-f]{40}$"))' >/dev/null <<< "$O" ;;
     "$after") jq -e --arg c "$tip" '.commit == $c and (.outcome == "updated" or .outcome == "archived" or .pushed == true or .pushed == "unknown")
         and .pushed != false and (.error // "" | test("nothing was changed") | not)' >/dev/null <<< "$O" ;;
     *) return 1 ;;
@@ -763,10 +766,10 @@ if part fault-gate; then
   sweep "fault: orch-merge never merges without the proof" 1 1 merge none no_merge
 fi
 
-# From the merge on, the report says whether it landed, and unmerged and hidden work survives and is reported.
+# From the merge on, the report says whether it landed and as which commit, and unmerged and hidden work survives and is reported.
 merge_told() {
-  local landed=false; [ ! -e "$FAKE/merged" ] || landed=true
-  one_json && jq -e --argjson l "$landed" '.merged == $l or .merged == "unknown"' >/dev/null <<< "$O" &&
+  local landed=false id=""; [ ! -e "$FAKE/merged" ] || { landed=true; id="$(cat "$FAKE/merged")"; }
+  one_json && jq -e --argjson l "$landed" --arg id "$id" '.merged == "unknown" or (.merged == $l and (.merged == false or .evidence.mergeCommit == $id))' >/dev/null <<< "$O" &&
     [ "$(cat "$T/w1/b" 2>/dev/null)" = hidden ] && [ "$(git rev-parse -q --verify "refs/heads/$BR-r2")" = "$later" ] &&
     git show-ref -q --verify refs/heads/keep && [ ! -e "$FAKE/unverified" ] && [ -z "$(ls -A "$TMPDIR")" ] &&
     jq -e --arg w "$T/w1" --arg b "refs/heads/$BR-r2" '.outcome != "merged" or .warning or (.error // "" | test("could not be built")) or any(.kept[]; .reason | test("^can.t (list|find) the worktree")) or
