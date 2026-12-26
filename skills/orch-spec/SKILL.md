@@ -18,7 +18,7 @@ A spec is worked out **with the human**, not written in one shot. Who runs it:
 6. **Check the spec review before merging.** Decide for yourself whether section D requires one. If it does, confirm the review the handoff names by reading that review's thread with `t3_thread_read`: it must meet the gate in section D for the spec at `<sha>`. If it is missing, failed or stale, don't merge, and don't run the review yourself, because the human would have approved a spec nobody had reviewed. Send the session's thread the reason and ask it to set **Status** back to `draft`, run section D, get the human's approval again and hand back again. Set Waiting on to `human: spec session <link>`.
 7. Merge with `git merge --no-ff <sha>` and push. Then:
    - **Spec review.** Log it in the form given in section D.
-   - **Autonomy.** Set the spec's level with `orch-ledger set NNNN --autonomy <level>` and log it. For `item` or `e2e`, first confirm with `t3_thread_read` on the session's thread that the human set that level there, because a handoff is only another agent's word. If you can't confirm it, record `gated` and ask the human.
+   - **Autonomy.** The handoff reports the level the human chose. For `item` or `e2e`, confirm with `t3_thread_read` on the session's thread that the human set it there, because a handoff is only another agent's word. Then record it with `orch-ledger set NNNN --autonomy <level> --log "<level and where the human set it>"`. If you can't confirm it, record `gated` and ask the human.
    - **Product vision.** Write the `PRODUCT.md` edits the return handoff lists as agreed, and update the summary on the GBrain project page.
    - **Status.** Set the row to `planned` if an approved plan came with it, otherwise `specced` and write the plan yourself before `orch-dispatch`. Set Waiting on to your next action.
    - Write the GBrain entry. Remove the worktree and branch.
@@ -73,7 +73,7 @@ One read-only reviewer from a **different vendor than the author** reads the spe
    End your final message with this line: REVIEW NNNN verdict=<APPROVED|REVISE> sha=<commit> url=none
    ```
 3. End the turn. An inline lead first sets Waiting on to `review <clientRequestId>` and logs the full `taskId` and `childThreadId`.
-4. When it returns, remove the review worktree. If the run failed, gave no verdict or reviewed another blob, start a new round.
+4. When it returns, record the verdict (step 6), then remove the review worktree and its local branch. If the run failed, gave no verdict or reviewed another blob, start a new round.
 5. Handle the findings. Fix factual ones inline. Turn any that need a decision into a question for the human, with your recommendation, and don't settle it yourself. Reject a wrong one with a reason. Then check the gate. If the review is now stale, commit and start the next round.
 6. The ledger log records `Spec review: <verdict>, reviewer <vendor>, spec blob <sha>`. An inline lead logs it when the review returns, and sets Waiting on to `human: spec approval` only once the gate is met, or `lead: spec review` until then. A spec session puts the same facts in its return handoff and the lead logs them.
 
