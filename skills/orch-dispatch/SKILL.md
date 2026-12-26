@@ -228,17 +228,25 @@ Never do a quick fix yourself in the main checkout, however small.
 ## Safe removal
 The one way to remove a review or spec worktree, or a leftover (`orch-sweep` §5). Identify a worktree by the path and branch the ledger log records, or by its own `orch/` or `spec/` branch, never by SHA. `SAFE` is the commit that must already contain the work; work on `$REMOTE/$MAIN` is safe too.
 ```bash
-safe_remove() ( # <worktree path, or ""> <SAFE> <branch>…, or "" <SAFE> $REMOTE/<branch>
-  p=$1 safe=$2 names=(); shift 2
-  keep() { echo "kept $1: $2"; }; stop() { keep "$p" "$1"; exit 1; }
+safe_remove() ( # <worktree path, or ""> <SAFE> <branch>…, or "" <SAFE> $REMOTE/<branch>; exits 0 and reports, whatever the shell options
+  p=${1-} safe=${2-} names=()
+  keep() { echo "kept $1: $2"; }; stop() { keep "$p" "$1"; exit 0; }
+  [ $# -ge 2 ] && [ -n "${REMOTE-}" ] && [ -n "${MAIN-}" ] && shift 2 || stop "needs a path, SAFE, REMOTE and MAIN"
   held() { git merge-base --is-ancestor "$1" "$safe" || git merge-base --is-ancestor "$1" "$REMOTE/$MAIN"; } 2>/dev/null
-  used() { { git worktree list --porcelain || echo "$1"; cat "$(git rev-parse --git-common-dir)"/{,worktrees/*/}{rebase-*/head-name,BISECT_START}; } 2>/dev/null |
-    grep -qxF -e "$1" -e "refs/heads/$1" -e "branch refs/heads/$1"; }
+  used() { # checked out, or in a rebase or bisect? Yes if that can't be read
+    out=$(git worktree list --porcelain) && dir=$(git rev-parse --git-common-dir) || return 0
+    [[ $'\n'$out$'\n' != *$'\n'"branch refs/heads/$1"$'\n'* ]] || return 0
+    for f in "$dir"/{,worktrees/*/}{rebase-*/head-name,BISECT_START}; do
+      [ -e "$f" ] || continue
+      out=$(cat "$f") && [ "${out#refs/heads/}" != "$1" ] || return 0
+    done
+    return 1
+  }
   if [ -n "$p" ]; then
-    [ "$(git -C "$p" rev-parse --show-toplevel)" = "$(realpath "$p")" ] && head=$(git -C "$p" rev-parse --verify HEAD) &&
-      log=$(git -C "$p" reflog --format=%gs HEAD && git -C "$p" branch --show-current) && flags=$(git -C "$p" ls-files -v) &&
+    top=$(git -C "$p" rev-parse --show-toplevel) && real=$(realpath "$p") && [ "$top" = "$real" ] && head=$(git -C "$p" rev-parse --verify HEAD) &&
+      log=$(git -C "$p" reflog --format=%gs HEAD) && on=$(git -C "$p" branch --show-current) && flags=$(git -C "$p" ls-files -v) &&
       dirty=$(git -C "$p" status --porcelain --untracked-files=normal --ignore-submodules=none) || stop "can't be inspected"
-    log=" ${log//$'\n'/ } "; log=${log//refs\/heads\//}
+    log=" ${log//$'\n'/ } $on "; log=${log//refs\/heads\//}
     for b; do   # it must have been on each branch, which T3 may have renamed since launch
       [[ "$log" == *" $b "* ]] || stop "was never on $b"
       [[ "$log" != *" renamed $b to "* ]] || { b=${log#*" renamed $b to "}; b=${b%% *}; }
@@ -246,20 +254,24 @@ safe_remove() ( # <worktree path, or ""> <SAFE> <branch>…, or "" <SAFE> $REMOT
     done
     held "$head" || stop "has commits outside $safe"
     [ -z "$dirty" ] || stop "has modified or untracked files"
-    [ -n "$flags" ] && ! grep -qv '^H ' <<< "$flags" || stop "has files hidden from git status"
+    [[ -n "$flags" && $'\n'$flags != *$'\n'[!H]* ]] || stop "has files hidden from git status"
     err=$(git -c status.showUntrackedFiles=normal worktree remove "$p" 2>&1) || stop "$err"
     echo "removed $p"
   else names=("$@"); fi
   for b in "${names[@]}"; do
     ref=refs/heads/${b#"$REMOTE/"}   # delete only the tip that was checked: git refuses if it has moved
     if [[ $b == "$REMOTE"/* ]]; then
-      tip=$(git fetch -q "$REMOTE" "$ref" && git rev-parse FETCH_HEAD); del=(push -q --no-follow-tags --force-with-lease="$ref:$tip" "$REMOTE" ":$ref")
+      git fetch -q "$REMOTE" "$ref" && tip=$(git rev-parse -q --verify FETCH_HEAD) || { keep "$b" "missing or can't be read"; continue; }
+      del=(push -q --no-follow-tags --force-with-lease="$ref:$tip" "$REMOTE" ":$ref")
     else
-      tip=$(git rev-parse -q --verify "$ref"); del=(update-ref --no-deref -d "$ref" "$tip")
-      ! used "$b" || { keep "$b" "in use in a worktree"; continue; }
+      tip=$(git rev-parse -q --verify "$ref") || { keep "$b" "missing or can't be read"; continue; }
+      ! used "$b" || { keep "$b" "in use in a worktree, or that can't be read"; continue; }
+      del=(update-ref --no-deref -d "$ref" "$tip")
     fi
-    held "$tip" || { keep "$b" "missing, or has commits outside $safe"; continue; }
-    if err=$(git "${del[@]}" 2>&1); then echo "removed $b"; git config --remove-section "branch.$b" 2>/dev/null; else keep "$b" "$err"; fi
+    held "$tip" || { keep "$b" "has commits outside $safe"; continue; }
+    err=$(git "${del[@]}" 2>&1) || { keep "$b" "$err"; continue; }
+    echo "removed $b"
+    git config --remove-section "branch.$b" 2>/dev/null || :   # it may have none
   done
 )
 ```
