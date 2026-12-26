@@ -101,6 +101,13 @@ A **wave** is the shards at one dependency level, including any fix or interface
 - **Two or more shards block on the same missing contract.** Stop launching. Add an interfaces task to this wave in the plan, get the edited plan approved, add its row as above, and merge that task. Then resume the affected shards with the merged contract.
 
 ## Final PR
+**The final-PR test.** A branch name proves nothing: an ordinary PR can come from `orch/NNNN-int` too. Apply this before you close any row after such a PR merges. It is the item's final PR only when all three hold:
+- Its head is `orch/NNNN-int` and its base is `$MAIN`. A PR **into** `orch/NNNN-int` is a shard, and never changes any row but its own.
+- The ledger has the item's integration row: the Log has `swarm started` for that key (look in `LEDGER-archive.md` too), and its PR column holds this PR.
+- Every other task in the plan has a row, either at `merged` and `deps: final PR` or already in Done.
+
+Without that integration row it is an ordinary PR: only its own row may close (`orch-dispatch` "F. Merge" step 5). If only the last point fails, **close nothing**. Leave the rows as they are and report the item with each row that failed. Settle each one from its own PR or with the human, then apply the test again.
+
 1. When the last wave is PASS, dispatch the integration task with `orch/NNNN-int` in place of `orch/K-<slug>` in its handoff and brief, so it starts with `git fetch <REMOTE>`, then `git switch -c orch/NNNN-int <REMOTE>/orch/NNNN-int` and pushes there. It adds the end-to-end tests, runs the **full item Verify**, fixes what fails, and opens one draft PR to `$MAIN` titled `NNNN: <title>`. Nothing else merges into the branch from here on.
 2. Review it at tier `high`. Give the reviewer every task's return handoff path to exclude. Fix rounds, and a `conflict` with `$MAIN`, go to the integration task, which pushes to `orch/NNNN-int`.
 3. Merge it under the item's autonomy level, with every permission check in `orch-dispatch` "E. Review rounds (on the PR)" and "F. Merge", and one CI run:
@@ -108,7 +115,7 @@ A **wave** is the shards at one dependency level, including any fix or interface
    orch-merge <final PR> --sha <full reviewed sha> --base $MAIN --verify "<item Verify>"
    ```
    This is what removes the integration branch and its worktree. Never remove them before this PR has merged.
-4. After "F. Merge" has verified the item on `$MAIN`, set the handoffs to `closed`, and commit and push that. It waits until now because `$MAIN` doesn't have the shards' return handoffs before this merge. Write back to GBrain (`orch-dispatch` "G. GBrain write-back (lead only)"). Then close every row, in this order, also when `orch-sweep` recovers this merge or an interrupted close (skip rows already in Done):
+4. After "F. Merge" has verified the item on `$MAIN` and the PR passes the test above, set the handoffs to `closed`, and commit and push that. It waits until now because `$MAIN` doesn't have the shards' return handoffs before this merge. Write back to GBrain (`orch-dispatch` "G. GBrain write-back (lead only)"). Then close every row, in this order, also when `orch-sweep` recovers this merge or an interrupted close (skip rows already in Done):
    1. `orch-ledger set NNNN --waiting "lead: close"` on the item row, so an interruption stays visible.
    2. Each T0, shard and interfaces row: `orch-ledger set <K> --status closed --gbrain none`, or its slugs if it taught something on its own.
    3. The integration row, then the item row `NNNN`, with the item's slugs.
@@ -118,4 +125,5 @@ A **wave** is the shards at one dependency level, including any fix or interface
   - A shard in a later wave stays `planned` at `deps: wave <n>`, the wave that must pass first. Wave 1 waits at `deps: T0`.
   - A shard or fix round with no free slot waits on `child <clientRequestId>`, an implementer holding one, so the end-of-turn audit leaves it alone. When any slot frees, set the next one to `lead: delegate` and launch it in the same turn.
 - Report each wave's merged, in-review and blocked tasks, who the open ones wait on, and its PASS or PARTIAL.
-- **Trial metrics.** The repo's first swarm is a trial of this design. Log `swarm started <date -Is>` on the integration row at the first dispatch. When you close that row, log one line and include it in the report. Mark estimates with `~`: `swarm trial: wall-clock <h:mm>; lead tool calls <n>; review rounds t0=<n> t1=<n> … final=<n>; contract blocks <n>; CI runs <n>`
+- **Every swarm** logs `swarm started <date -Is>` on the integration row at the first dispatch. The final-PR test needs it.
+- **Trial metrics.** The repo's first swarm is a trial of this design. When you close the integration row, log one line and include it in the report. Mark estimates with `~`: `swarm trial: wall-clock <h:mm>; lead tool calls <n>; review rounds t0=<n> t1=<n> … final=<n>; contract blocks <n>; CI runs <n>`

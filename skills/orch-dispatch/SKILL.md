@@ -26,8 +26,8 @@ MAIN=$(jq -r .MAIN_BRANCH .ph-orch.json); REMOTE=$(jq -r .REMOTE .ph-orch.json)
 ```
 
 ## A. Pre-flight
-1. The spec has status `approved` and no open questions. Each plan task declares **Owns**, **Acceptance**, **Verify**, and **Depends on**. Below autonomy `e2e`, the human has approved the plan.
-2. **Autonomy**: if the spec header names another level than the item row, and the ledger log doesn't show the human setting the row's level, confirm it as `LEAD.md` §Autonomy says. Then run `orch-ledger set NNNN --autonomy <level> --log "<level and where the human set it>"`.
+1. **Autonomy**: compare the item row with the spec header. If they name different levels, follow "Levels that differ" in `LEAD.md` §Autonomy before anything below.
+2. The spec has status `approved` and no open questions. Each plan task declares **Owns**, **Acceptance**, **Verify**, and **Depends on**. Below autonomy `e2e`, the human has approved the plan.
 3. Parallel tasks' **Owns** globs don't overlap. If they do, run those tasks one after another or fix the plan first.
 4. `git status` is clean except for the docs you're about to commit. Run `git pull --ff-only $REMOTE $MAIN`, then note `BASE=$(git rev-parse HEAD)`. That's the handoff's "Base commit".
 5. **GBrain**: search it once (`LEAD.md` §GBrain) and put what matters, with page names, under "Known gotchas" in each handoff.
@@ -198,7 +198,7 @@ Merge in the plan's merge order, one `orch-merge` at a time. You need an `approv
 
    Then call `unwatch_pull_request` if you watched the PR, report every path in `kept` with its reason, and fix a `WORKTREE_SETUP` named in `evidence.setupSkipped`. Set the handoffs to `closed`, commit and push, write back to GBrain (G), and close. In `evidence.verified`, the last entry ran on `$MAIN` after the merge. Earlier entries, and all of a shard's, ran on the candidate.
 
-   **Close in this order**, so an interruption leaves a row that `orch-sweep` picks up. The final PR of a swarm (head `orch/NNNN-int`) closes with `orch-swarm` "Final PR" step 4 instead. For the last open task of several, first run `orch-ledger set NNNN --waiting "lead: close"` on the item row. Then close the task:
+   **Close in this order**, so an interruption leaves a row that `orch-sweep` picks up. If the PR's head is `orch/NNNN-int`, first apply the final-PR test in `orch-swarm` "Final PR": a swarm's final PR closes with step 4 there instead. For the last open task of several, first run `orch-ledger set NNNN --waiting "lead: close"` on the item row. Then close the task:
    ```bash
    orch-ledger set <K> --status closed --gbrain "<slugs>|none|pending" --log "<PR url> merged; candidate: <commands>; <MAIN>: <commands, item verification included>; still pending: <rollout checks, or none>; kept: <paths, or none>"
    ```

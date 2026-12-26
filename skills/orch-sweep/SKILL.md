@@ -19,12 +19,12 @@ Over 20480 bytes, give the size in the report and recommend `orch-ledger archive
 A row needs you when its Waiting on starts with `lead`, or it's empty and the status is dispatched, in-review, changes-requested, ready, or merged. `blocked` and `parked` rows never do. For each one, do the next step from `orch-dispatch`: delegate (C), review (E), resume the implementer (D), merge (F), or write back and close (F step 5, G). If you check and the row is really waiting on someone else, correct its Waiting on with `orch-ledger set`.
 
 **Interrupted merges.** For each row at `ci` or `lead: merge`, run `gh pr view <n> --json state,baseRefName,headRefName,headRefOid,mergeCommit`. The reviewed SHA is in the row's log. If the PR is already merged, the row is yours whatever it says, and running `orch-merge` again finishes the job without a second merge:
-- **Base `$MAIN`**: go to `orch-dispatch` F step 1, which also verifies the item and closes the row. If the head is `orch/NNNN-int`, it is a swarm's final PR: once the item is verified on `$MAIN`, close with `orch-swarm` "Final PR" step 4, which closes every shard row too.
-- **Base `orch/NNNN-int`, a swarm shard**: follow `orch-swarm` "Merge in approval order", with that `--base` and the shard's `--verify`. The row goes to `merged` at `deps: final PR`. Don't verify the whole item or close the row before the final PR has merged into `$MAIN`. Then go on with "Verify the wave".
+- **Base `$MAIN`**: go to `orch-dispatch` F step 1, which also verifies the item and closes the row. If the head is `orch/NNNN-int`, first apply the final-PR test in `orch-swarm` "Final PR". It decides which rows may close, if any.
+- **Base `orch/NNNN-int`, a swarm shard**: follow `orch-swarm` "Merge in approval order", with that `--base` and the shard's `--verify`. The row goes to `merged` at `deps: final PR`, and no other row changes. Don't verify the whole item or close the row before the final PR has merged into `$MAIN`. Then go on with "Verify the wave".
 
 **Interrupted closes.** An item row `NNNN` at `lead: close` has been verified on `$MAIN`. Look up its task rows `NNNN-tN`:
 - **All in Done, or none exist**: close `NNNN` with `orch-ledger set NNNN --status closed --gbrain "<slugs>|none|pending"`. Take the slugs from the last task's close line, or write back first (`orch-dispatch` G).
-- **Some still Active**: finish those first. For a swarm whose final PR has merged, that is `orch-swarm` "Final PR" step 4. A task at `lead: merge` is an interrupted merge, as above.
+- **Some still Active**: finish those first, each from its own PR. One at `lead: merge` is an interrupted merge, as above. Never close a task just because its item row says `lead: close`.
 
 A `ci` row whose PR is open and whose checks have finished also goes back to F step 1.
 
