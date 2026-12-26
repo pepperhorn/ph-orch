@@ -110,7 +110,7 @@ Leave out what a `quick` grill didn't cover. Ask the human to confirm this is a 
 After confirmation, only the lead writes `PRODUCT.md`: it commits the agreed edits and updates the short summary on the GBrain project page. Anyone else passes the edits to the lead: a spec author in its return handoff, or with the summary below.
 
 Then take the one exit that fits:
-- **`quick`**: the item goes to the lead's quick lane (`orch-dispatch` §Q), even if the grill started inside `orch-spec`. No spec is written. A non-lead sends the confirmed summary to the lead's thread with `t3_thread_send`, or gives it to the human to pass on.
+- **`quick`**: the item goes to the lead's quick lane (`orch-dispatch` §Q), even if the grill started inside `orch-spec`. No spec is written. An item that already has a ledger row keeps its key and its row, so the lead moves that row into the quick lane and doesn't allocate a new number. A non-lead sends the confirmed summary to the lead's thread with `t3_thread_send`, or gives it to the human to pass on. If the item has a key, the message starts: `quick NNNN: move row NNNN into the quick lane and clear its spec-session wait. Don't allocate a new number.`
 - **Needs a spec**: inside `orch-spec`, continue to its writing phase. Otherwise offer to start `orch-spec`.
 - **Nothing to build yet**: a lead may record the outcome as a ledger Suggestion or a `proposed` row, and keeps the confirmed summary in the ledger log or the next handoff so `orch-spec` can reuse it. A non-lead gives the summary to the human to pass on.
 

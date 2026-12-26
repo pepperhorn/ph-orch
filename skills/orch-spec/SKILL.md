@@ -22,6 +22,7 @@ A spec is worked out **with the human**, not written in one shot. Who runs it:
    - **Product vision.** Write the `PRODUCT.md` edits the return handoff lists as agreed, and update the summary on the GBrain project page.
    - **Status.** Set the row to `planned` if an approved plan came with it, otherwise `specced` and write the plan yourself before `orch-dispatch`. Set Waiting on to your next action.
    - Write the GBrain entry. Remove the worktree and branch.
+8. **Quick exit.** If the session sends `quick NNNN: …` instead, the grill found a quick-lane item and there is no spec to merge. Move row NNNN itself into the quick lane (`orch-dispatch` §Q) and don't allocate a new number: mark its title `[quick]`, then run `orch-ledger set NNNN --status dispatched --waiting "lead: delegate" --log "<why it went quick>"`, which clears the spec-session wait. A second row would leave this one waiting on the human for good.
 
 ## B. The session
 1. **Context.** Read AGENTS.md, `<DOCS>/PRODUCT.md`, the handoff if there is one, related specs and ADRs, the code involved, and GBrain. Don't ask the human for anything you can read. The lead, inline, also reads the ledger row and may delegate lookups. A spec session does neither: it takes the row's context and confirmed decisions from the lead's handoff, or from the human if there is none, and does its own read-only lookups. A human-started session that finds itself in the main checkout first runs `git worktree add -b spec/NNNN-<slug> <path> <MAIN>` and works only in `<path>`.
@@ -36,7 +37,7 @@ A spec is worked out **with the human**, not written in one shot. Who runs it:
    - **Open questions are empty.** Resolve each with the human now, or move it to Non-goals or a named follow-up. An approved spec has none, because dispatch requires that.
 5. **Spec review.** Run section D if it applies, and stay here until its gate is met. Show the human anything the review changed in a section they had already agreed.
 6. **Approve.** Ask the human to approve the spec and its `Autonomy` level together. Say what the level lets the lead do without asking, and give the review verdict with how you handled each finding.
-   - If the human raises the level or asks for an edit, the spec is still a `draft`. Apply section D to the new level and text, and if that needs a review, go back to step 5 and ask for approval again afterwards.
+   - If the human raises the level or asks for an edit, the spec is still a `draft`. Commit any edit, apply section D to the new level and text, and if that needs a review, go back to step 5 and ask for approval again afterwards.
    - On approval, set **Autonomy** to the level they chose and **Status** to `approved`, and commit on your branch (the main branch for the lead). This is the explicit instruction `LEAD.md` §Autonomy requires, for this item only, and only the human can raise it later.
    - An inline lead then runs `orch-ledger set NNNN --status specced --autonomy <level> --waiting "<next action>" --log "<level and that the human set it>"`.
 7. **Plan, if asked.** Write `<DOCS>/plans/NNNN-<slug>.md` from the plan template, run its self-review checklist, get the human's OK (not needed at `e2e`) and commit it on your branch.
@@ -57,7 +58,7 @@ One read-only reviewer from a **different vendor than the author** reads the spe
 
 **The gate.** Don't ask the human for final approval until a required review meets all of these. Until then the spec stays `draft` and pending review:
 - the run finished, and a reviewer from a different vendor returned a verdict
-- it covers the current draft. It goes stale when an edit after the reviewed blob changes acceptance criteria, scope or a contract, including an edit that fixes a finding. Compare with `git diff <reviewed blob> <commit>:<spec path>`, and if in doubt, treat it as stale. Wording and the Status and Autonomy fields don't make it stale
+- it covers the current draft. Commit the draft first, so `git status --porcelain -- <spec path>` prints nothing, then compare that commit with the reviewed revision: `git diff <reviewed blob> <commit>:<spec path>`. The diff doesn't show uncommitted edits, staged or not. The review is stale if the diff changes acceptance criteria, scope or a contract, including an edit that fixes a finding. Only the Status and Autonomy fields and wording edits that preserve the meaning are exempt. Any doubt about criteria, scope or a contract means another review
 - every finding has a disposition: fixed, answered by the human, or rejected with a reason
 
 **The author runs it**, whether that is the lead inline or a spec session. For a spec session this is the only `delegate_task` it may make.
@@ -74,7 +75,7 @@ One read-only reviewer from a **different vendor than the author** reads the spe
    ```
 3. End the turn. An inline lead first sets Waiting on to `review <clientRequestId>` and logs the full `taskId` and `childThreadId`.
 4. When it returns, record the verdict (step 6), then remove the review worktree and its local branch. If the run failed, gave no verdict or reviewed another blob, start a new round.
-5. Handle the findings. Fix factual ones inline. Turn any that need a decision into a question for the human, with your recommendation, and don't settle it yourself. Reject a wrong one with a reason. Then check the gate. If the review is now stale, commit and start the next round.
+5. Handle the findings. Fix factual ones inline. Turn any that need a decision into a question for the human, with your recommendation, and don't settle it yourself. Reject a wrong one with a reason. Then commit the revised draft and check the gate against that commit. If the review is stale, start the next round from it.
 6. The ledger log records `Spec review: <verdict>, reviewer <vendor>, spec blob <sha>`. An inline lead logs it when the review returns, and sets Waiting on to `human: spec approval` only once the gate is met, or `lead: spec review` until then. A spec session puts the same facts in its return handoff and the lead logs them.
 
 After 3 rounds without `APPROVED`, stop and take the open findings to the human. Their answers settle the findings but don't replace a required review: if the edits make it stale, it needs another round before approval.
