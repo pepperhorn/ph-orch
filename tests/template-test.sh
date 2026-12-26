@@ -66,7 +66,15 @@ has "gemini: GEMINI.md points at AGENTS.md" "$O/GEMINI.md" '@./AGENTS.md'
 for l in gated item e2e; do
   section "$L" Autonomy | grep -qF "| \`$l\` |" && ok "autonomy: LEAD.md defines $l" || bad "autonomy: LEAD.md defines $l"
 done
-has "autonomy: a spec session's level is confirmed in its thread" "$L" 't3_thread_read'
+o="$(section "$L" Autonomy | grep -F 'Where authorisation comes from')"
+[[ "$o" == *"for the autonomy level only"*t3_thread_read*"Any other end-to-end authorisation given there still needs your thread or a verified relay"* ]] \
+  && ok "autonomy: a spec session can set the level and nothing else" || bad "autonomy: a spec session can set the level and nothing else" "$o"
+o="$(section "$L" Autonomy | grep -F -- '- **Reviewer worktree**')"; [[ "$o" == *"local branch"*"recorded the verdict"* ]] \
+  && ok "cleanup: reviewer worktree goes once the verdict is recorded" || bad "cleanup: reviewer worktree goes once the verdict is recorded" "$o"
+o="$(section "$L" Autonomy | grep -F -- '- **Implementer worktree**')"; [[ "$o" == *'`t3/…`'*"only after the PR has merged"*"contained in the reviewed SHA"*'`changes-requested` included, never removes'* ]] \
+  && ok "cleanup: implementer worktree goes only after the merge" || bad "cleanup: implementer worktree goes only after the merge" "$o"
+o="$(section "$L" "Ledger rules")"; [[ "$o" == *"read its ledger row and every document the row links"*"missing, stop"* ]] \
+  && ok "ledger: the lead reads the row and its links first" || bad "ledger: the lead reads the row and its links first"
 has "autonomy: the lead sets the column with orch-ledger" "$L" 'orch-ledger set <K> --autonomy <level>'
 n="$(section "$L" Tripwires | grep -c '^- ')"; [ "$n" = 6 ] && ok "autonomy: LEAD.md lists the 6 change tripwires" || bad "autonomy: LEAD.md lists the 6 change tripwires" "$n"
 o="$(section "$L" Tripwires)"; [[ "$o" == *"third review round"* && "$o" == *"verify fails"* ]] && ok "autonomy: review-round and verify stops" || bad "autonomy: review-round and verify stops" "$o"
@@ -100,6 +108,9 @@ has "handoff: bulletin path" "$H" 'docs/handoffs/NNNN-notes.md'
 has "agents: implementer RESULT line" "$IMP" "$RESULT"
 has "agents: implementer QUESTION line" "$IMP" "$QUESTION"
 has "agents: AGENTS.md QUESTION line" "$T/s7" "$QUESTION"
+has "agents: spec author may dispatch only the spec review" "$A" 'The one thing it may dispatch is the read-only, different-vendor spec review'
+o="$(grep -E '^7\. ' "$IMP")"; [[ "$o" == *"bulletin again"*"repeat steps 5 and 6"* ]] && grep -qE '^5\. \*\*Self-check' "$IMP" && grep -qE '^6\. .*orch-deslop' "$IMP" \
+  && ok "agents: a bulletin edit repeats self-check and deslop" || bad "agents: a bulletin edit repeats self-check and deslop" "$o"
 has "agents: implementer self-check" "$IMP" 'Self-check: <n> found and fixed'
 has "agents: reviewer REVIEW line" "$REV" "$REVIEW"
 for f in "$IMP" "$REV"; do

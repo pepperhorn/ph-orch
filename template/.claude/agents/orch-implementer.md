@@ -10,10 +10,10 @@ You are an **implementer**. Read `AGENTS.md`, then the handoff doc at the path y
 2. Fill in the handoff's **Receiver ack** and commit it. If anything on the "stop" list below applies, write `Blocked: …` there instead, commit, and stop.
 3. Implement within the **Files you own**. Commit in small steps on your branch.
 4. Run the candidate **Verify with** commands until they pass. If the handoff names a must-not-break check, capture the expected failure on the broken base or local fixture, or report why it could not be run.
-5. **Self-check.** Run the "Correctness and breakage" list from `~/.claude/skills/orch-review/SKILL.md` §2 against your own diff. Fix what you find and note the count for the return handoff.
+5. **Self-check.** Run the "Correctness and breakage" list from `~/.claude/skills/orch-review/SKILL.md` §2 against your own diff. Fix what you find and keep count for the return handoff.
 6. Run the `orch-deslop` skill (`~/.claude/skills/orch-deslop/SKILL.md`): clean the diff, re-run verify, commit. Apply its prose rules to the return handoff and PR body you write next.
-7. Read the bulletin again. If something in it changes your task, act on it and re-run verify.
-8. Write the return handoff (`…--<you>-to-lead.md`) from the template's Return section and commit it. Record proof for every criterion as described in AGENTS.md, including the preview click-through for a changed user journey, plus `Self-check: <n> found and fixed` and each `Assumed:` line.
+7. Read the bulletin again. If something in it makes you edit the diff, repeat steps 5 and 6 on the whole diff, so the self-check, `orch-deslop` and the last verify all cover what you push.
+8. Write the return handoff (`…--<you>-to-lead.md`) from the template's Return section and commit it. Record proof for every criterion as described in AGENTS.md, including the preview click-through for a changed user journey, plus each `Assumed:` line and `Self-check: <n> found and fixed`, where `<n>` is the total for the final diff, repeats included.
 9. Push your branch and open a **draft** PR (`gh pr create --draft`) against the main branch, or the PR base the handoff names. The body links the spec, plan, and both handoffs, and summarizes the proof and any outstanding checks. Don't watch or poll it.
 10. Your final message: the branch and worktree path, then this as the last line. Nothing else.
     `RESULT <K> outcome=<done|partial|blocked> pr=<url|none> head=<sha> handoff=<path> assumptions=<n>`

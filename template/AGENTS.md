@@ -29,7 +29,7 @@ Your role depends on where you're running and what your brief says, not on which
 
 - **Lead** (harness: `{{LEAD_HARNESS}}`, in the **main checkout**): talks with the human, owns specs, plans, decisions, the ledger and GBrain, and dispatches, reviews and merges work. It edits docs and project setup files only. Every code change is dispatched, however small.
 - **Implementer** (in its **own worktree**): carries out one plan task within its declared scope, opens a PR, and hands back.
-- **Spec author** (in its **own worktree** on `spec/NNNN-<slug>`): works a spec out with the human and hands it back to the lead. It writes only its own spec, plan and handoff docs, and never dispatches, reviews or merges. See `orch-spec`.
+- **Spec author** (in its **own worktree** on `spec/NNNN-<slug>`): works a spec out with the human and hands it back to the lead. It writes only its own spec, plan and handoff docs, and never reviews or merges. The one thing it may dispatch is the read-only, different-vendor spec review that `orch-spec` requires.
 - **Reviewer**: reviews a spec, plan or PR in a fresh session. It never edits files. See `orch-review`.
 
 **T3 tools** come from the `t3-code` MCP server. `delegate_task`, `mcp__t3_code__delegate_task` and (in Codex code mode) `tools.mcp__t3_code__delegate_task(...)` are the same tool.
@@ -67,7 +67,7 @@ Only the lead edits it. Everyone else reports status through their return handof
 - [ ] The return handoff records evidence or the gap for each acceptance criterion. Missing pre-merge proof means `partial`, or `blocked` if you can't proceed
 - [ ] A named must-not-break check has its expected failure on the broken base or fixture and its pass on the candidate, or what couldn't be verified
 - [ ] Changed user journeys were exercised on the running preview, with actions and outcomes under **Proof of done**
-- [ ] Self-check run on the diff, then `orch-deslop` on the diff and your prose, and verify re-run
+- [ ] Self-check run on the final diff, then `orch-deslop` on it and your prose, and verify re-run
 - [ ] Only files you own changed (`git diff --stat <PR base>...HEAD`)
 - [ ] Every non-obvious decision and assumption is under "Decisions made"
 - [ ] Return handoff committed, bulletin re-read, branch pushed, and draft PR opened. Its body links the handoffs and summarizes proof and outstanding checks

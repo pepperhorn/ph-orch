@@ -49,7 +49,7 @@
 - **PR:** <url>
 - **Commits:** <sha range>
 - **Self-check:** <n> found and fixed
-  <!-- Run the "Correctness and breakage" list from the orch-review skill (§2) against your own diff before opening the PR. -->
+  <!-- Run the "Correctness and breakage" list from the orch-review skill (§2) against your final diff before opening the PR. Repeat it and orch-deslop after any later edit, and count every pass. -->
 - **What changed:**
 - **Proof of done**
   - <Criterion> — <pass | fail | not run> on <tested SHA and environment> — <check, observed result, and evidence link or output>
