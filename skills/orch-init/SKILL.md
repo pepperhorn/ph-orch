@@ -108,7 +108,7 @@ Only when the project still has the old shape, and with the user's OK:
 
 ## 4. Offer project context pruning
 
-If `.ph-orch.json` has no `context` key, offer to run `orch-context`. On an upgrade to v13, offer it even if there is one: it now recommends turning off the superpowers and gbrain plugins in ph-orch repos and says why. The `gbrain` MCP server stays. If accepted, follow [orch-context](../orch-context/SKILL.md) through inventory, user selection and apply. Ask for the selection before writing any profile or settings. On a new setup, fold those files into the commit below. If declined, leave settings alone.
+If `.ph-orch.json` has no `context` key, offer to run `orch-context`. On an upgrade to v13, offer it even if there is one: it now recommends turning off the superpowers and gbrain plugins in ph-orch repos and says why. The `gbrain` MCP server stays. If accepted, follow [orch-context](../orch-context/SKILL.md) through inventory, user selection and apply. Ask for the selection before writing any profile or settings. On a new setup, commit those files right after the setup commit below. If declined, leave settings alone.
 
 ## 5. Verify and commit
 
@@ -117,7 +117,13 @@ grep -nE '\{\{[A-Z_]+\}\}' AGENTS.md CLAUDE.md GEMINI.md "$DOCS"/*.md "$DOCS"/*/
 grep -c '^<!-- ph-orch:begin' AGENTS.md CLAUDE.md GEMINI.md "$DOCS"/LEAD.md   # each must be 1
 ```
 
-The script commits nothing, so check before you do. Run `git status --short`, then `git diff` on the files in `written`. The diffs must hold only the kit's changes: if there is an edit you can't explain, ask the user and leave it out. Stage the files in `written`, `.ph-orch.json` and any `.gitignore` change you made, by path. `git diff --cached --name-only` must list only those. Commit on the main branch and push. AGENTS.md §4 allows this project setup commit straight to main.
+The script commits nothing, so check before you do:
+1. Run `git status --short`.
+2. Stage exactly the paths in `written`, new files included, by path.
+3. Read `git diff --cached` in full. That is what gets committed, and it shows new files too, which a plain `git diff` doesn't. Stop and ask the user if anything is staged that isn't in `written`, or if there is an edit in it that you can't explain.
+4. Commit on the main branch and push.
+
+Anything else you changed yourself (a `.gitignore` line, the files from step 4) goes in a second commit, checked the same way. AGENTS.md §4 allows this project setup commit straight to main.
 - **Upgrade**: commit without asking (`chore: upgrade ph-orch to v13`).
 - **New setup**: show `git status` and a short summary, and commit once the user agrees (`chore: set up ph-orch agent orchestration`).
 

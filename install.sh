@@ -8,8 +8,10 @@ set -euo pipefail
 KIT="$(cd "$(dirname "$0")" && pwd)"
 # While this file is missing or names another commit, update.sh runs this script again. So it goes now, and is written at
 # the end if everything worked. It is per checkout, because two of them can share this home directory.
-INSTALLED="$HOME/.config/ph-orch/installed$(cd "$KIT" && pwd -P | tr / -)"; rm -f "$INSTALLED"
-REV="$(git -C "$KIT" rev-parse HEAD 2>/dev/null)" || REV=""
+# update.sh names it the same way. Without a name for this checkout, every record goes.
+ID="$(cd "$KIT" && pwd -P | sha256sum)" && ID="${ID%% *}" && [[ "$ID" =~ ^[0-9a-f]{64}$ ]] || ID=""
+rm -f "$HOME/.config/ph-orch/installed-$ID"*
+REV="$(git -C "$KIT" rev-parse HEAD 2>/dev/null)" && [[ "$REV" =~ ^[0-9a-f]{40}$ ]] || REV=""
 BACKUP=0; [ "${1:-}" = "--backup" ] && BACKUP=1
 fail=0
 # spare <path> → a name for its backup that nothing has yet
@@ -159,6 +161,7 @@ install_gbrain_client() {
 }
 install_gbrain_client || fail=1
 
-[ "$fail" = 1 ] || [ -z "$REV" ] || { echo "$REV" > "$INSTALLED"; } 2>/dev/null || echo "warning: couldn't write $INSTALLED, so update.sh will run this again" >&2
+[ "$fail" = 1 ] || [ ! -e "$KIT/.git" ] || { [ -n "$ID" ] && [ -n "$REV" ] && echo "$REV" > "$HOME/.config/ph-orch/installed-$ID"; } 2>/dev/null ||
+  echo "warning: couldn't record that this commit is installed, so update.sh will run this again" >&2
 
 exit $fail

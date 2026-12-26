@@ -6,6 +6,7 @@ An entry named gbrain that differs is replaced. Claude's goes through its own co
 header and Gemini may not be installed, so their files are edited, and only inside that entry. Nothing here prints the
 token, or the address, which could hold a secret too. Files are created private, written beside the original and renamed over it, and the old settings are kept in a new
 backup each time. A harness that can't be connected keeps the settings it had, and the exit status is 1.
+CLAUDE_CONFIG_DIR, CODEX_HOME and GEMINI_CLI_HOME are followed as the harnesses follow them.
 
 Not covered: a harness that rewrites its settings between the last comparison and the rename.
 """
@@ -30,6 +31,11 @@ except ImportError:
 CODEX_KEYS = {"url", "http_headers", "env_http_headers", "bearer_token_env_var", "command", "args", "env", "env_vars", "cwd"}
 GEMINI_KEYS = {"type", "url", "httpUrl", "headers", "command", "args", "env", "cwd", "tcp"}
 HOME = Path.home()
+
+
+def said(name, path, changed):
+    """What main prints for a harness that is connected. The path shows which profile it was."""
+    return f"connected {name} to GBrain ({path})" if changed else f"GBrain already configured for {name} ({path})"
 
 
 class Problem(Exception):
@@ -114,6 +120,7 @@ def dump_json(config):
 def read_env(path):
     """URL and token. The file is parsed and never run, and a message about it names a line and no contents."""
     data = snapshot(path)
+    private(path)   # first, because a file that is refused below may hold a token too
     values = {}
     try:
         lines = (data or b"").decode().splitlines()
@@ -128,7 +135,6 @@ def read_env(path):
         values[match[1]] = match[3]
     if len(values) != 2 or not re.fullmatch(r"https?://[^/@?&=]+(/[^@?&=]*)?", values["GBRAIN_URL"]):
         raise Problem(f"{path} needs GBRAIN_TOKEN and GBRAIN_URL, an http(s) address without a user name, password or query")
-    private(path)
     return values["GBRAIN_URL"], values["GBRAIN_TOKEN"]
 
 
@@ -157,7 +163,7 @@ def claude(url, token):
     old = snapshot(path)
     if connected():
         private(path)
-        return False
+        return said("Claude", path, False)
     private(path)   # before the token goes in
     saved = None if old is None else backup(path, old)
     settled = False
@@ -184,7 +190,7 @@ def claude(url, token):
     if not settled:
         raise Problem("the gbrain entry couldn't be set, so its settings are as they were")
     private(path)
-    return True
+    return said("Claude", path, True)
 
 
 # --- Codex -------------------------------------------------------------------------------------
@@ -257,14 +263,18 @@ def split_codex(config):
     return connection, (rest, servers, entry)
 
 
+OFF = "gbrain is configured for Codex but disabled ({})"
+
+
 def codex(url, token):
-    folder = HOME / ".codex"
+    folder = Path(os.environ.get("CODEX_HOME") or HOME / ".codex")
     if not shutil.which("codex") and not folder.is_dir():
         return None
     path = folder / "config.toml"
-    folder.mkdir(exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
     old = snapshot(path)
     want = {"url": url, "http_headers": {"Authorization": f"Bearer {token}"}}
+    off = False
     try:
         text = (old or b"").decode()
     except UnicodeDecodeError:
@@ -276,9 +286,10 @@ def codex(url, token):
         if before is None:
             raise Problem(f"{path} isn't valid TOML")
         connection, rest = split_codex(before)
+        off = rest[2].get("enabled") is False or rest[2].get("enabled_tools") == []   # the user's choice, which stays
         if connection == want:
             private(path)
-            return False
+            return OFF.format(path) if off else said("Codex", path, False)
         new = edit_codex(text, url, token)
         after = toml(new)
         if after is None or split_codex(after) != (want, rest):
@@ -288,13 +299,13 @@ def codex(url, token):
     else:
         new = f'[mcp_servers.gbrain]\nurl = {json.dumps(url)}\nhttp_headers = {{ Authorization = {json.dumps("Bearer " + token)} }}\n'
     replace(path, old, new.encode())
-    return True
+    return OFF.format(path) if off else said("Codex", path, True)
 
 
 # --- Gemini ------------------------------------------------------------------------------------
 
 def gemini(url, token):
-    path = HOME / ".gemini" / "settings.json"
+    path = Path(os.environ.get("GEMINI_CLI_HOME") or HOME) / ".gemini" / "settings.json"
     if not path.parent.is_dir():
         return None
     old = snapshot(path)
@@ -302,7 +313,7 @@ def gemini(url, token):
     want = {"type": "http", "url": url, "headers": {"Authorization": f"Bearer {token}"}}
     if {key: value for key, value in entry.items() if key in GEMINI_KEYS} == want:
         private(path)
-        return False
+        return said("Gemini", path, False)
     kept = {key: value for key, value in entry.items() if key not in GEMINI_KEYS}
     try:
         new = dump_json({**config, "mcpServers": {**servers, "gbrain": {**kept, **want}}})
@@ -311,7 +322,7 @@ def gemini(url, token):
     if old is not None:
         backup(path, old)
     replace(path, old, new)
-    return True
+    return said("Gemini", path, True)
 
 
 def main():
@@ -326,13 +337,13 @@ def main():
         return 1
     for name, connect in (("Claude", claude), ("Codex", codex), ("Gemini", gemini)):
         try:
-            changed = connect(url, token)
+            done = connect(url, token)
         except (OSError, Problem) as problem:
             print(f"GBrain: {name}: {problem}", file=sys.stderr)
             failed = True
             continue
-        if changed is not None:
-            print(f"connected {name} to GBrain" if changed else f"GBrain already configured for {name}")
+        if done:
+            print(done)
     return 1 if failed else 0
 
 

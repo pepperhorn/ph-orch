@@ -135,7 +135,7 @@ o="$(for h in 'Users and their jobs' 'Problem and status quo' Success Anti-goals
 
 # --- SessionStart names LEAD.md for the lead only ---------------------------------------------
 export PH_ORCH_AUTOUPDATE=0   # no real kit update from the hook
-unset PH_ORCH_GUARD CLAUDE_PROJECT_DIR CLAUDE_CONFIG_DIR CODEX_HOME
+unset PH_ORCH_GUARD CLAUDE_PROJECT_DIR CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_CLI_HOME
 R="$T/repo"; mkdir -p "$R/notes/wip"
 git -C "$R" init -q -b main; git -C "$R" config user.email t@t; git -C "$R" config user.name t
 jq -n --arg v "$KV" '{MAIN_BRANCH:"main",DOCS:"notes",SWEEP_PRS:false,kitVersion:$v}' > "$R/.ph-orch.json"
@@ -345,7 +345,7 @@ again; chmod 755 "$P/AGENTS.md"; save; up >/dev/null; [ "$(stat -c %a "$P/AGENTS
 B="$T/bin"; IH="$T/ihome"; mkdir -p "$B" "$IH/.codex" "$IH/.gemini" "$IH/.config/ph-orch"
 cat > "$B/claude" <<'EOF'
 #!/usr/bin/env bash
-f="$HOME/.claude.json"; [ -e "$f" ] || echo '{}' > "$f"
+f="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"; [ -e "$f" ] || echo '{}' > "$f"
 [ -s "$f" ] || exit 1   # as the real one does
 case "${FAKE_FAIL:-} $2" in   # wrong: it reports success and writes something else
   "add add"|"remove remove") exit 9 ;;
@@ -458,6 +458,13 @@ codex_case "codex: an empty config" ""
 codex_case "codex: subtables without the entry's own table" '[mcp_servers.gbrain.tools.search]
 approval_mode = "approve"
 '
+# A gbrain entry the user disabled is brought up to date and stays disabled. That is reported, and is no failure.
+for c in 'enabled = false' 'enabled_tools = []'; do
+  codex_case "codex: an entry with $c stays disabled" $'[mcp_servers.gbrain]\ncommand = "gbrain"\n'"$c"$'\ndisabled_tools = ["x"]\n'; first="$(inst)"; rc=$?
+  printf '[mcp_servers.gbrain]\ncommand = "gbrain"\n%s\n' "$c" > "$CT"; o="$(inst)"
+  [ "$rc" = 0 ] && for m in "$o" "$first"; do [[ "$m" == *"gbrain is configured for Codex but disabled"* && "$m" != *"connected Codex"* && "$m" != *"configured for Codex ("* ]] || rc=1; done
+  [ "$rc" = 0 ] && ok "codex: $c is reported as disabled, not as connected" || bad "codex: $c is reported as disabled, not as connected" "$(grep -i 'gbrain.*codex\|codex.*gbrain' <<< "$first$o")"
+done
 refused() { # <test> <config>: the file stays as it was, and install.sh says so and fails
   local rc; printf '%s' "$2" > "$CT"; cp "$CT" "$T/was.toml"; o="$(inst)"; rc=$?
   [ "$rc" != 0 ] && cmp -s "$T/was.toml" "$CT" && [[ "$o" == *"GBrain: Codex:"* && "$o" != *gbrain_FAKE* ]] && ok "$1" || bad "$1" "$rc $(grep GBrain <<< "$o")"
@@ -525,6 +532,20 @@ for c in https://me:gbrain_FAKE_url@x.example/mcp 'https://x.example/mcp?access_
   [ "$rc" != 0 ] && cmp -s "$CT" "$T/was.toml" && [[ "$o" != *FAKE_url* && "$o" != *x.example* ]] || { bad "gbrain: an address with a secret in it is refused" "$c $rc"; c=""; break; }
 done; [ -z "$c" ] || ok "gbrain: an address with a secret in it is refused"
 
+# The harnesses' own settings folders are followed, and named
+mkdir -p "$T/prof/claude" "$T/prof/g/.gemini"; cp "$CT" "$T/was.toml"; cp "$IH/.gemini/settings.json" "$T/g"; cp "$IH/.claude.json" "$T/claude.was"; env_file https://six.example/mcp gbrain_FAKE_six
+o="$(export CLAUDE_CONFIG_DIR="$T/prof/claude" CODEX_HOME="$T/prof/codex" GEMINI_CLI_HOME="$T/prof/g"; inst)"; rc=$?
+[ "$rc $(grep -l gbrain_FAKE_six "$T/prof/claude/.claude.json" "$T/prof/codex/config.toml" "$T/prof/g/.gemini/settings.json" | xargs stat -c %a | tr '\n' ' ')" = "0 600 600 600 " ] &&
+  cmp -s "$CT" "$T/was.toml" && cmp -s "$IH/.gemini/settings.json" "$T/g" && cmp -s "$IH/.claude.json" "$T/claude.was" && ok "gbrain: CLAUDE_CONFIG_DIR, CODEX_HOME and GEMINI_CLI_HOME are followed" || bad "gbrain: CLAUDE_CONFIG_DIR, CODEX_HOME and GEMINI_CLI_HOME are followed" "$rc $(grep GBrain <<< "$o")"
+[[ "$o" == *"connected Claude to GBrain ($T/prof/claude/"*"connected Codex to GBrain ($T/prof/codex/"*"connected Gemini to GBrain ($T/prof/g/"* && "$o" != *gbrain_FAKE* ]] && ok "gbrain: it says which settings it changed" || bad "gbrain: it says which settings it changed" "$(grep GBrain <<< "$o")"
+
+# A refused credential file is made private all the same
+E="$IH/.config/ph-orch/gbrain.env"
+for c in "GBRAIN_URL=$U2?client=codex" "GBRAIN_URL= $U2" "GBRAIN_URL=ftp://x" "" $'\xff'; do
+  printf '%s\nGBRAIN_TOKEN=%s\n' "$c" "$K2" > "$E"; chmod 644 "$E"; inst >/dev/null; rc=$?
+  [ "$rc $(stat -c %a "$E")" = "1 600" ] || { bad "gbrain: a refused env file is made private" "$c: $rc $(stat -c %a "$E")"; c=stop; break; }
+done; [ "$c" = stop ] || ok "gbrain: a refused env file is made private"
+
 # A malformed credential file is never run or quoted
 for c in 'GBRAIN_TOKEN= gbrain_FAKE_two' 'GBRAIN_TOKEN=gbrain_FAKE_two; touch '"$T/ran" 'gbrain_FAKE_two' 'GBRAIN_TOKEN=$(touch '"$T/ran"')gbrain_FAKE_two'; do
   printf 'GBRAIN_URL=%s\n%s\n' "$U2" "$c" > "$IH/.config/ph-orch/gbrain.env"; cp "$CT" "$T/was.toml"; o="$(inst)"; rc=$?
@@ -572,12 +593,29 @@ rm -rf "$UC"/*; (cd "$KIT" && git ls-files -z --cached --others --exclude-standa
 git -C "$UC" push -q origin main 2>/dev/null; git -C "$UC" remote set-head origin main 2>/dev/null; git -C "$UC" reset -q --hard 3c1026d
 mkdir -p "$UH/.config/ph-orch" "$UH/.cache/ph-orch"; echo old > "$UH/.cache/ph-orch/update.log"; chmod 664 "$UH/.cache/ph-orch/update.log"
 printf 'GBRAIN_URL=%s\nGBRAIN_TOKEN=%s\n' "$U2" "$K2" > "$UH/.config/ph-orch/gbrain.env"
-upd() { HOME="$UH" XDG_CACHE_HOME="$UH/.cache" PH_ORCH_TOKENECONOMIZER=0 PATH="$B:$PATH" bash "$UC/update.sh" >/dev/null 2>&1; echo $?; }
+upd() { HOME="$UH" XDG_CACHE_HOME="$UH/.cache" PH_ORCH_TOKENECONOMIZER=0 PATH="$B:$PATH" bash ${MODE:-} "$UC/update.sh" >/dev/null 2>&1; echo $?; }
 grep -q gbrain-client "$UC/install.sh" && bad "update: the test starts from the old kit" || ok "update: the test starts from the old kit"
 o="$(FAKE_FAIL=add upd)"; o+=" $(cat "$UC/VERSION") $(FAKE_FAIL=add upd)"; [ "$o" = "1 v13 1" ] && ok "update: a failed first install of v13 is still a failure next time" || bad "update: a failed first install of v13 is still a failure next time" "$o"
 o="$(upd)"; [ "$o $(jq -r .mcpServers.gbrain.url "$UH/.claude.json")" = "0 $U2" ] && ok "update: it runs again at the same commit until it works" || bad "update: it runs again at the same commit until it works" "$o"
 : > "$UH/calls"; rm "$UH/.claude.json"; o="$(upd)"; [ "$o" = 0 ] && [ ! -s "$UH/calls" ] && ok "update: and then it doesn't" || bad "update: and then it doesn't" "$o"
 HOME="$UH" PH_ORCH_TOKENECONOMIZER=0 PATH="$B:$PATH" FAKE_FAIL=add bash "$UC/install.sh" >/dev/null 2>&1; upd >/dev/null; [ -s "$UH/calls" ] && ok "update: a failed install by hand is tried again too" || bad "update: a failed install by hand is tried again too"
+# A commit or record that can't be read, or isn't a full commit id, runs the installer and claims nothing
+upd >/dev/null; rec="$(ls "$UH"/.config/ph-orch/installed-*)"; o=""
+ran() { # <case>: the next update runs install.sh, works and doesn't say it is up to date
+  : > "$UH/.cache/ph-orch/update.log"; [ "$(upd)" = 0 ] && grep -q 'install.sh ok' "$UH/.cache/ph-orch/update.log" && ! grep -q 'up to date' "$UH/.cache/ph-orch/update.log" || o+="$1; "
+}
+real="$(command -v git)"
+for c in 'exit 7' 'echo; exit 0' 'echo abc1234; exit 0' 'exec "$real" "$@" --verify --short'; do
+  printf '#!/usr/bin/env bash\nreal=%q\n[ "$*" != "rev-parse HEAD" ] || { %s; }\nexec "$real" "$@"\n' "$real" "$c" > "$B/git"; chmod +x "$B/git"; for MODE in "" "-e" "-o pipefail" "-euo pipefail"; do ran "bash $MODE, rev-parse: $c"; done; MODE=""; rm "$B/git"
+done
+for c in "" abc1234 "$(git -C "$UC" rev-parse HEAD) x" "$(git -C "$UC" rev-parse HEAD | cut -c1-39)"; do printf '%s\n' "$c" > "$rec"; ran "record: $c"; done
+printf '#!/usr/bin/env bash\ncase "$*" in *installed-*) exec %q "$@"; esac\nexec %q "$@"\n' "$(command -v false)" "$(command -v cat)" > "$B/cat"; chmod +x "$B/cat"; ran "record: unreadable"; rm "$B/cat"
+[ -z "$o" ] && ok "update: a commit or record it can't read means install again" || bad "update: a commit or record it can't read means install again" "$o"
+[ "$(upd)" = 0 ] && tail -1 "$UH/.cache/ph-orch/update.log" | grep -q 'up to date' && ok "update: a good record is believed" || bad "update: a good record is believed"
+mkdir -p "$T/w/work"; cp -r "$UC" "$T/w/work/kit"; cp -r "$UC" "$T/w/work-kit"
+two() { HOME="$UH" XDG_CACHE_HOME="$UH/.cache" PH_ORCH_TOKENECONOMIZER=0 PATH="$B:$PATH" bash "$T/w/$1" >/dev/null 2>&1; echo $?; }
+rm -f "$UH/.claude.json"; o="$(FAKE_FAIL=add two work/kit/install.sh)$(PH_ORCH_GBRAIN_ENV="$T/none" two work-kit/install.sh)$(two work/kit/update.sh)"
+[ "$o" = 100 ] && [ -e "$UH/.claude.json" ] && [ "$(readlink "$UH/.claude/skills/orch-init")" = "$T/w/work/kit/skills/orch-init" ] && ok "update: work/kit and work-kit have records of their own" || bad "update: work/kit and work-kit have records of their own" "$o"
 [ "$(stat -c %a "$UH/.cache/ph-orch/update.log")" = 600 ] && ! grep -qE 'gbrain_FAKE|two\.example' "$UH/.cache/ph-orch/update.log" && ok "update: the log is private, with no token or address" || bad "update: the log is private, with no token or address"
 
 # --- wording that has to match across the kit ----------------------------------------------------
