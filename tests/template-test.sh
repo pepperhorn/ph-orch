@@ -223,10 +223,10 @@ o="$(up)"; rc=$?
 [ "$rc" = 2 ] && seen "$o" '.outcome == "refused" and (.needs | length == 2 and any(startswith("REQUIRED_CHECKS")) and any(startswith("WORKTREE_SETUP")))' && [ -z "$(git -C "$P" status --porcelain)" ] \
   && ok "upgrade: refuses, writing nothing, until the settings are right" || bad "upgrade: refuses, writing nothing, until the settings are right" "$rc $o"
 jq '.REQUIRED_CHECKS=[] | .WORKTREE_SETUP="npm ci  # secrets are in the main checkout"' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"
-o="$(up)"; report="$o"
-check "upgrade: done from v12, asking only about the customised file and the ledger" "$o" '.outcome == "done" and .from == "v12" and .customised == [".claude/agents/orch-reviewer.md"] and .ledger == "needs-column"'
-[ "$(tail -1 "$P/.claude/agents/orch-reviewer.md")" = "# mine" ] && git -C "$P" diff --quiet -- docs/wip .claude/agents/orch-reviewer.md \
-  && ok "upgrade: a customised file and the ledger wait for the user" || bad "upgrade: a customised file and the ledger wait for the user"
+BP="$T/cfg.v12"; git -C "$P" show HEAD:.ph-orch.json > "$BP"; o="$(up)"; report="$o"
+check "upgrade: done from v12, asking only about the customised file" "$o" '.outcome == "done" and .from == "v12" and .customised == [".claude/agents/orch-reviewer.md"] and .ledger == "upgraded" and (.written | index("docs/wip/LEDGER.md"))'
+[ "$(tail -1 "$P/.claude/agents/orch-reviewer.md")" = "# mine" ] && git -C "$P" diff --quiet -- .claude/agents/orch-reviewer.md \
+  && ok "upgrade: a customised file waits for the user" || bad "upgrade: a customised file waits for the user"
 o="$(grep -rnE '\{\{[A-Z_]+\}\}' "$P" --include='*.md')"; [ -z "$o" ] && ok "upgrade: no placeholder left" || bad "upgrade: no placeholder left" "$o"
 o="$(for f in AGENTS.md CLAUDE.md GEMINI.md docs/LEAD.md; do [ "$(grep -c "^<!-- ph-orch:begin $KV " "$P/$f")$(grep -c 'ph-orch:begin' "$P/$f")$(grep -c 'ph-orch:end' "$P/$f")" = 111 ] || echo "$f"; done)"
 [ -z "$o" ] && ok "upgrade: one managed block per file" || bad "upgrade: one managed block per file" "$o"
@@ -239,15 +239,17 @@ needs() { (. "$KIT/hooks/lib.sh"; PH_ROOT="$P" PH_CFG="$P/.ph-orch.json"; ph_led
 save() { git -C "$P" add -A && git -C "$P" commit -qm "${1:-save}"; }
 git -C "$P" diff --cached --quiet && [ "$(git -C "$P" status --porcelain | cut -c4- | sort)" = "$(jq -r '.written[]' <<< "$report" | sort)" ] \
   && ok "upgrade: lists what it wrote and stages nothing" || bad "upgrade: lists what it wrote and stages nothing" "$(git -C "$P" status --porcelain)"
-save; before="$(needs)"; o="$(up --ledger)"
-check "upgrade: --ledger adds only the column" "$o" '.ledger == "upgraded" and .written == ["docs/wip/LEDGER.md"]'
-PL="$P/docs/wip/LEDGER.md"
+PL="$P/docs/wip/LEDGER.md"; git -C "$P" show HEAD:docs/wip/LEDGER.md > "$T/ledger.v12"
+before="$(P="$T/before"; mkdir -p "$P/docs/wip"; cp "$BP" "$P/.ph-orch.json"; cp "$T/ledger.v12" "$P/docs/wip/LEDGER.md"; needs)"
+# without its new cells and the two legend lines, the new ledger is the old one, but for a short row filled up to the header
+o="$(sed -E '/^> (Autonomy|GBrain):/d; /^## Active/,/^## Done/{s/(\| Waiting on \|) Autonomy \|/\1/; s/^(\| 000[12] .*\|) gated \|/\1/; s/^\|---\|/|/}' "$PL" | diff "$T/ledger.v12" - | grep '^[<>]')"
+[ "$o" = "$(printf '< | 0002 | short | planned |\n> | 0002 | short | planned | | | | | | | | | | |')" ] && ok "upgrade: the ledger gains the column and loses nothing" || bad "upgrade: the ledger gains the column and loses nothing" "$o"
 grep -qxF '| 0001 | a \| b | ready | lead: merge | gated | codex | | #5 | | | | | | |' "$PL" && grep -qxF '| 0002 | short | planned | | gated | | | | | | | | | |' "$PL" \
   && [ "$(grep '^| K | Title | Status' "$PL")" = "$(grep '^| K | Title | Status' "$LG")" ] && ok "upgrade: Active rows are gated under the new column" || bad "upgrade: Active rows are gated under the new column" "$(grep '^| ' "$PL" | head -4)"
 [ -n "$before" ] && [ "$(needs)" = "$before" ] && ok "upgrade: the hooks see the same rows" || bad "upgrade: the hooks see the same rows" "$before / $(needs)"
 has "upgrade: ledger legend" "$PL" '> Autonomy: `gated` · `item` · `e2e`'
-git -C "$P" add -A; git -C "$P" commit -qm v13
-o="$(up --ledger)"; [ -z "$(git -C "$P" status --porcelain)" ] && seen "$o" '.written == [] and .ledger == "current"' && ok "upgrade: a second run changes nothing" || bad "upgrade: a second run changes nothing" "$o"
+save v13
+o="$(up)"; [ -z "$(git -C "$P" status --porcelain)" ] && seen "$o" '.written == [] and .ledger == "current"' && ok "upgrade: a second run changes nothing" || bad "upgrade: a second run changes nothing" "$o"
 git init -q --bare "$T/p.git"; git -C "$P" remote add origin "$T/p.git"; git -C "$P" push -q -u origin main 2>/dev/null
 o="$(cd "$P" && bash "$KIT/scripts/orch-ledger" set 0002 --autonomy item)"; check "upgrade: orch-ledger works on the upgraded ledger" "$o" '.outcome == "updated"'
 o="$(cd "$P" && bash "$KIT/scripts/orch-ledger" archive)"; check "upgrade: orch-ledger archive works on it" "$o" '.outcome == "archived"'
@@ -295,7 +297,7 @@ again; jq 'del(.SPEC_MODEL)' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph
 for c in 'jq *scan*' 'jq *reduce*' 'grep *A-Z_*' 'git *status*' 'git *ls-files*' 'git *check-ignore*' 'git *log*--raw*' 'cmp *' 'awk *' 'realpath *docs*' 'sort *' 'cp *'; do
   again; breaks "${c%% *}" "${c#* }" 'exit 5'; holds "upgrade: a failing ${c%% *} (${c#* }) stops it" "$(fup)"
 done
-again; breaks cat '*docs/wip/LEDGER.md' '"$real" "$@" | head -c 40; exit 5'; holds "upgrade: half a ledger isn't a ledger" "$(fup --ledger)"
+again; breaks cat '*docs/wip/LEDGER.md' '"$real" "$@" | head -c 40; exit 5'; holds "upgrade: half a ledger isn't a ledger" "$(fup)"
 again; mkdir "$T/full"; echo x > "$T/full/keep"; breaks ls '*' 'exit 5'; o="$(fup --render "$T/full")"; o+="$(up --render "$T/full")"
 [ "$(ls "$T/full")" = keep ] && [[ "$o" == *'"error"'*'"refused"'* ]] && ok "upgrade: --render needs a folder proven empty" || bad "upgrade: --render needs a folder proven empty" "$o"
 set_cfg() { jq "$1" "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"; save; }
@@ -336,6 +338,17 @@ again; git -C "$P" checkout -q -b feature; holds "upgrade: refuses another branc
 again; jq '.DOCS="../elsewhere" | .DECISIONS="../elsewhere/adr" | .LEDGER="../elsewhere/L.md"' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"; save; o="$(up)"
 holds "upgrade: refuses paths outside the repository" "$o" '.needs | length > 5 and all(.[]; startswith("../elsewhere"))'; [ ! -e "$T/elsewhere" ] && ok "upgrade: and writes nothing there" || bad "upgrade: and writes nothing there"
 again; jq '.LEDGER="docs/README.md"' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"; save; holds "upgrade: refuses one path for two files" "$(up)" '.needs[0] | contains("used for two files")'
+# upgrade.sh accepts a ledger path exactly when orch-ledger does
+for c in docs/LEDGER.md docs/a..b/LEDGER.md status/LEDGER.md docs2/wip/LEDGER.md LEDGER.md; do
+  again; mkdir -p "$P/$(dirname "$c")"; git -C "$P" mv docs/wip/LEDGER.md "$c"; set_cfg ".LEDGER=\"$c\""
+  rm -rf "$T/lp.git"; git init -q --bare "$T/lp.git"; git -C "$P" remote add origin "$T/lp.git"; git -C "$P" push -q origin main 2>/dev/null
+  w="$(cd "$P" && bash "$KIT/scripts/orch-ledger" set 0001 --log x)"; git -C "$P" reset -q --hard; o="$(up)"
+  case "$c" in
+    docs/*) seen "$w" '.outcome == "updated"' && seen "$o" '.outcome == "done" and .ledger == "upgraded"' && ok "upgrade: takes the ledger path $c, as orch-ledger does" || bad "upgrade: takes the ledger path $c, as orch-ledger does" "$w $o" ;;
+    *) seen "$w" '.outcome == "refused" and (.error | contains("inside docs/"))' || bad "upgrade: orch-ledger refuses $c" "$w"
+      holds "upgrade: refuses the ledger path $c, as orch-ledger does" "$o" ".needs == [\"LEDGER: $c isn't inside docs/\"]" ;;
+  esac
+done
 again; mv "$P/AGENTS.md" "$P/rules.md"; ln -s rules.md "$P/AGENTS.md"; save; holds "upgrade: a linked AGENTS.md doesn't count as upgraded" "$(up)" '.needs | length == 1 and (.[0] | startswith("AGENTS.md: a link"))'
 again; jq '.SWARM_MAX=null' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"; save; holds "upgrade: SWARM_MAX null isn't 4" "$(up)"
 again; jq 'del(.SWARM_MAX)' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"; up >/dev/null; [ "$(jq .SWARM_MAX "$P/.ph-orch.json")" = 4 ] && ok "upgrade: SWARM_MAX defaults to 4" || bad "upgrade: SWARM_MAX defaults to 4"
@@ -642,6 +655,17 @@ o="$(cd "$KIT" && grep -rnE 'ts\.net|:8448' README.md install.sh update.sh share
 SK="$KIT/skills"
 o="$(grep '^\*\*Scripts\*\*' "$SK/orch-dispatch/SKILL.md")"; [[ "$o" == *orch-ledger*orch-merge*orch-cleanup* ]] && ok "kit: orch-dispatch names the three scripts" || bad "kit: orch-dispatch names the three scripts" "$o"
 o="$(grep -rnE 'safe_remove|neither CI nor|8 (running )?children|children at 8' "$KIT/README.md" "$SK" "$KIT/template")"; [ -z "$o" ] && ok "kit: no stale wording" || bad "kit: no stale wording" "$o"
+o="$(grep -rnE '`\[\]` (if|where|when) (no|the repo has no|there)|ledger: needs-column|upgrade\.sh"? --ledger' "$KIT/README.md" "$SK" "$KIT/template")"; [ -z "$o" ] && grep -qF 'Write `[]` only once the user confirms' "$SK/orch-init/SKILL.md" \
+  && ok "kit: nothing infers an empty REQUIRED_CHECKS or offers the ledger column" || bad "kit: nothing infers an empty REQUIRED_CHECKS or offers the ledger column" "$o"
+o="$(awk '/^```/{on=!on; next} on && /orch-ledger archive/' "$SK/orch-sweep/SKILL.md")"; [ -z "$o" ] && grep -qF "**Don't run it unasked**" "$SK/orch-sweep/SKILL.md" && ok "kit: the sweep recommends the archive and doesn't run it" || bad "kit: the sweep recommends the archive and doesn't run it" "$o"
+o="$(grep -nE '<MAIN>|<main>|orch/K-<slug>|K-<slug>`' "$SK/orch-fix/SKILL.md" "$SK/orch-deslop/SKILL.md")"; [ -z "$o" ] && ok "kit: fix and deslop assume no base and no branch name" || bad "kit: fix and deslop assume no base and no branch name" "$o"
+for f in orch-fix orch-deslop; do has "kit: $f reads the PR's real base and head" "$SK/$f/SKILL.md" 'gh pr view <n> --json baseRefName,headRefName'; done
+section "$SK/orch-dispatch/SKILL.md" "A. Pre-flight" > "$T/preflight"; o="$(grep -n 'orch-ledger set <K>' "$T/preflight")"
+[ -z "$o" ] && grep -qF 'orch-ledger set NNNN --autonomy' "$T/preflight" && ok "kit: pre-flight sets the item row" || bad "kit: pre-flight sets the item row" "$o"
+section "$SK/orch-spec/SKILL.md" "D. Spec review (before approval)" > "$T/specreview"; section "$SK/orch-dispatch/SKILL.md" "E. Review rounds (on the PR)" > "$T/prreview"
+BLOCKED="\`BLOCKED\` (with \`url=none\`) is only for a review you couldn't do at all, such as a commit that won't check out. Give the reason above the line."
+for f in "$SK/orch-review/SKILL.md" "$KIT/template/.claude/agents/orch-reviewer.md" "$T/preflight" "$T/prreview" "$T/specreview"; do has "kit: one BLOCKED rule: $(basename "$f")" "$f" "$BLOCKED"; done
+for f in "$T/preflight" "$T/specreview"; do has "kit: $(basename "$f") brief: lead thread" "$f" 'Lead thread: <lead thread id'; grep -qE 'Bulletin: .*git show <REMOTE>/<MAIN>:' "$f" && ok "kit: $(basename "$f") brief: bulletin" || bad "kit: $(basename "$f") brief: bulletin"; done
 [ "$(cat "$KIT/VERSION")" = v13 ] && grep -qF '**Kit v13**' "$KIT/README.md" && ok "kit: v13 in VERSION and the README" || bad "kit: v13 in VERSION and the README"
 
 echo "---"; echo "$pass passed, $fail failed"

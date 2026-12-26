@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # The deterministic part of orch-init, for a new project and for an upgrade. Run it from the project's main checkout, on
 # its main branch, after writing every value to .ph-orch.json. It never stages or commits.
-#   upgrade.sh                 render the managed blocks and missing files, update what nobody changed, set kitVersion
-#   upgrade.sh --ledger        the same, and add the Autonomy column to an existing ledger (needs the user's OK)
+#   upgrade.sh                 render the managed blocks and missing files, update what nobody changed, add the Autonomy
+#                              column to an existing ledger, set kitVersion
 #   upgrade.sh --render <dir>  only write every current template, rendered, to a new or empty folder outside the project
 #
 # Without a question, it only touches what the kit owns: the text between the ph-orch markers, files that don't exist yet,
-# and files that match an earlier version of their kit template. Anything else is reported under "customised", and the
+# files that match an earlier version of their kit template, and that one ledger column. Anything else is reported under "customised", and the
 # skill asks about it.
 #
 # Every read is checked before its result is used, and every file is read once: the new version is built from that copy,
@@ -17,7 +17,7 @@
 # Not covered: a branch switch, a folder swapped for a link, or an edit in the moment before a rename, while this runs.
 #
 # Prints one JSON object: outcome ("done", "refused" or "error"), from, to, written, customised and ledger ("new",
-# "current", "needs-column" or "upgraded"); or error, with needs (what to fix first) or next.
+# "current" or "upgraded"); or error, with needs (what to fix first) or next.
 # Exit: 0 done, 1 error, when files may have been written, 2 refused, with nothing written.
 set +e -uo pipefail   # the checks below don't depend on the flags of the calling shell
 NEXT="files may have been written: inspect git status before you run this again"
@@ -30,7 +30,7 @@ cli_known() { printf ',"next":"%s"' "$NEXT"; }   # for lib.sh, when it has to re
 refuse() { local e="$1"; shift; ph_cli_report refused 2 --arg e "$e" --args '{outcome:"refused",error:$e,needs:$ARGS.positional}' -- "$@"; }
 cli_cleanup() { [ "${#TEMPS[@]}" -eq 0 ] || rm -f -- "${TEMPS[@]}"; }
 
-PLANNED=() TEMPS=() CUSTOMISED=() LEDGER_STATE="" ADD_COLUMN="" RENDER_TO=""
+PLANNED=() TEMPS=() CUSTOMISED=() LEDGER_STATE="" RENDER_TO=""
 BEGIN='<!-- ph-orch:begin ' END='<!-- ph-orch:end -->'
 MANAGED="AGENTS.md CLAUDE.md GEMINI.md docs/LEAD.md"
 VERSION_RE='^v[0-9]+(\.[0-9]+)*$'
@@ -112,7 +112,7 @@ from_kit() {
   return 1
 }
 
-# ledger <path>: say whether the Active tables have an Autonomy column and, with --ledger, add it after Waiting on
+# ledger <path>: give every Active table an Autonomy column after Waiting on, with gated in each row. Nothing else changes
 ledger() {
   local path="$1" cur="$PH_TMP/cur/$1" rec f i k w="" need="" active="" lines legend n=0 div
   ph_ledger_table "$cur" > "$PH_TMP/table" || fail "can't parse $path"
@@ -139,7 +139,6 @@ ledger() {
   done < "$PH_TMP/table"
   [ -n "$active" ] || refuse "$path has no Active table" "$path"
   if [ -z "$need" ]; then LEDGER_STATE=current; return; fi
-  if [ -z "$ADD_COLUMN" ]; then LEDGER_STATE=needs-column; return; fi
   for legend in Autonomy GBrain; do   # the template explains both
     k=""
     for i in "${!lines[@]}"; do
@@ -166,7 +165,7 @@ row() { # <index in the record of Waiting on> <new cell> <columns> <cell>… →
 settings() {
   local needs=() why='
     (if has("REQUIRED_CHECKS") and (.REQUIRED_CHECKS | . == null or (type == "array" and all(.[]; type == "string" and . != ""))) then empty
-     else "REQUIRED_CHECKS: an array of check names that must pass, [] for no CI, or null for every reported check" end),
+     else "REQUIRED_CHECKS: an array of check names that must pass, null for every reported check, or [] once the user has confirmed there is no CI of any kind" end),
     (if .SWARM_MAX | (type == "number" and . >= 0 and . == floor) or (type == "string" and test("^[0-9]+$")) then empty
      else "SWARM_MAX: a whole number" end),
     (if .WORKTREE_SETUP | type == "string" or . == null then empty else "WORKTREE_SETUP: a string" end)'
@@ -249,9 +248,8 @@ publish() {
 ph_cli_start
 case "$#:${1:-}" in
   0:) ;;
-  1:--ledger) ADD_COLUMN=1 ;;
   2:--render) RENDER_TO="$2"; [[ "$RENDER_TO" == /* ]] || fail "usage: upgrade.sh --render <absolute path of an empty folder>" ;;
-  *) fail "usage: upgrade.sh [--ledger | --render <dir>]" ;;
+  *) fail "usage: upgrade.sh [--render <dir>]" ;;
 esac
 PH_STEP="checking the project"
 ph_cli_checkout || refuse "$WHY"   # leaves a copy of .ph-orch.json in $PH_TMP/config, which every setting is read from
@@ -305,6 +303,9 @@ fi
 
 PH_STEP="reading the project's files"
 targets "$PH_ROOT"
+# the rule orch-ledger applies on every call: a ledger outside it could never be updated again
+[[ "$LEDGER" == "$DOCS"/?* && ! "/$LEDGER/" =~ //|/\.\.?/ ]] ||
+  refuse "orch-ledger only works on a ledger inside DOCS, so nothing was changed. Move the ledger there and update LEDGER first" "LEDGER: $LEDGER isn't inside $DOCS/"
 clean
 mkdir -p "$PH_TMP/cur" && cp -- "$PH_TMP/config" "$PH_TMP/cur/.ph-orch.json" || fail "can't copy .ph-orch.json"
 for f in "${TARGETS[@]}"; do

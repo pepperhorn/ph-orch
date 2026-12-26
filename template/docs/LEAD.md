@@ -64,7 +64,7 @@ Spec reviews run under `orch-spec`, plan reviews under `orch-dispatch` §A, and 
 - **Waiting on** says who has the next move: `child <clientRequestId>` (e.g. `child 0007-t2-impl-r1`), `review <clientRequestId>`, `ci`, `human: <why>`, `deps: <blockers and waits>`, or `lead: <next action>`. Use `clientRequestId` in ledger cells and log the full `taskId` and `childThreadId`. Set Waiting on at every status change. A row needs you when Waiting on starts with `lead`, or when it's empty and the status is dispatched, in-review, changes-requested, ready, or merged. `blocked` and `parked` rows never need you.
 - **Autonomy** holds the item's level. Set it with `orch-ledger set <K> --autonomy <level>` once the human's instruction is confirmed (see Autonomy below). Empty means `gated`.
 - **Closing** a row needs `GBrain: <page slugs>`, `GBrain: none` or `GBrain: pending` in its Log line (see GBrain below).
-- `orch-ledger archive` moves Done rows and Log lines older than 30 days to `LEDGER-archive.md` beside the ledger. You don't need to read the archive unless you're looking for history.
+- `orch-ledger archive` moves Done rows and Log lines older than 30 days to `LEDGER-archive.md` beside the ledger. Run it when the human says so, or at `e2e`. You don't need to read the archive unless you're looking for history.
 - **Bulletin.** Append to `{{DOCS}}/handoffs/NNNN-notes.md` when a return handoff or a question has something the item's other agents need: a contract change, an answer, a gotcha. You are its only writer. Commit and push it to `{{MAIN_BRANCH}}`, because children read it from the remote.
 
 ## Autonomy

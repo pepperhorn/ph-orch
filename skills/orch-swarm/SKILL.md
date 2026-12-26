@@ -25,7 +25,7 @@ It is a poor fit for coupled logic, uncertain design, refactors through shared f
 **Then suggest it and wait**, with your evidence for each point. If the human asked for the swarm, name any point that fails. Either way, tell them in plain words:
 > Shards merge into the integration branch after review without asking you again. The final PR to main follows the item's autonomy level and the `AUTO_MERGE` limits.
 
-Add whether all, some (name them) or none of the shard PRs would run CI. If any would, offer to go ahead anyway. Log the answer with `orch-ledger set <K> --log "swarm accepted, shard merges included: <where>"`. **Without that logged acceptance, don't merge T0 or any shard.** The one exception is autonomy `e2e`, which also lets you start unasked. It counts only if the human set it for this item and you confirmed that (`LEAD.md` §Autonomy); a spec header alone doesn't. Then put the CI finding in your report.
+Add whether all, some (name them) or none of the shard PRs would run CI. If any would, offer to go ahead anyway. Log the answer on the item row with `orch-ledger set NNNN --log "swarm accepted, shard merges included: <where>"`. **Without that logged acceptance, don't merge T0 or any shard.** The one exception is autonomy `e2e`, which also lets you start unasked. It counts only if the human set it for this item and you confirmed that (`LEAD.md` §Autonomy); a spec header alone doesn't. Then put the CI finding in your report.
 
 ## Plan shape
 Fix the plan if any of this is missing, then get it through "Plan review" in `orch-dispatch` "A. Pre-flight", which every swarm needs.
@@ -65,7 +65,7 @@ A **wave** is the shards at one dependency level, including any fix or interface
   ```
   - It needs an `approve` verdict for the current head and a passing shard Verify, with one `--verify` per command. The logged acceptance (or confirmed `e2e`) replaces the merge permission `orch-dispatch` asks for. Tripwires still stop you.
   - On this base `orch-merge` waives required check names, but a **reported** check that is pending or failed still stops the merge. Handle every outcome as in "F. Merge". Don't add a CI label to a shard PR.
-  - On `merged`, skip the item verification and closing in "F. Merge". Run `orch-ledger set <K> --status merged --waiting "deps: final PR" --log "<PR url> merged into orch/NNNN-int"`.
+  - On `merged`, a merge that `orch-sweep` recovers included, skip the item verification and closing in "F. Merge": both wait for the final PR. Run `orch-ledger set <K> --status merged --waiting "deps: final PR" --log "<PR url> merged into orch/NNNN-int"`.
   - `kept` may list the `t3/…` branch the worktree started on, because it sits on docs commits that only `$MAIN` has. The final PR can do the same. Remove it with `orch-dispatch` "Safe removal": `orch-cleanup --safe $REMOTE/$MAIN --branch <t3/… branch>`.
   - Update a shard branch from `orch/NNNN-int` only on `conflict`, or when it needs a contract merged since it started. The new head needs a review.
 - **Verify the wave** yourself, in the turn its last shard merges. If you can't, set the integration row to `--waiting "lead: verify wave <n>"`. Run one command per step and check its result before the next. Steps 4 and 5 run in the scratch worktree, the rest in your main checkout:
@@ -94,11 +94,11 @@ A **wave** is the shards at one dependency level, including any fix or interface
   - `wave <n> PARTIAL at <tip>: unmerged <shards>; failed <commands>; deferred <commands not run>`
 
   While shards are blocked you may run the commands that don't need them, but the result is PARTIAL. Once they merge, run the complete list on the new tip.
-- **A list command fails:** send it to the task that owns the broken files, as a fresh child on `orch/K-fix<n>` from `orch/NNNN-int`: same key, same Owns, normal review and merge. Set its row back to `dispatched`. If no task owns them, add one to this wave in the plan and get it reviewed. A failure outside the list isn't a defect yet.
+- **A list command fails:** send it to the task that owns the broken files, as a fresh child on `orch/K-fix<n>` from `orch/NNNN-int`: same key, same Owns, normal review and merge. Set its row back to `dispatched`. If no task owns them, add one to this wave in the plan, get it reviewed, and add its row by hand, committed and pushed. A failure outside the list isn't a defect yet.
 - **A shard you give up on** leaves its wave only through a reviewed plan edit. If that drops an acceptance criterion, it is a spec change, so ask the human.
 - **Cross-shard notes.** The bulletin, `QUESTION`, `RESULT` and GBrain rules are those of `orch-dispatch` "C. Delegate (T3 orchestration v2)". Shards don't message each other: put what siblings need in the bulletin.
 - **A contract changes.** Update the bulletin and push it, then send each affected running shard the change and the `orch/NNNN-int` SHA that carries it with `t3_thread_send`. The message queues until its turn ends.
-- **Two or more shards block on the same missing contract.** Stop launching. Add an interfaces task to this wave in the plan, get the edited plan approved, and merge that task. Then resume the affected shards with the merged contract.
+- **Two or more shards block on the same missing contract.** Stop launching. Add an interfaces task to this wave in the plan, get the edited plan approved, add its row as above, and merge that task. Then resume the affected shards with the merged contract.
 
 ## Final PR
 1. When the last wave is PASS, dispatch the integration task with `orch/NNNN-int` in place of `orch/K-<slug>` in its handoff and brief, so it starts with `git fetch <REMOTE>`, then `git switch -c orch/NNNN-int <REMOTE>/orch/NNNN-int` and pushes there. It adds the end-to-end tests, runs the **full item Verify**, fixes what fails, and opens one draft PR to `$MAIN` titled `NNNN: <title>`. Nothing else merges into the branch from here on.
@@ -108,11 +108,11 @@ A **wave** is the shards at one dependency level, including any fix or interface
    orch-merge <final PR> --sha <full reviewed sha> --base $MAIN --verify "<item Verify>"
    ```
    This is what removes the integration branch and its worktree. Never remove them before this PR has merged.
-4. After "F. Merge" has verified the item on `$MAIN`, close every row of the item: the shards with `--gbrain none` unless one taught something on its own, and the integration row with the item's slugs (`orch-dispatch` "G. GBrain write-back (lead only)"). Set the handoffs to `closed` only now, because `$MAIN` doesn't have the shards' return handoffs until this merge.
+4. After "F. Merge" has verified the item on `$MAIN`, set the handoffs to `closed`, and commit and push that. It waits until now because `$MAIN` doesn't have the shards' return handoffs before this merge. Then close every row of the item: the shards with `--gbrain none` unless one taught something on its own, and the integration row and the item row with the item's slugs (`orch-dispatch` "G. GBrain write-back (lead only)").
 
 ## Track and report
-- One ledger row per task key, kept as in `orch-dispatch` "Ledger discipline". Two waits are specific to a swarm, besides `deps: final PR` above:
-  - A shard in a later wave stays `planned` at `deps: wave <n>`, the wave that must pass first.
+- One ledger row per task key, T0 and integration included, all added on the first dispatch (`orch-dispatch` "B. Write dispatch handoffs, commit, and push") and kept as in `orch-dispatch` "Ledger discipline". Two waits are specific to a swarm, besides `deps: final PR` above:
+  - A shard in a later wave stays `planned` at `deps: wave <n>`, the wave that must pass first. Wave 1 waits at `deps: T0`.
   - A shard or fix round with no free slot waits on `child <clientRequestId>`, an implementer holding one, so the end-of-turn audit leaves it alone. When any slot frees, set the next one to `lead: delegate` and launch it in the same turn.
 - Report each wave's merged, in-review and blocked tasks, who the open ones wait on, and its PASS or PARTIAL.
 - **Trial metrics.** The repo's first swarm is a trial of this design. Log `swarm started <date -Is>` on the integration row at the first dispatch. When you close that row, log one line and include it in the report. Mark estimates with `~`: `swarm trial: wall-clock <h:mm>; lead tool calls <n>; review rounds t0=<n> t1=<n> … final=<n>; contract blocks <n>; CI runs <n>`

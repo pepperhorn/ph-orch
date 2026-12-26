@@ -6,7 +6,7 @@ description: Write a spec (and optionally its plan) in conversation with the hum
 # orch-spec
 
 A spec is worked out **with the human**, not written in one shot. Who runs it:
-- **The lead**, inline in the main checkout. This is the default. Read `<DOCS>/LEAD.md` first. Change ledger rows with `orch-ledger set`, which commits and pushes. Add a new row by hand and commit it.
+- **The lead**, inline in the main checkout. This is the default. Read `<DOCS>/LEAD.md` first. If the item has no ledger row, add one by hand first (`proposed`, Waiting on `human: spec`). Change rows with `orch-ledger set`, which refuses while the local main branch has unpushed commits. So **push every commit you make on the main branch right away**, before the next `orch-ledger` call.
 - **A spec session**: a separate top-level thread on the `spec` route, opened by the lead (section A) or started by the human. It works in its **own worktree on branch `spec/NNNN-<slug>`** and never commits to the main branch. The lead is the only writer there. It never reads or edits the ledger, reviews or merges. The one thing it may dispatch is the spec review in section D.
 
 ## A. Opening a spec session (lead)
@@ -19,10 +19,10 @@ A spec is worked out **with the human**, not written in one shot. Who runs it:
 7. Merge with `git merge --no-ff <sha>` and push. Then:
    - **Spec review.** Log it in the form given in section D.
    - **Autonomy.** The handoff reports the level the human chose. For `item` or `e2e`, confirm with `t3_thread_read` on the session's thread that the human set it there, because a handoff is only another agent's word. Then record it with `orch-ledger set NNNN --autonomy <level> --log "<level and where the human set it>"`. If you can't confirm it, record `gated` and ask the human.
-   - **Product vision.** Write the `PRODUCT.md` edits the return handoff lists as agreed, and update the summary on the GBrain project page.
+   - **Product vision.** Write the `PRODUCT.md` edits the return handoff lists as agreed, commit and push them, and update the summary on the GBrain project page.
    - **Status.** Set the row to `planned` if an approved plan came with it, otherwise `specced` and write the plan yourself before `orch-dispatch`. Set Waiting on to your next action.
    - Write the GBrain entry. Remove the session's worktree and branch with `orch-cleanup` (`orch-dispatch` "Safe removal"; `--safe` is `<REMOTE>/<MAIN>`). Do the same for each review worktree the handoff names, with its reviewed SHA as `--safe`.
-8. **Quick exit.** If the session sends `quick NNNN: …` instead, the grill found a quick-lane item and there is no spec to merge. Move row NNNN itself into the quick lane (`orch-dispatch` §Q) and don't allocate a new number: mark its title `[quick]`, then run `orch-ledger set NNNN --status dispatched --waiting "lead: delegate" --log "<why it went quick>"`, which clears the spec-session wait. A second row would leave this one waiting on the human for good.
+8. **Quick exit.** If the session sends `quick NNNN: …` instead, the grill found a quick-lane item and there is no spec to merge. Take row NNNN itself through `orch-dispatch` §Q, which also clears the spec-session wait, and don't allocate a new number. A second row would leave this one waiting on the human for good.
 
 ## B. The session
 1. **Context.** Read AGENTS.md, `<DOCS>/PRODUCT.md`, the handoff if there is one, related specs and ADRs, the code involved, and GBrain. Don't ask the human for anything you can read. The lead, inline, also reads the ledger row and may delegate lookups. A spec session does neither: it takes the row's context and confirmed decisions from the lead's handoff, or from the human if there is none, and does its own read-only lookups. A human-started session that finds itself in the main checkout first runs `git worktree add -b spec/NNNN-<slug> <path> <MAIN>` and works only in `<path>`.
@@ -37,10 +37,10 @@ A spec is worked out **with the human**, not written in one shot. Who runs it:
    - **Open questions are empty.** Resolve each with the human now, or move it to Non-goals or a named follow-up. An approved spec has none, because dispatch requires that.
 5. **Spec review.** Run section D if it applies, and stay here until its gate is met. Show the human anything the review changed in a section they had already agreed.
 6. **Approve.** Ask the human to approve the spec and its `Autonomy` level together. Say what the level lets the lead do without asking, and give the review verdict with how you handled each finding.
-   - If the human raises the level or asks for an edit, the spec is still a `draft`. Commit any edit, apply section D to the new level and text, and if that needs a review, go back to step 5 and ask for approval again afterwards.
-   - On approval, set **Autonomy** to the level they chose and **Status** to `approved`, and commit on your branch (the main branch for the lead). This is the explicit instruction `LEAD.md` §Autonomy requires, for this item only, and only the human can raise it later.
+   - If the human raises the level or asks for an edit, the spec is still a `draft`. Commit any edit (an inline lead pushes it), apply section D to the new level and text, and if that needs a review, go back to step 5 and ask for approval again afterwards.
+   - On approval, set **Autonomy** to the level they chose and **Status** to `approved`, and commit on your branch. An inline lead commits on the main branch and pushes. This is the explicit instruction `LEAD.md` §Autonomy requires, for this item only, and only the human can raise it later.
    - An inline lead then runs `orch-ledger set NNNN --status specced --autonomy <level> --waiting "<next action>" --log "<level and that the human set it>"`.
-7. **Plan, if asked.** Write `<DOCS>/plans/NNNN-<slug>.md` from the plan template, run its self-review checklist, get the human's OK (not needed at `e2e`) and commit it on your branch.
+7. **Plan, if asked.** Write `<DOCS>/plans/NNNN-<slug>.md` from the plan template, run its self-review checklist, get the human's OK (not needed at `e2e`) and commit it on your branch. An inline lead pushes it, then runs `orch-ledger set NNNN --status planned --waiting "lead: dispatch"`.
 
 **Stop hook.** If `lead-stop` blocks a spec session's turn (ledger rows, untracked PRs, anything else), reply in one line that the lead owns them and end the turn. Don't act on them. The hook releases after `STOP_MAX_BLOCKS` identical blocks.
 
@@ -57,12 +57,12 @@ One read-only reviewer from a **different vendor than the author** reads the spe
 - its autonomy, proposed or chosen at approval, is `item` or `e2e`, because the human then won't see each PR before it merges
 
 **The gate.** Don't ask the human for final approval until a required review meets all of these. Until then the spec stays `draft` and pending review:
-- the run finished, and a reviewer from a different vendor returned a verdict
+- the run finished, and a reviewer from a different vendor returned `APPROVED` or `REVISE`. `BLOCKED` never meets the gate
 - it covers the current draft. Commit the draft first, so `git status --porcelain -- <spec path>` prints nothing, then compare that commit with the reviewed revision: `git diff <reviewed blob> <commit>:<spec path>`. The diff doesn't show uncommitted edits, staged or not. The review is stale if the diff changes acceptance criteria, scope or a contract, including an edit that fixes a finding. Only the Status and Autonomy fields and wording edits that preserve the meaning are exempt. Any doubt about criteria, scope or a contract means another review
 - every finding has a disposition: fixed, answered by the human, or rejected with a reason
 
 **The author runs it**, whether that is the lead inline or a spec session. For a spec session this is the only `delegate_task` it may make.
-1. Commit the draft with Status `draft`. Record the commit and the spec's blob SHA: `git rev-parse <commit>:<spec path>`.
+1. Commit the draft with Status `draft` (an inline lead pushes it). Record the commit and the spec's blob SHA: `git rev-parse <commit>:<spec path>`.
 2. Start a fresh `delegate_task` with `role:"review"`, `isolation:"worktree"` and `clientRequestId: "NNNN-specreview-rN"`. Pick the route from `LEAD.md` §Review routing and tiers. If no other vendor resolves, a required review is blocked and the spec stays pending. Tell the human, and don't substitute a same-vendor one. Brief:
    ```
    You are a reviewer. Do not edit files. Run `git switch --detach <commit>` and check that `git rev-parse HEAD:<spec path>` is <blob sha>.
@@ -70,12 +70,15 @@ One read-only reviewer from a **different vendor than the author** reads the spe
    Look for contradictions (inside the spec, or with an ADR or the code), acceptance criteria that can't be tested, missing edge cases, and requirements two implementers could read differently.
    Give each finding a severity, evidence (spec section or file:line) and a fix, and say whether it is factual or needs the human's decision.
    Earlier rounds: <findings and how each was handled, or none>. Don't raise again anything already resolved.
+   Bulletin: `git fetch <REMOTE>`, then `git show <REMOTE>/<MAIN>:<DOCS>/handoffs/NNNN-notes.md`. Missing means no notes.
+   Lead thread: <lead thread id, or none>. Don't wait for answers: settle what is unclear yourself and note it under what you couldn't check.
    State what you covered, what you couldn't check, the blob SHA you reviewed, and `Verdict: APPROVED | REVISE`.
-   End your final message with this line: REVIEW NNNN verdict=<APPROVED|REVISE> sha=<commit> url=none
+   `BLOCKED` (with `url=none`) is only for a review you couldn't do at all, such as a commit that won't check out. Give the reason above the line.
+   End your final message with exactly this line: REVIEW NNNN verdict=<APPROVED|REVISE|BLOCKED> sha=<commit> url=none
    ```
-3. End the turn. An inline lead first sets Waiting on to `review <clientRequestId>` and logs the full `taskId` and `childThreadId`.
-4. When it returns, record the verdict (step 6), then have the review worktree and its local branch removed with `orch-cleanup`, run in the main checkout (`orch-dispatch` "Safe removal"; `--safe` is the reviewed commit). An inline lead does it directly and reports anything it keeps. A spec session works only in its own worktree, so it gives the lead the reviewer's worktree path, branch and reviewed SHA in the return handoff, and the lead does it. If the run failed, gave no verdict or reviewed another blob, start a new round.
-5. Handle the findings. Fix factual ones inline. Turn any that need a decision into a question for the human, with your recommendation, and don't settle it yourself. Reject a wrong one with a reason. Then commit the revised draft and check the gate against that commit. If the review is stale, start the next round from it.
+3. End the turn. An inline lead first runs `orch-ledger set NNNN --waiting "review <clientRequestId>" --log "…"`, which logs the full `taskId` and `childThreadId`.
+4. When it returns, record the verdict (step 6), then have the review worktree and its local branch removed with `orch-cleanup`, run in the main checkout (`orch-dispatch` "Safe removal"; `--safe` is the reviewed commit). An inline lead does it directly and reports anything it keeps. A spec session works only in its own worktree, so it gives the lead the reviewer's worktree path, branch and reviewed SHA in the return handoff, and the lead does it. If the run failed, gave no verdict, returned `BLOCKED` or reviewed another blob, fix the cause and start a new round.
+5. Handle the findings. Fix factual ones inline. Turn any that need a decision into a question for the human, with your recommendation, and don't settle it yourself. Reject a wrong one with a reason. Then commit the revised draft (an inline lead pushes it) and check the gate against that commit. If the review is stale, start the next round from it.
 6. The ledger log records `Spec review: <verdict>, reviewer <vendor>, spec blob <sha>`. An inline lead logs it when the review returns, and sets Waiting on to `human: spec approval` only once the gate is met, or `lead: spec review` until then. A spec session puts the same facts in its return handoff and the lead logs them.
 
 After 3 rounds without `APPROVED`, stop and take the open findings to the human. Their answers settle the findings but don't replace a required review: if the edits make it stale, it needs another round before approval.

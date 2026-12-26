@@ -39,7 +39,7 @@ Two further findings shape this release. The swarm design is untested and the le
 
 ### A. Context diet
 
-**A1. Ledger archive.** A new file `LEDGER-archive.md` sits beside the ledger. `orch-ledger archive` moves Done rows and Log lines older than 30 days into it, newest first, and commits. `orch-sweep` runs it when the ledger exceeds 20KB. Active rows, Suggestions (including declined rows) and `Last health scan` never move. Hooks keep reading only the live ledger.
+**A1. Ledger archive.** A new file `LEDGER-archive.md` sits beside the ledger. `orch-ledger archive` moves Done rows and Log lines older than 30 days into it, newest first, and commits. When the ledger exceeds 20KB, `orch-sweep` reports the size and recommends it. It runs it only when the human says so, or at autonomy `e2e`. Active rows, Suggestions (including declined rows) and `Last health scan` never move. Hooks keep reading only the live ledger.
 
 **A2. Split AGENTS.md.** `AGENTS.md` keeps what every role needs: where things live, roles, the handoff protocol, worktree and PR rules, definition of done, escalation. Target size is 8KB or less after rendering. Lead-only content moves to a new managed file `{{DOCS}}/LEAD.md`: the routing table and `latest:` resolution, review routing, ledger rules, §5a autonomy and Mybuddy relays, and GBrain write points. The SessionStart hook, in lead context, adds one line telling the lead to read `LEAD.md`. `orch-dispatch`, `orch-sweep`, `orch-swarm` and `orch-spec` §A name it in their preconditions.
 
@@ -47,7 +47,7 @@ Two further findings shape this release. The swarm design is untested and the le
 
 **A4. Plugin overlap.** `orch-context` recommends turning the superpowers plugin off in ph-orch repos, and says why: its brainstorming, subagent-driven-development and review skills overlap `orch-grill`, `delegate_task` and `orch-review`. The user still chooses.
 
-**A5. Managed-block upgrades without asking.** When the repo's `kitVersion` differs from the installed kit and the upgrade needs no new answer from the human, the lead re-renders the managed blocks, bumps `kitVersion`, commits, and says so in one line. It still asks for steps that touch customised files (agent definitions, existing templates, the ledger's shape).
+**A5. Managed-block upgrades without asking.** When the repo's `kitVersion` differs from the installed kit and the upgrade needs no new answer from the human, the lead re-renders the managed blocks, bumps `kitVersion`, commits, and says so in one line. It still asks for steps that touch customised files (agent definitions, existing templates).
 
 ### B. Lead scripts
 
@@ -177,7 +177,7 @@ The shape stays hub and spoke: the lead briefs through committed handoffs, child
 
 ## Upgrade
 
-`orch-init` gains a v13 step: render `LEAD.md` and `PRODUCT.md` (the latter empty, with the vision-grill offer), re-render the managed blocks, add the `Autonomy` ledger column (default `gated` for Active rows), set `SWARM_MAX` to 4 only where it still holds the old default, run `orch-ledger archive` with the user's OK, and offer the context changes in A4 and F1. Existing specs without an `Autonomy` field are `gated`.
+`orch-init` gains a v13 step: render `LEAD.md` and `PRODUCT.md` (the latter empty, with the vision-grill offer), re-render the managed blocks, add the `Autonomy` ledger column (default `gated` for Active rows; required and lossless, so it is not asked about, and `kitVersion` moves to v13 only with it), refuse a ledger path that `orch-ledger` would refuse, set `REQUIRED_CHECKS` to `[]` only when the human confirms the repo has no CI of any kind, set `SWARM_MAX` to 4 only where it still holds the old default, run `orch-ledger archive` with the user's OK, and offer the context changes in A4 and F1. Existing specs without an `Autonomy` field are `gated`.
 
 ## Constraints
 

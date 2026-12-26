@@ -11,7 +11,7 @@ Works the same whether Claude or Codex runs it. "Ask the user" means AskUserQues
 
 **Project config**: `.ph-orch.json` at the repo root holds every placeholder value. It's the source of truth on upgrade, so local customisation lives there and never inside the managed blocks.
 
-**Upgrades run without a question.** If `.ph-orch.json` exists and its `kitVersion` is older than `$KIT/VERSION`, don't ask whether to upgrade: check that `git status --porcelain` is empty, run `git pull --ff-only` (another machine may have done it already), do it, commit, and say so in one line. With uncommitted changes, don't start: tell the user which files, because the upgrade is committed without asking and must not pick them up. Ask only about a setting you can't work out, and for the steps marked **with the user's OK**, which touch files customised here or the ledger. Batch those questions at the end, after the commit. If one is declined, skip it and carry on.
+**Upgrades run without a question.** If `.ph-orch.json` exists and its `kitVersion` is older than `$KIT/VERSION`, don't ask whether to upgrade: check that `git status --porcelain` is empty, run `git pull --ff-only` (another machine may have done it already), do it, commit, and say so in one line. With uncommitted changes, don't start: tell the user which files, because the upgrade is committed without asking and must not pick them up. Ask only about a setting you can't work out, and for the steps marked **with the user's OK**. Batch those questions at the end, after the commit. If one is declined, skip it and carry on.
 
 ## 1. Inspect the target (the current project root)
 
@@ -20,7 +20,9 @@ git rev-parse --show-toplevel; git branch --show-current; git status --short | h
 cat .ph-orch.json 2>/dev/null           # present → this is an UPGRADE
 ls; ls docs doc documentation 2>/dev/null; ls docs/*/ 2>/dev/null
 grep -n 'ph-orch:begin' AGENTS.md CLAUDE.md GEMINI.md 2>/dev/null
-ls .github/workflows 2>/dev/null; gh pr checks "$(gh pr list --state merged --limit 1 --json number -q '.[0].number')" 2>/dev/null   # for REQUIRED_CHECKS
+ls .github/workflows 2>/dev/null; gh pr checks "$(gh pr list --state merged --limit 1 --json number -q '.[0].number')" 2>/dev/null   # for REQUIRED_CHECKS, with the next two
+gh api 'repos/{owner}/{repo}/commits/HEAD/check-runs' --jq '.check_runs[].name' 2>/dev/null   # push-only checks report on the main branch
+gh api 'repos/{owner}/{repo}/commits/HEAD/status' --jq '.statuses[].context' 2>/dev/null      # external ones
 cat package.json 2>/dev/null | head -40   # or pyproject/Cargo/go.mod etc.
 ```
 
@@ -30,12 +32,12 @@ If `.ph-orch.json` exists, load the values from it and only ask about keys that 
 |---|---|
 | `DOCS` | `docs` (keep an existing docs dir if the project has one) |
 | `DECISIONS` | `DOCS/decisions`, but reuse an existing ADR dir such as `docs/adr` |
-| `LEDGER` | `DOCS/wip/LEDGER.md` |
+| `LEDGER` | `DOCS/wip/LEDGER.md`. It must be inside `DOCS`, or `orch-ledger` refuses every call |
 | `DECISIONS_REL`, `LEDGER_REL` | the same paths relative to `DOCS` (used in docs/README.md) |
 | `MAIN_BRANCH` | the current default branch |
 | `LEAD_HARNESS` | `any` (default), `claude`, or `codex`. Don't infer it. Only the lead harness gets sweep nudges and Stop blocks |
-| `VERIFY_CMD` | from scripts, e.g. `npm run lint && npm test && npm run build`. Use `TODO: set verify command` if there are none |
-| `REQUIRED_CHECKS` | JSON array of the check names a PR into the main branch must pass, as `gh pr checks` shows them. `[]` where the repo has no CI, so local verify is the gate. `null` if every reported check must pass and at least one must report. Not a placeholder; `orch-merge` reads it |
+| `VERIFY_CMD` | from scripts, e.g. `npm run lint && npm test && npm run build`. Use `TODO: set verify command` if there are none, and tell the user that merging stays off until a working command replaces it: `orch-merge` refuses a TODO even with `--verify` |
+| `REQUIRED_CHECKS` | JSON array of the check names a PR into the main branch must pass, as `gh pr checks` shows them. The user confirms it (step 3). Not a placeholder; `orch-merge` reads it |
 | `WORKTREE_SETUP` | e.g. `npm ci && cp "$(git worktree list \| head -1 \| cut -d' ' -f1)/.env" .env`. `orch-merge` runs it, so it must be a working shell command. Notes (how secrets get in, what T3 project setup covers) go after a `#`. `""` if nothing is needed |
 | `PORT_BASE` | `5200` |
 | `REMOTE` | `origin`. Check `git remote -v` and `gh repo view`. If there's no remote, ask whether to `gh repo create --private` |
@@ -78,31 +80,31 @@ Offer `latest:fable` for UI where it resolves. For long perf runs, offer `persis
 ## 3. Write files
 
 1. **Settings.** Write or update `.ph-orch.json`: every key from step 1 and every route from step 2. On upgrade keep existing keys, `context` included, and add what's missing. Leave `kitVersion` alone, because the script below sets it to the value in `$KIT/VERSION` (v13).
-   - **`REQUIRED_CHECKS`**: `[]` if no workflow runs on pull requests, otherwise the names above. Leave out checks that are skipped by design.
+   - **`REQUIRED_CHECKS`**: keep an existing value. If the key is missing, write `null` and settle it with the user, on an upgrade in the batch at the end. List every check you found, whether it runs on PRs, only on pushes, or outside GitHub Actions, and have the user confirm the list, without the ones skipped by design. Write `[]` only once the user confirms that the repo has no CI of any kind (PR, push-only or external). Finding no PR workflow doesn't show that, and with `[]` `orch-merge` never waits for a check that has yet to report. Commit and push the confirmed value.
+     Until then (`null` or no key) `orch-merge` wants at least one check reported and all of them passed, skipped ones included. A repo without CI gets `checks-missing` on every merge into main.
    - **`WORKTREE_SETUP`**: read the value, don't just parse it. If any part is a note and not a command, move the note after a `#`. Prose can pass a shell syntax check and still fail when it runs.
 2. **Render**:
    ```bash
    bash "$KIT/skills/orch-init/upgrade.sh"
    ```
-   It writes the managed blocks (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `<DOCS>/LEAD.md`), keeping everything outside them, and creates missing files. It also updates files that still match an earlier kit version, sets `kitVersion`, and lowers `SWARM_MAX` from the old default of 8 to 4. It asks nothing and prints one JSON object:
-   - `refused`: nothing was written. Fix each entry in `needs` and run it again. It refuses uncommitted changes to any file but `.ph-orch.json`, untracked or ignored files where it would write, linked files, and paths outside the repo. Those may be the user's work, so ask before you commit, move or replace them, or change an ignore rule.
+   It writes the managed blocks (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `<DOCS>/LEAD.md`), keeping everything outside them, and creates missing files. It also updates files that still match an earlier kit version, adds the `Autonomy` column to an existing ledger (`gated` for its Active rows, nothing else changed), sets `kitVersion`, and lowers `SWARM_MAX` from the old default of 8 to 4. It asks nothing and prints one JSON object:
+   - `refused`: nothing was written. Fix each entry in `needs` and run it again. It refuses uncommitted changes to any file but `.ph-orch.json`, untracked or ignored files where it would write, linked files, and paths outside the repo. Those may be the user's work, so ask before you commit, move or replace them, or change an ignore rule. For a `LEDGER` outside `DOCS`, agree the new place with the user, `git mv` the ledger (and its `LEDGER-archive.md`), commit that, and update `LEDGER` and `LEDGER_REL`.
    - `error`: files may have been written, so inspect `git status` and `git diff` before you retry. Everything it replaces was committed before. Restore each file whose diff is only the kit's with `git restore -- <file>`, and delete the kit files that are new. Ask about any other change. Restore `.ph-orch.json` only if you then redo the settings. Fix the cause and run it again.
-   - `done`: `written` is what to commit. The script stages nothing, so step 5 does that. Handle `customised` and `ledger` in step 3.
+   - `done`: `written` is what to commit. The script stages nothing, so step 5 does that. Handle `customised` in step 3.
 3. **With the user's OK**, after the commit in step 5:
    - **`customised`** files differ from every kit version. Render the current templates with `bash "$KIT/skills/orch-init/upgrade.sh" --render <new folder outside the project>`, show the user the `diff` for each, and merge the kit's changes into their version. Skip a file whose diff shows only their own edits. Implementers and reviewers need the `Assumed:`, `Self-check:`, `RESULT` and `REVIEW` parts, so recommend those.
-   - **`ledger: needs-column`**: offer the `Autonomy` column. Existing Active rows become `gated`. Run the script again with `--ledger`, then check, commit and push what it wrote as in step 5.
    - **Archive**: offer `orch-ledger archive`, which moves Done rows and Log lines older than 30 days to `LEDGER-archive.md` and pushes its own commit. Everything else must be committed and pushed first.
 4. `.gitignore`: make sure worktree folders the project might create (e.g. `.worktrees/`) are ignored, without duplicating lines.
 5. **Remote**: `gh auth status` must pass. If `REMOTE` uses SSH and `git ls-remote` fails, offer to run `gh auth setup-git` and switch the remote to HTTPS. Recommend GitHub's "Automatically delete head branches" setting (Settings → General): the kit can't delete the remote branch of a squash-merged PR it didn't merge.
 
 **What v13 changes for a project**, for your one line to the user:
 - Lead-only rules moved from `AGENTS.md` to `<DOCS>/LEAD.md`.
-- Items have an autonomy level. An existing spec without an `Autonomy` field is `gated`.
+- Items have an autonomy level, in a new ledger column. An existing spec without an `Autonomy` field is `gated`.
 - `<DOCS>/PRODUCT.md` is new and empty. Offer a vision grill (`orch-grill`, `deep`) to fill it. The lead writes the result.
 
 ### Older projects
 Only when the project still has the old shape, and with the user's OK:
-- **No `Waiting on` column (v2 ledger).** The script refuses until it exists. Add it right after `Status` (header, separator, and a cell in every row). Fill each Active row: `child <clientRequestId>` or `review <clientRequestId>` if a task is in flight, `ci` if you're watching checks, `human: <why>` if it waits on them, otherwise `lead: <next action>`. Add the `Waiting on` and `Type` legend lines from the template under the Status line. If there's no `## Suggestions` section, add it (with `Last health scan: never`) above `## Log`.
+- **No `Waiting on` column (v2 ledger).** The script refuses until it exists, so ask before you run it. If the user declines, the project stays on its old kit version. Add it right after `Status` (header, separator, and a cell in every row). Fill each Active row: `child <clientRequestId>` or `review <clientRequestId>` if a task is in flight, `ci` if you're watching checks, `human: <why>` if it waits on them, otherwise `lead: <next action>`. Add the `Waiting on` and `Type` legend lines from the template under the Status line. If there's no `## Suggestions` section, add it (with `Last health scan: never`) above `## Log`. Commit it, then run the script.
 - **Pinned models (before v6).** For each `_MODEL` that is a pinned id, propose the matching sentinel (`gpt-*-sol` → `latest:sol`, `claude-sonnet-*` → `latest:sonnet`, `claude-opus-*` → `latest:opus`). Keep any pin the user wants, and leave ids with no obvious family alone.
 - **A spec author named in a repo-local rule (before v12).** Propose that route as `SPEC_*` and offer to remove the duplicated rule text.
 
