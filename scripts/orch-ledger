@@ -1,0 +1,456 @@
+#!/usr/bin/env bash
+# The lead's ledger writer. Each call makes, pushes and checks out one commit, and prints one JSON object.
+#   orch-ledger set <K> [--status S] [--waiting W] [--autonomy gated|item|e2e] [--pr URL] [--log "note"]
+#                       [--gbrain "<slugs>"|none|pending]
+#   orch-ledger archive
+# Everything it edits is read from the fetched remote tip, never from the working files. The commit is built beside the
+# checkout and pushed first. The working files change only once the push has landed.
+#
+# Threat model: this protects against mistakes, races with other agents and failed commands, not against a hostile
+# local checkout. Any inspection that fails or returns something malformed means: don't push, and say so.
+#
+# Exit: 0 done, 1 error, 2 refused. Once a push was tried, an error carries commit and pushed: true, false or "unknown".
+set +e -uo pipefail   # every status is checked where it matters, also under bash -e
+. "$(dirname "$(readlink -f "$0")")/../hooks/lib.sh" || { echo '{"outcome":"error","error":"hooks/lib.sh could not be loaded"}'; exit 1; }
+
+STATUSES="proposed specced planned dispatched in-review changes-requested ready merged closed blocked parked"
+ARCHIVE_DAYS=30
+SEP=$'\x1f'
+DATED='^([-*] )?([0-9]{4}-[0-9]{2}-[0-9]{2}) +([^ ,]+)'
+
+fail() {
+  ph_cli_report error 1 --arg e "${1:0:4000}" --arg c "$COMMIT" --arg p "$PUSHED" \
+    '{outcome:"error",error:$e} + (if $p == "" then {} else {commit:$c,pushed:(if $p == "unknown" then $p else $p == "true" end)} end)'
+}
+cli_known() { if [ -n "$PUSHED" ]; then printf ',"commit":"%s","pushed":%s' "$COMMIT" "${PUSHED/unknown/\"unknown\"}"; fi; }
+refuse() { ph_cli_report refused 2 --arg e "${1:0:4000}" '{outcome:"refused",error:$e}'; }
+
+clean() { local s="${1//[$'\t\r\n']/ }"; s="${s#"${s%%[![:space:]]*}"}"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
+cell()  { local s bar='&#124;'; s="$(clean "$1")"; printf '%s' "${s//|/"$bar"}"; }   # a bare pipe would split the cell
+blank() { case "$1" in ""|-|—|–) return 0 ;; esac; return 1; }
+
+# --- the file being edited: its lines and parsed tables, plus pending deletions and insertions by line index
+load() {
+  local rec
+  mapfile -t LINES < "$1" && ph_ledger_table "$1" > "$PH_TMP/table" && mapfile -t TABLE < "$PH_TMP/table" || return 1
+  for rec in ${TABLE[@]+"${TABLE[@]}"}; do [[ "$rec" =~ ^[0-9]+$SEP(active|done)$SEP(head|row)($SEP|$) ]] || return 1; done
+  declare -gA DEL=() BEFORE=()
+}
+save() {
+  local i
+  for ((i = 0; i <= ${#LINES[@]}; i++)); do
+    if [ -n "${BEFORE[$i]+x}" ]; then printf '%s\n' "${BEFORE[$i]}" || return 1; fi
+    if [ "$i" -lt "${#LINES[@]}" ] && [ -z "${DEL[$i]+x}" ]; then printf '%s\n' "${LINES[$i]}" || return 1; fi
+  done > "$1"
+}
+
+# name <header> → the lower-case column name, with ID as an alias of K
+name() { case "${1,,}" in id) printf k ;; *) printf '%s' "${1,,}" ;; esac; }
+col()  { local i; for i in "${!HEAD[@]}"; do [ "$(name "${HEAD[$i]}")" = "$1" ] && { printf '%s' "$i"; return 0; }; done; return 1; }
+
+# names → the normalised names of HEAD, joined
+names() { local h out=""; for h in "${HEAD[@]}"; do out+="$(name "$h")$SEP"; done; printf '%s' "$out"; }
+
+# find_table <active|done> → HEAD and HEAD_AT (line index) of the section's first table
+find_table() {
+  local rec f
+  for rec in ${TABLE[@]+"${TABLE[@]}"}; do
+    IFS="$SEP" read -ra f <<< "$rec$SEP"
+    [ "${f[1]} ${f[2]}" = "$1 head" ] && { HEAD=("${f[@]:3}"); HEAD_AT=$((f[0] - 1)); return 0; }
+  done
+  return 1
+}
+
+# find_row <K> → SECTION, HEAD, CELLS and ROW_AT of the one row with that key, in Active or Done
+find_row() {
+  local rec f k="" row_head=() found=0
+  for rec in ${TABLE[@]+"${TABLE[@]}"}; do
+    IFS="$SEP" read -ra f <<< "$rec$SEP"
+    if [ "${f[2]}" = head ]; then HEAD=("${f[@]:3}"); k="$(col k)" || k=""; continue; fi
+    [ -n "$k" ] && [ "${f[3 + k]:-}" = "$1" ] || continue
+    found=$((found + 1)); SECTION="${f[1]}"; CELLS=("${f[@]:3}"); ROW_AT=$((f[0] - 1)); row_head=("${HEAD[@]}")
+  done
+  [ "$found" -gt 0 ] || refuse "no row $1 in $LEDGER"
+  [ "$found" -eq 1 ] || refuse "$found rows have the key $1; make them distinct first"
+  HEAD=("${row_head[@]}")
+  [ "${#CELLS[@]}" -le "${#HEAD[@]}" ] || refuse "row $1 has more cells than its header; escape any | in it as \\|"
+}
+
+# below_header: line index of the first row under the table at HEAD_AT
+below_header() {
+  local i=$((HEAD_AT + 1))
+  [[ "${LINES[$i]:-}" =~ ^[[:space:]]*\|[[:space:]:|-]+$ ]] && i=$((i + 1))
+  printf '%s' "$i"
+}
+
+# find_log → LOG_FROM..LOG_TO (exclusive) and LOG_AT, where the next newest entry goes
+find_log() {
+  local i in=0
+  LOG_AT=
+  for i in "${!LINES[@]}"; do
+    if [[ "${LINES[$i],,}" =~ ^\#\#[[:space:]]+log[[:space:]]*$ ]]; then
+      in=1; LOG_FROM=$((i + 1)); LOG_TO=${#LINES[@]}; LOG_AT=$LOG_FROM
+    elif [ "$in" != 0 ] && [[ "${LINES[$i]}" =~ ^\#\#[[:space:]] ]]; then LOG_TO=$i; break
+    elif [ "$in" = 1 ] && [[ "${LINES[$i]}" =~ $DATED ]]; then LOG_AT=$i; in=2
+    elif [ "$in" = 1 ] && [[ "${LINES[$i]}" == '<!--'*'-->' ]]; then LOG_AT=$((i + 1))
+    fi
+  done
+  [ -n "$LOG_AT" ]
+}
+
+# --- git
+fetch_tip() { ph_cli_tracking "$MAIN" && ph_cli_fetch "$MAIN" && TIP="$GOT"; }
+
+# at_tip <path> <file>: copy the committed file to <file>, and set MODE. 1 and WHY if it can't be read, or if it is
+# proven absent, with MODE empty.
+at_tip() {
+  local type oid
+  MODE=unread; WHY="can't read $1 at the fetched tip"
+  ph_look git ls-tree --full-tree "$TIP" -- "$1" || return 1
+  if [ -z "$GOT" ]; then MODE=""; WHY="no committed $1"; return 1; fi
+  read -r MODE type oid _ <<< "$GOT"
+  [[ "$GOT" != *$'\n'* && "$type $MODE" == "blob 100"* ]] && ph_is_oid "$oid" || { MODE=unread; WHY="$1 isn't a regular file at the fetched tip"; return 1; }
+  ph_look_blob "$oid" "$2" || { MODE=unread; return 1; }
+}
+
+# unedited <path>: is the checkout's copy exactly the fetched tip's, with nothing hidden from git? If not, 1 and WHY
+unedited() {
+  WHY="can't inspect $1 in this checkout"
+  ph_look git status --porcelain --untracked-files=all -- "$1" || return 1
+  [ -z "$GOT" ] || { WHY="uncommitted changes in the ledger files; commit and push them first: $GOT"; return 1; }
+  ph_look_hidden "$PH_ROOT" "$1" || return 1
+  [ -z "$GOT" ] || { WHY="$1 is hidden from git status (assume-unchanged or skip-worktree); undo that first"; return 1; }
+  git diff --quiet "$TIP" -- "$1" 2>/dev/null
+  case $? in 0) ;; 1) WHY="$1 here differs from the fetched tip"; return 1 ;; *) return 1 ;; esac
+}
+
+# enter: take the lock, then make sure local main is exactly the fetched remote tip and the target files are clean.
+# → TIP, LEDGER and ARCHIVE as committed there, with their content in ledger.old and archive.old (HAS_ARCHIVE)
+enter() {
+  local docs path files pending
+  PH_STEP="checking the repo"
+  ph_cli_checkout || refuse "$WHY"
+  TODAY="$(date +%F)" && [[ "$TODAY" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || fail "can't read the date"
+  command -v flock >/dev/null 2>&1 || fail "flock is not installed"
+  PENDING="$PH_COMMON/ph-orch-ledger.pending"
+  exec 9> "$PH_COMMON/ph-orch-ledger.lock" || fail "can't open the ledger lock"
+  flock -w "${PH_ORCH_LOCK_WAIT:-60}" 9 || refuse "another orch-ledger run holds the lock"
+  git() { command git "$@" 9>&-; }   # git's background maintenance would keep the lock
+
+  ph_cli_tracking "$MAIN" || refuse "$WHY"
+  fetch_tip || fail "$WHY"
+  if [ -e "$PENDING" ]; then   # an earlier run couldn't tell whether its push landed
+    ph_look_oid cat "$PENDING" || fail "can't read $PENDING; check the ledger, then remove that file"
+    pending="$GOT"
+    ph_look git rev-list "$TIP" || fail "can't tell whether the earlier push of $pending landed"
+    rm -f "$PENDING"
+    [[ $'\n'"$GOT"$'\n' != *$'\n'"$pending"$'\n'* ]] || refuse "an earlier run's push did land, as $pending. Check the ledger before repeating that update"
+  fi
+
+  git merge-base --is-ancestor HEAD "$TIP" 2>/dev/null
+  case $? in
+    0) ;;
+    1) files="(can't list them)"
+      if ph_look git -c core.quotepath=off diff --name-only "$TIP...HEAD"; then mapfile -t files <<< "$GOT"; fi
+      refuse "local $MAIN has commits that $REMOTE/$MAIN lacks ($(ph_list "${files[@]}")). Push docs commits first; undo code commits and dispatch the code" ;;
+    *) refuse "can't compare local $MAIN with $REMOTE/$MAIN" ;;
+  esac
+  ph_look git merge -q --ff-only "$TIP" || refuse "can't fast-forward $MAIN: $(ph_said "$PH_TMP/err")"
+  ph_look_oid git rev-parse HEAD && [ "$GOT" = "$TIP" ] || refuse "$MAIN here isn't at the fetched tip"
+
+  ph_cli_config "$TIP" && ph_cli_cfg DOCS docs || refuse "$WHY"
+  docs="$(_ph_trim_path "$GOT")"
+  ph_cli_cfg LEDGER "$docs/wip/LEDGER.md" || refuse "$WHY"
+  LEDGER="$(_ph_trim_path "$GOT")"; ARCHIVE="$(_ph_archive_beside "$LEDGER")"
+  [[ "$LEDGER" == "$docs"/?* && ! "/$LEDGER/" =~ //|/\.\.?/ ]] || refuse "the ledger path $LEDGER isn't inside $docs/"
+  [ "$LEDGER" != "$ARCHIVE" ] || refuse "LEDGER points at the archive"
+  at_tip "$LEDGER" "$PH_TMP/ledger.old" || refuse "$WHY"
+  LEDGER_MODE="$MODE"
+  if at_tip "$ARCHIVE" "$PH_TMP/archive.old"; then HAS_ARCHIVE=1
+  elif [ -n "$MODE" ]; then refuse "$WHY"
+  else
+    HAS_ARCHIVE=""
+    if [ -e "$ARCHIVE" ] || [ -L "$ARCHIVE" ]; then refuse "$ARCHIVE exists here but isn't committed"; fi
+  fi
+  ARCHIVE_MODE="${MODE:-100644}"
+  for path in "$LEDGER" ${HAS_ARCHIVE:+"$ARCHIVE"}; do unedited "$path" || refuse "$WHY"; done
+  load "$PH_TMP/ledger.old" || fail "can't parse $LEDGER"
+}
+
+# publish <message> <mode> <path> <new content file> [<mode> <path> <file>]: one commit on TIP, pushed, then
+# fast-forwarded to. Sets COMMIT, and WARNING if the checkout couldn't follow. The commit never goes through the
+# working files or the index, so what is staged stays staged, and pre-commit and commit-msg hooks don't run. pre-push does.
+publish() {
+  local message="$1" tree sign=() paths="" ref="refs/heads/$MAIN"; shift
+  PH_STEP="building the commit"
+  export GIT_INDEX_FILE="$PH_TMP/index"
+  ph_look git read-tree "$TIP" || fail "can't read $TIP"
+  while [ $# -gt 0 ]; do
+    ph_look_oid git hash-object -w --no-filters -- "$3" && ph_look git update-index --add --cacheinfo "$1,$GOT,$2" || fail "can't store $2"
+    paths+="$2"$'\n'; shift 3
+  done
+  ph_look_oid git write-tree || fail "can't write the tree"
+  tree="$GOT"
+  unset GIT_INDEX_FILE
+  ph_look git config --type=bool --default false commit.gpgsign || fail "can't read commit.gpgsign"
+  [ "$GOT" != true ] || sign=(-S)
+  ph_look_oid git commit-tree ${sign[@]+"${sign[@]}"} -p "$TIP" -m "$message" "$tree" || fail "commit failed: $(ph_said "$PH_TMP/err")"
+  COMMIT="$GOT"
+  ph_look git rev-parse "$COMMIT^@" && [ "$GOT" = "$TIP" ] || fail "the new commit's parent isn't the fetched tip"
+  ph_look git -c core.quotepath=off diff-tree -r --no-commit-id --name-only "$COMMIT" || fail "can't check the new commit"
+  while IFS= read -r tree; do [[ $'\n'"$paths" == *$'\n'"$tree"$'\n'* ]] || fail "the new commit would change $tree"; done <<< "$GOT"
+
+  # Until the outcome is known, PENDING makes the next run look for this commit first.
+  echo "$COMMIT" > "$PENDING" || fail "can't record the push in $PENDING"
+  PH_STEP="pushing $COMMIT"; PUSHED=unknown
+  # the lease: the remote must still be at TIP, so a rollback there isn't undone
+  if ! git push -q --no-follow-tags --force-with-lease="$ref:$TIP" "$REMOTE" "$COMMIT:$ref" >"$PH_TMP/push" 2>&1; then
+    # a lost connection can hide a push that landed
+    fetch_tip || fail "the push failed and $REMOTE can't be read back, so it may have landed. Check for $COMMIT on $REMOTE/$MAIN before repeating this: $(ph_said "$PH_TMP/push")"
+    git merge-base --is-ancestor "$COMMIT" "$TIP" 2>/dev/null
+    case $? in
+      0) ;;
+      1) PUSHED=false; rm -f "$PENDING"; fail "the push failed, nothing was changed: $(ph_said "$PH_TMP/push")" ;;
+      *) fail "the push failed and git can't tell whether it landed. Check for $COMMIT on $REMOTE/$MAIN before repeating this: $(ph_said "$PH_TMP/push")" ;;
+    esac
+  fi
+  PUSHED=true; rm -f "$PENDING"
+  PH_STEP="updating the checkout; $COMMIT is pushed"
+  git merge -q --ff-only "$COMMIT" >"$PH_TMP/out" 2>&1 || WARNING="pushed, but this checkout couldn't fast-forward to it: $(ph_said "$PH_TMP/out")"
+  exec 9>&-   # release the lock
+}
+
+# notify <text> → NOTIFY, and a WARNING if it wasn't sent. Never fails the update.
+notify() {
+  local home="$HOME/.t3/projects/mybuddy" out why
+  NOTIFY=sent
+  if [ ! -x "$home/bin/buddy" ]; then NOTIFY=absent; why="Mybuddy isn't installed, so nobody was notified"
+  # from its own folder: bun loads .env and bunfig.toml from the caller's
+  elif ! out="$(cd "$home" && timeout 30 ./bin/buddy notify --text "$1" 2>&1 </dev/null)"; then
+    NOTIFY=failed; why="buddy notify failed: $(clean "$(tail -c 500 <<< "$out")")"
+  fi
+  [ "$NOTIFY" = sent ] || WARNING="${WARNING:+$WARNING; }$why"
+}
+
+cmd_set() {
+  local K="${1:-}" key note="" change line old="" new="" title="" i prefix="" field
+  local -A opt=()
+  case "$K" in ""|-*) fail "usage: orch-ledger set <K> [--status S] [--waiting W] [--autonomy A] [--pr URL] [--log note] [--gbrain slugs|none|pending]" ;; esac
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --status|--waiting|--autonomy|--pr|--log|--gbrain) [ $# -ge 2 ] || fail "$1 needs a value"; opt[${1#--}]="$(clean "$2")"; shift 2 ;;
+      *) fail "unknown argument: $1" ;;
+    esac
+  done
+  [ "${#opt[@]}" -gt 0 ] || fail "nothing to set for $K"
+
+  new="${opt[status]:-}"
+  if [ -n "${opt[status]+x}" ]; then
+    [[ "$new" != *" "* && " $STATUSES " == *" $new "* ]] || refuse "unknown status '$new' (one of: $STATUSES)"
+  fi
+  if [ -n "${opt[waiting]+x}" ]; then
+    blank "${opt[waiting]}" && refuse "Waiting on can't be empty"
+    [ "$new" != closed ] || refuse "a closed row waits on nobody; drop --waiting"
+  fi
+  case "${opt[autonomy]-gated}" in gated|item|e2e) ;; *) refuse "unknown autonomy '${opt[autonomy]}' (gated, item or e2e)" ;; esac
+  if [ -n "${opt[gbrain]+x}" ] || [ "$new" = closed ]; then
+    blank "${opt[gbrain]:-}" && refuse "closing needs --gbrain \"<page slugs>\", none or pending"
+  fi
+
+  enter
+  PH_STEP="editing the ledger"
+  find_log || fail "$LEDGER has no '## Log' section"
+  find_row "$K"
+  if [ "$SECTION" = active ]; then
+    for ((i = ${#CELLS[@]}; i < ${#HEAD[@]}; i++)); do CELLS[i]=""; done
+    i="$(col title)" && title="${CELLS[$i]}"
+    opt[updated]="$TODAY"
+    for field in status waiting autonomy pr updated; do
+      key="$field"; [ "$field" = waiting ] && key="waiting on"
+      [ -n "${opt[$field]+x}" ] || continue
+      i="$(col "$key")" || refuse "$LEDGER has no '$key' column; upgrade it with orch-init"
+      [ "$field" = status ] && { old="${CELLS[$i],,}"; old="${old%%[[:space:]]*}"; }
+      CELLS[i]="$(cell "${opt[$field]}")"
+    done
+    if [ -n "$new" ] && [ "$new" != closed ]; then
+      i="$(col "waiting on")" || refuse "$LEDGER has no 'waiting on' column; upgrade it with orch-init"
+      blank "${CELLS[$i]}" && refuse "a status change needs Waiting on; pass --waiting"
+    fi
+    if [ "$new" = closed ]; then close_row "$K"
+    else LINES[ROW_AT]="$(render "${CELLS[@]}")"; fi
+  else
+    for field in status waiting autonomy pr; do
+      [ -z "${opt[$field]+x}" ] || refuse "$K is already in Done; only --log and --gbrain apply"
+    done
+  fi
+
+  if [ -n "${opt[log]:-}" ]; then note="${opt[log]}"
+  else
+    for field in waiting autonomy pr; do
+      [ -n "${opt[$field]+x}" ] && note+="${note:+; }${field/waiting/waiting on}: ${opt[$field]}"
+    done
+  fi
+  [ -n "${opt[gbrain]:-}" ] && note="${note:+${note%.}. }GBrain: ${opt[gbrain]}"
+  [[ "${LINES[$LOG_AT]:-}" =~ $DATED ]] && prefix="${BASH_REMATCH[1]}"
+  change="$K"
+  [ -n "$new" ] && [ "$new" != "$old" ] && change+=" ${old:-none}→$new"
+  line="$TODAY $change${note:+ — $note}"
+  BEFORE[$LOG_AT]="$prefix$line"
+
+  save "$PH_TMP/ledger" || fail "can't write the new ledger"
+  publish "docs(ledger): $change" "$LEDGER_MODE" "$LEDGER" "$PH_TMP/ledger"
+  case "${opt[waiting]:-}" in human:*)
+    PH_STEP="notifying Mybuddy; $COMMIT is pushed"
+    notify "$(basename "$PH_ROOT") $K${title:+ $title}: $(clean "${opt[waiting]#human:}")" ;;
+  esac
+  ph_cli_report updated 0 --arg k "$K" --arg c "$COMMIT" --arg l "$line" --arg n "$NOTIFY" --arg w "$WARNING" \
+    '{outcome:"updated",k:$k,commit:$c,log:$l,notify:($n|select(.!="")//null),warning:($w|select(.!="")//null)}'
+}
+
+render() { local c out="|"; for c in "$@"; do out+=" ${c:+$c }|"; done; printf '%s' "$out"; }
+
+# close_row <K>: move the Active row in HEAD/CELLS to the top of Done, matching columns by name
+close_row() {
+  local -A v=(); local i h out=() missing=()
+  for i in "${!HEAD[@]}"; do [ -z "${HEAD[$i]}" ] || v[$(name "${HEAD[$i]}")]="${CELLS[$i]}"; done
+  v[merged]="$TODAY"; v[notes]="$(cell "${opt[log]:-}")"
+  for ((i = LOG_FROM; i < LOG_TO; i++)); do   # a merge logged on an earlier day keeps its date
+    if [[ "${LINES[$i]}" =~ $DATED ]] && [ "${BASH_REMATCH[3]}" = "$1" ] && [[ "${LINES[$i]%% — *}" == *→merged* ]]; then
+      v[merged]="${BASH_REMATCH[2]}"; break
+    fi
+  done
+  DEL[$ROW_AT]=1
+  find_table "done" || refuse "$LEDGER has no Done table"
+  col k >/dev/null || refuse "the Done table has no K column"
+  for h in "${HEAD[@]}"; do
+    h="$(name "$h")"
+    if [ -n "$h" ] && [ -n "${v[$h]+x}" ]; then out+=("${v[$h]}"); else missing+=("'$h'"); fi
+  done
+  [ "${#missing[@]}" -eq 0 ] || refuse "nothing to fill the Done columns with: $(ph_list "${missing[@]}")"
+  BEFORE[$(below_header)]="$(render "${out[@]}")"
+}
+
+# newest_first (stdin: <date>\x1f<text>, \x1e for a newline inside the text) → the texts, equal dates in input order
+newest_first() { LC_ALL=C sort -s -t "$SEP" -k1,1r | cut -d "$SEP" -f2- | tr '\036' '\n'; }
+
+# take_log <cutoff>: add the Log entries dated before it, with their indented continuations, to LOGS and DEL.
+# A close still marked GBrain: pending stays in the live ledger until it's written back.
+take_log() {
+  local i d k moving=0
+  for ((i = LOG_FROM; i < LOG_TO; i++)); do
+    if [[ "${LINES[$i]}" =~ $DATED ]]; then
+      d="${BASH_REMATCH[2]}"; k="${BASH_REMATCH[3]}"; moving=0
+      [[ "$d" < "$1" ]] || continue
+      [ -n "${OWED[$k]+x}" ] && [[ "${LINES[$i]}" =~ GBrain:\ *pending ]] && continue
+      moving=1; NLOGS=$((NLOGS + 1)); DEL[$i]=1; LOGS+="$d$SEP${LINES[$i]}"$'\n'
+    elif [ "$moving" = 1 ] && [[ "${LINES[$i]}" =~ ^[[:space:]]+[^[:space:]] ]]; then
+      DEL[$i]=1; LOGS="${LOGS%$'\n'}"$'\x1e'"${LINES[$i]}"$'\n'
+    fi
+  done
+}
+
+# take_rows <live|archive> <cutoff> <columns>: the same for rows of the Done tables with these columns, in ROWS. A row
+# whose table orders them differently from ARCHIVE_COLUMNS is rewritten to match; REWRITTEN keeps the pair.
+take_rows() {
+  local rec f m k d i h line cells=() have=""; local -A v
+  for rec in ${TABLE[@]+"${TABLE[@]}"}; do
+    IFS="$SEP" read -ra f <<< "$rec$SEP"
+    [ "${f[1]}" = "done" ] || continue
+    if [ "${f[2]}" = head ]; then HEAD=("${f[@]:3}"); have="$(names)"; continue; fi
+    [ "$have" = "$3" ] && m="$(col merged)" && k="$(col k)" || continue
+    d=""; [[ "${f[3 + m]:-}" =~ [0-9]{4}-[0-9]{2}-[0-9]{2} ]] && d="${BASH_REMATCH[0]}"
+    [ -n "$d" ] || [ "$1" = archive ] || continue   # an undated row's age is unknown
+    [[ "$d" < "$2" && -z "${OWED[${f[3 + k]:-none}]+x}" ]] || continue
+    i=$((f[0] - 1)); line="${LINES[$i]}"
+    if [ "$have" != "$ARCHIVE_COLUMNS" ]; then
+      [ $((${#f[@]} - 3)) -le "${#HEAD[@]}" ] || refuse "row ${f[3 + k]} has more cells than its header; escape any | in it as \\|"
+      v=(); cells=()
+      for h in "${!HEAD[@]}"; do v["=$(name "${HEAD[$h]}")"]="${f[3 + h]:-}"; done
+      while IFS= read -rd "$SEP" h; do cells+=("${v["=$h"]-}"); done <<< "$ARCHIVE_COLUMNS"
+      line="$(render "${cells[@]}")"; REWRITTEN["${LINES[$i]}"]="$line"
+    fi
+    DEL[$i]=1; NROWS=$((NROWS + 1)); ROWS+="$d$SEP$line"$'\n'
+  done
+}
+
+sorted() { local IFS=$'\n'; LC_ALL=C sort <<< "${1//$SEP/$'\n'}"; }   # <joined names> → one per line, sorted
+
+# lines <file>…: their non-blank lines, sorted, for comparing content whatever its order
+lines() { awk 'NF' "$@" | LC_ALL=C sort; }
+
+# conserved: is every line the ledger lost, and every line the archive had, in the new archive? If not, 1 and WHY
+conserved() {
+  local t="$PH_TMP" line
+  WHY="can't compare the results"
+  lines "$t/ledger.old" > "$t/1" && lines "$t/ledger" > "$t/2" && LC_ALL=C comm -23 "$t/1" "$t/2" > "$t/lost" &&
+    LC_ALL=C comm -13 "$t/1" "$t/2" > "$t/added" && [ ! -s "$t/added" ] || return 1
+  while IFS= read -r line; do printf '%s\n' "${REWRITTEN[$line]:-$line}" || return 1; done < "$t/lost" > "$t/moved" || return 1
+  lines "$t/archive.old" "$t/moved" > "$t/1" && lines "$t/archive" > "$t/2" && LC_ALL=C comm -23 "$t/1" "$t/2" > "$t/missing" || return 1
+  [ ! -s "$t/missing" ] || { WHY="the new archive would lack lines, nothing was changed: $(head -c 600 "$t/missing")"; return 1; }
+}
+
+cmd_archive() {
+  local cutoff columns="" i k head div LOGS="" ROWS="" NLOGS=0 NROWS=0 nlogs nrows ARCHIVE_COLUMNS=""
+  local -A seen=() OWED=() REWRITTEN=()
+  [ $# -eq 0 ] || fail "usage: orch-ledger archive"
+  enter
+  PH_STEP="archiving"
+  cutoff="$(date -d "$ARCHIVE_DAYS days ago" +%F)" && [[ "$cutoff" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || fail "date -d isn't supported here"
+  if find_table "done"; then
+    columns="$(names)"; head="$(render "${HEAD[@]}")"; div="|$(printf -- '---|%.0s' "${HEAD[@]}")"
+  fi
+  if [ -z "$HAS_ARCHIVE" ]; then
+    printf '%s\n' "# WIP Ledger archive" "" \
+      "> Done rows and Log lines older than $ARCHIVE_DAYS days, moved here by \`orch-ledger archive\`, newest first." "" \
+      "## Done / closed" "" "${head:-}" "${div:-}" "" "## Log" > "$PH_TMP/archive.old" || fail "can't write the new archive"
+  fi
+  load "$PH_TMP/archive.old" || fail "can't parse $ARCHIVE"
+  if find_table "done"; then ARCHIVE_COLUMNS="$(names)"; fi
+  load "$PH_TMP/ledger.old" || fail "can't parse $LEDGER"
+
+  find_log || fail "$LEDGER has no '## Log' section"
+  # OWED: keys whose newest GBrain note is still pending
+  for ((i = LOG_FROM; i < LOG_TO; i++)); do
+    [[ "${LINES[$i]}" =~ $DATED ]] || continue
+    k="${BASH_REMATCH[3]}"
+    [ -z "${seen[$k]+x}" ] && [[ "${LINES[$i]}" =~ GBrain:\ *([[:alnum:]/_-]+) ]] || continue
+    seen[$k]=1; [ "${BASH_REMATCH[1]}" = pending ] && OWED[$k]=1
+  done
+  take_log "$cutoff"
+  take_rows live "$cutoff" "$columns"
+  nlogs=$NLOGS nrows=$NROWS
+  if [ $((nrows + nlogs)) -gt 0 ]; then
+    if [ "$nrows" -gt 0 ] && [ "$columns" != "$ARCHIVE_COLUMNS" ]; then
+      i="$(sorted "$columns")" && k="$(sorted "$ARCHIVE_COLUMNS")" && [ "$i" = "$k" ] && ph_look uniq -d <<< "$i" && [ -z "$GOT" ] ||
+        refuse "the Done columns in $ARCHIVE differ from the ledger's; make them match first"
+    fi
+    save "$PH_TMP/ledger" || fail "can't write the new ledger"
+    # Everything already in the archive is sorted in with what arrives. OWED only holds entries back in the ledger.
+    load "$PH_TMP/archive.old" || fail "can't parse $ARCHIVE"
+    OWED=()
+    find_log || refuse "$ARCHIVE has no '## Log' section"
+    take_log 9999
+    [ -z "$LOGS" ] || BEFORE[$LOG_AT]="$(printf '%s' "$LOGS" | newest_first)" || fail "can't sort the log"
+    if [ "$nrows" -gt 0 ]; then
+      find_table "done" || refuse "$ARCHIVE has no Done table"
+      i="$(below_header)"
+      take_rows archive 9999 "$ARCHIVE_COLUMNS"
+      BEFORE[$i]="$(printf '%s' "$ROWS" | newest_first)" || fail "can't sort the rows"
+    fi
+    save "$PH_TMP/archive" || fail "can't write the new archive"
+    conserved || fail "$WHY"
+    publish "docs(ledger): archive $nrows done rows and $nlogs log lines" "$LEDGER_MODE" "$LEDGER" "$PH_TMP/ledger" "$ARCHIVE_MODE" "$ARCHIVE" "$PH_TMP/archive"
+  fi
+  ph_cli_report archived 0 --arg a "$ARCHIVE" --argjson r "$nrows" --argjson l "$nlogs" --arg c "$COMMIT" --arg w "$WARNING" \
+    '{outcome:"archived",doneRows:$r,logLines:$l,archive:$a,commit:($c|select(.!="")//null),warning:($w|select(.!="")//null)}'
+}
+
+command -v jq >/dev/null 2>&1 || { echo '{"outcome":"error","error":"jq is not installed"}'; exit 1; }
+COMMIT="" PUSHED="" NOTIFY="" WARNING=""
+ph_cli_start
+case "${1:-}" in
+  set) shift; cmd_set "$@" ;;
+  archive) shift; cmd_archive "$@" ;;
+  *) fail "usage: orch-ledger set <K> … | orch-ledger archive" ;;
+esac
