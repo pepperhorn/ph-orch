@@ -118,3 +118,30 @@ Wave 1 (parallel): T1, T2, T5, T6 → Wave 2: T3 → Wave 3: T4 → Wave 4: T7
 - T3 is the largest task and sits on the critical path. If it grows past about 300 changed lines, split the sweep changes into their own task.
 - T5 and T6 start before `LEAD.md` exists and rely on the pinned headings. A heading T2 has to change means a follow-up edit in those skills.
 - This repo is the kit, not a ph-orch project, so it has no ledger or hooks guarding the lead. Track the seven tasks in the PR description of each task and in this plan's merge order.
+
+## Amendments after wave 1 (lead, 2026-12-26)
+
+Wave 1 (T1, T2, T5, T6) is merged into `kit-v13-int`. All v13 work lands there; one final PR takes it to `main` after T7, because every machine fast-forwards the kit from `main`.
+
+**Contract changes (these replace the matching lines under "Shared names"):**
+- `orch-ledger set` also takes `--autonomy gated|item|e2e`. `--status closed` moves the row to Done.
+- `orch-merge <PR> --sha <sha> [--base <branch>] [--verify "<cmd>"]...`. `--base` is the main branch or `orch/NNNN-int` only. On main it runs `VERIFY_CMD` (from the fetched base tip) plus every `--verify`. On an integration base it needs at least one `--verify`, skips hosted checks and `VERIFY_CMD`, and reports `policy: "integration"`.
+- Outcomes add `refused` (exit 2) and `error` (exit 1). `checks-pending` also covers an `UNSTABLE` or not-yet-computed mergeability; `evidence.reason` says which. Errors carry `merged` (`orch-merge`) or `pushed` and the commit (`orch-ledger`), either of which can be `"unknown"`: check the remote before repeating.
+- CI policy is `REQUIRED_CHECKS` in `.ph-orch.json` at the fetched base: a list of check names; `[]` means no CI and local verify is the gate; absent means every reported check must pass and zero checks is `checks-missing`.
+- Cleanup keeps and reports any worktree with untracked non-ignored files, modifications, hidden entries or a failed inspection. After a merge it also deletes the local `t3/…` branch the worktree started on. Reviewer worktrees are the lead's to remove once the verdict is recorded.
+- `orch-ledger` refuses when local main has unpushed commits or the ledger has uncommitted edits, so new rows are committed and pushed first.
+- A spec author may dispatch exactly one thing: the read-only different-vendor spec review. It does not read the ledger. A spec review goes stale on an edit to acceptance criteria, scope or a contract.
+- `REVIEW` verdict values in use: `approved | changes-requested | blocked`.
+
+**Carried into T3:**
+- §F passes the task's own Verify as `--verify`, handles all ten outcomes, and reconciles `merged`/`pushed: "unknown"` against the remote.
+- Reviewer briefs name the return handoff path (the diff excludes it) and the PR's base branch.
+- §Q reuses an existing row and key when a spec session exits through the quick lane, and clears its spec-session wait. The session's worktree and `spec/` branch are removed then; `orch-sweep` catches leftovers.
+- A reviewer's `blocked` result with `url=none` is handled.
+
+**Carried into T7 (T7 also takes these files):**
+- `hooks/session-start.sh`: stop asking before a kit upgrade (A5) and list rows closed with `GBrain: pending` (F3).
+- The `v12` marker lines in the template files, bumped with `VERSION`.
+- Upgrade sets `REQUIRED_CHECKS` (`[]` where a repo has no CI, this repo included) and fixes `WORKTREE_SETUP` values that are not valid shell (six of seven repos checked); notes go after a `#`.
+
+**Accepted residuals in the scripts:** truncated-but-successful reads other than blobs and `ls-files`; clean/smudge filters; a worktree created in the instant before its branch is deleted; the window between the last PR re-read and GitHub's merge; hostile local checkouts. Not yet exercised for real: a GitHub merge, hosted CI, a Mybuddy notification.
