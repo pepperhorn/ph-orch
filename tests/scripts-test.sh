@@ -425,8 +425,8 @@ case "$1 $2" in
     cat "$FAKE/checks"; exit "$(cat "$FAKE/checks-rc" 2>/dev/null || echo 0)" ;;
   "pr merge")
     [ "$(git -C "$O" rev-parse "refs/heads/$b")" = "${@: -1}" ] || { echo "head mismatch" >&2; exit 1; }
-    rm -rf "$FAKE/clone"; git clone -q -b "$base" "$O" "$FAKE/clone" && cd "$FAKE/clone" && git merge -q --squash "origin/$b" >/dev/null || exit 1
-    git commit -qm "squash $b"; git push -q origin "$base"; git rev-parse HEAD > "$FAKE/merged"; echo "$head" > "$FAKE/merged-head" ;;
+    rm -rf "$FAKE/clone"; git clone -q -b "$base" "$O" "$FAKE/clone" && cd "$FAKE/clone" && if [ "$4" = --merge ]; then git merge -q --no-ff -m "merge $b" "origin/$b"; else git merge -q --squash "origin/$b" >/dev/null && git commit -qm "squash $b"; fi || exit 1
+    git push -q origin "$base"; git rev-parse HEAD > "$FAKE/merged"; echo "$head" > "$FAKE/merged-head" ;;
   *) exit 9 ;;
 esac
 EOG
@@ -439,7 +439,7 @@ merge_repo() { # [pr branch]: fresh origin + lead checkout with a PR branch in w
   BR="${1:-orch/0001-x}"
   cd "$T" || exit 1; rm -rf "$R" "$T/origin.git" "$FAKE" "$T"/w[0-9]*; mkdir -p "$R/docs" "$R/.github/workflows" "$FAKE"
   git init -q --bare -b main "$T/origin.git"; git init -q -b main "$R"; cd "$R" || exit 1; git remote add origin "$T/origin.git"
-  jq -n --arg v "echo verify >> '$FAKE/verified'; cat a b; ! grep -q BROKEN a b" '{MAIN_BRANCH:"main",VERIFY_CMD:$v,WORKTREE_SETUP:""}' > .ph-orch.json
+  jq -n --arg v "echo verify >> '$FAKE/verified'; cat a b; ! grep -q BROKEN a b" --arg m "${METHOD:-squash}" '{MAIN_BRANCH:"main",VERIFY_CMD:$v,WORKTREE_SETUP:"",MERGE:$m}' > .ph-orch.json
   echo 'on: pull_request' > .github/workflows/ci.yml; echo a > a; echo b > b; echo '*.ignored' > .gitignore
   git add -A; git commit -qm init; git push -qu origin main
   git worktree add -q "$T/w1" -b t3/start; git -C "$T/w1" switch -qc "$BR"
@@ -456,12 +456,16 @@ outcome() { # <name> <exit> <outcome> <jq test on evidence>: also no merge, no s
   if is "$2" ".outcome == \"$3\" and (.evidence | $4) and .removed == []" && [ "$(merged_calls)" = 0 ] && no_scratch && [ -d "$T/w1" ]; then ok "$1"
   else bad "$1" "rc=$RC $O $(cat "$T/stderr")"; fi
 }
+on_remote() { [ -n "$(git ls-remote origin "refs/heads/$1")" ]; }
 merge() { run orch-merge 1 --sha "$SHA" "$@"; }
 
 if part cleanup; then
+merge_repo; hook on-git 'case "$*" in *force-with-lease*) touch "$FAKE/pushed" ;; esac'; racy merge
+check "merge: after a squash, the branch on the remote is kept and not pushed to" "$RC $O" eval 'is 0 "[.kept[] | select(.reason | test(\"beyond origin/main\")) | .path] == [\"origin/$BR\"] and .absent == [] and .evidence.branchesDeleted == [\"$BR\",\"t3/start\"]" && on_remote "$BR" && [ ! -e "$FAKE/pushed" ]'
+check "merge: pinned to the reviewed SHA, squash" "$(cat "$FAKE/calls")" grep -qx "pr merge 1 --squash --match-head-commit $SHA" "$FAKE/calls"
+METHOD=merge   # from here on, main contains the branch after the merge
 merge_repo; merge
 check "merge: merged" "$RC $O $(cat "$T/stderr")" is 0 '.outcome == "merged" and .pr == "https://x/pull/1" and .kept == []'
-check "merge: pinned to the reviewed SHA, squash" "$(cat "$FAKE/calls")" grep -qx "pr merge 1 --squash --match-head-commit $SHA" "$FAKE/calls"
 check "merge: gh only views, reads checks and merges" "$(cat "$FAKE/calls")" [ -z "$(grep -vE '^pr (view|checks|merge) ' "$FAKE/calls")" ]
 check "merge: main fast-forwarded; candidate and main each verified" "$(git log --oneline)" [ "$(cat a) $(git rev-parse HEAD) $(verifies)" = "feature $(cat "$FAKE/merged") 2" ]
 check "merge: worktree and every task branch removed, t3/ included" "$O" [ "$(jq -r '.removed[]' <<< "$O") $(ls -d "$T/w1" 2>&1 | grep -c 'No such') [$(git branch --list 'orch/*' 't3/*')$(git ls-remote origin 'refs/heads/orch/*')]" = "$T/w1 1 []" ]
@@ -569,7 +573,7 @@ merge_repo; alias_ref "$BR"; merge; check "refs: merge refused with a symbolic t
 merge_repo; alias_ref main; merge; check "refs: and for main" "$RC $O" untouched
 merge_repo orch/0001-t1-x; git push -q origin main:refs/heads/orch/0001-int; echo orch/0001-int > "$FAKE/base"; alias_ref orch/0001-int
 merge --base orch/0001-int --verify true; check "refs: and for an integration base" "$RC $O" untouched
-merge_repo; git remote set-head origin main; merge; check "refs: origin/HEAD is symbolic and fine" "$RC $O" is 0 '.outcome == "merged" and .kept == []'
+METHOD=merge; merge_repo; git remote set-head origin main; merge; check "refs: origin/HEAD is symbolic and fine" "$RC $O" is 0 '.outcome == "merged" and .kept == []'
 ledger_repo; alias_ref main; run orch-ledger set 0001 --log x; check "refs: ledger update refused with a symbolic tracking ref" "$RC $O" untouched
 ledger_repo; alias_ref main; run orch-ledger set 0404 --log x; check "refs: also when the update would be refused anyway" "$RC $O" untouched
 
@@ -710,7 +714,7 @@ git push -q origin "$(git commit-tree -p main -m int "$(jq '.REQUIRED_CHECKS=["c
 before="$(git rev-parse HEAD)"; merge --base orch/0001-int --verify "echo t >> '$FAKE/task'"
 check "base: a shard needs no CI and runs only its own verify" "$RC $O" [ "$RC $(jq -r .outcome <<< "$O") $(git rev-parse HEAD) $(verifies) $(wc -l < "$FAKE/task")" = "0 merged $before 0 1" ]
 check "base: says which policy applied and what ran" "$O" is 0 '.policy == "integration" and (.evidence | has("requiredChecks") | not) and (.evidence.verified | length == 1 and (.[0].commands | length == 1))'
-check "base: shard cleaned, integration branch kept" "$O" [ "$(git ls-remote origin 'refs/heads/orch/*' | cut -f2) $(ls -d "$T/w1" 2>/dev/null)" = "refs/heads/orch/0001-int " ]
+check "base: shard cleaned, but on the remote its branch is kept, as main doesn't contain it yet" "$O $(remote_refs)" eval 'is 0 "[.kept[] | select(.reason | test(\"beyond origin/main\")) | .path] == [\"origin/$BR\"] and .removed == [\"$T/w1\"]" && on_remote "$BR" && on_remote orch/0001-int'
 merge_repo; git push -q origin main:refs/heads/release main:refs/heads/orch/0002-int; echo release > "$FAKE/base"; : > "$FAKE/checks"
 merge --base release; check "base: any other branch refused" "$RC $O" is 2 '.error | test("orch/NNNN-int")'
 echo orch/0002-int > "$FAKE/base"; merge --base orch/0002-int --verify true; check "base: another item's integration branch refused" "$RC $O" is 2 '.error | test("shard")'
@@ -769,7 +773,6 @@ review() { clean --safe "$SHA" --worktree "$T/w2" --branch t3/review "$@"; }
 spec() { clean --safe origin/main --worktree "$T/w3" --branch "$SP" --branch t3/spec --remote-branch "$SP" "$@"; }
 later() { git commit-tree -p "$1" -m later "$1^{tree}"; }   # a commit on top of that one
 has() { git show-ref -q --verify "refs/heads/$1"; }
-on_remote() { [ -n "$(git ls-remote origin "refs/heads/$1")" ]; }
 # stays <name> <reason>: exit 0, nothing removed, the first thing kept for that reason, and nothing changed since $start
 stays() { if is 0 ".outcome == \"done\" and .removed == [] and (.kept[0].reason | test(\"$2\"))" && [ "$(world)" = "$start" ]; then ok "$1"; else bad "$1" "$RC $O"; fi; }
 turned_down() { if is "${3:-2}" ".removed == [] and (.error | test(\"$2\"))" && [ "$(world)" = "$start" ]; then ok "$1"; else bad "$1" "$RC $O"; fi; }   # the same for a refusal or an error
@@ -783,7 +786,7 @@ spec
 check "clean: a spec session's worktree, both branches and the remote one go" "$RC $O" removed "[\"$T/w3\",\"refs/heads/$SP\",\"refs/heads/t3/spec\",\"origin/$SP\"]"
 check "clean: their refs, config and folder are gone" "" [ "$(git branch --list 'spec/*' 't3/spec')$(git ls-remote origin "refs/heads/$SP")$(git config --get-regexp '^branch\.spec')$(ls -d "$T/w3" 2>/dev/null)" = "" ]
 check "clean: no lock or temp folder left" "" [ -z "$(ls -A "$TMPDIR")$(find .git -name '*.lock')" ]
-clean_repo; git worktree remove --force "$T/w2"; clean --safe "$SHA" --branch t3/review --remote-branch "$SP"
+clean_repo; git worktree remove --force "$T/w2"; clean --safe origin/main --branch t3/review --remote-branch "$SP"
 check "clean: branches alone, local and remote" "$RC $O" removed "[\"refs/heads/t3/review\",\"origin/$SP\"]"
 clean_repo; git branch t3/one "$SHA"; git branch orch/two main; git config branch.orch/two.remote origin; clean --safe "$SHA" --branch t3/one --branch orch/two
 check "clean: two branches, the first without any config" "$RC $O" removed '["refs/heads/t3/one","refs/heads/orch/two"]'
@@ -831,8 +834,8 @@ mkdir -p "$T/nolib"; cp -r "$KIT/scripts" "$T/nolib/"; O="$("$T/nolib/scripts/or
 mkdir -p "$T/nojq"; for p in bash dirname readlink; do ln -sf "$(command -v "$p")" "$T/nojq/"; done
 O="$(PATH="$T/nojq" "$KIT/scripts/orch-cleanup" 2>/dev/null)"; RC=$?; check "clean: without jq installed" "$RC $O" is 1 '.outcome == "error" and .removed == [] and .kept == [] and .absent == [] and (.error | test("jq"))'
 clean_repo; hook on-jq 'exit 97'; racy review; rm "$FAKE/on-jq"; check "clean: without jq it removes nothing" "$RC $O" is 2 '.removed == []'
-clean_repo; hook on-jq "[ -d '$T/w2' ] || exit 97"; racy review --remote-branch t3/none; rm "$FAKE/on-jq"
-check "clean: if jq fails after the first removal, what was removed is still told" "$RC $O" is 0 ".removed == [\"$T/w2\",\"refs/heads/t3/review\"]"
+clean_repo; hook on-jq "[ -d '$T/w3' ] || exit 97"; racy spec; rm "$FAKE/on-jq"
+check "clean: if jq fails after the first removal, what was removed is still told" "$RC $O" is 0 ".removed == [\"$T/w3\",\"refs/heads/$SP\",\"refs/heads/t3/spec\",\"origin/$SP\"]"
 # TERM while git is at work: the report still matches what is on disk
 interrupt() { # <git command> <exit status of the hook> <orch-cleanup arguments…>
   local cmd="$1" status="$2" pid; shift 2; rm -f "$FAKE/busy"
@@ -858,21 +861,26 @@ clean_repo; interrupt "ls-files -v" 0 --safe "$SHA" --worktree "$T/w2"
 check "clean: TERM before the removal reports nothing removed" "$RC $O" eval 'is 1 ".removed == [] and .kept == []" && [ -e "$T/w2" ]'
 # --safe has to stay reachable without what is removed
 clean_repo; git -C "$T/w2" switch -q t3/review; git -C "$T/w2" commit -q --allow-empty -m unpushed; own="$(git rev-parse t3/review)"; git -C "$T/w2" branch -m t3/new; start="$(world)"
-clean --safe "$own" --worktree "$T/w2" --branch t3/review; turned_down "clean: a renamed branch can't prove itself safe" "only reachable through"
+clean --safe "$own" --worktree "$T/w2" --branch t3/review; turned_down "clean: a renamed branch can't prove itself safe" "leaves alone reaches it"
 clean --safe "$own" --worktree "$T/w2"; check "clean: another branch that reaches --safe is proof enough" "$RC $O" removed "[\"$T/w2\"]"
-start="$(world)"; clean --safe "$own" --branch t3/new; turned_down "clean: nor can a branch without its worktree" "only reachable through"
-git push -q origin "$own:refs/heads/t3/new"; git fetch -q; start="$(world)"; clean --safe "$own" --branch t3/new --remote-branch t3/new; turned_down "clean: nor can its own copy on the remote" "only reachable through"
-own_repo() { clean_repo; own="$(later "$SHA")"; git branch t3/new "$own"; git push -q origin t3/new; git fetch -q; }   # t3/new and its copy on the remote are all that reach $own
-not_proof() { local name="$1"; shift; start="$(world)"; clean --safe "$own" --branch t3/new "$@"; turned_down "$name" "only reachable through"; }
-own_repo; not_proof "clean: nor can a tracking ref, though it would stay"
-own_repo; git config remote.origin.fetch '+refs/heads/*:refs/remotes/other/*'; git update-ref -d refs/remotes/origin/t3/new; git fetch -q
-not_proof "clean: nor can one that the refspec puts elsewhere, which goes with the push" --remote-branch t3/new
-own_repo; git symbolic-ref refs/heads/t3/alias refs/heads/t3/new; not_proof "clean: nor can a symbolic branch" --remote-branch t3/new
-own_repo; git -C "$T/origin.git" symbolic-ref refs/pull/7/head refs/heads/t3/new; not_proof "clean: nor can a symbolic PR head" --remote-branch t3/new
-own_repo; git tag kept t3/new; clean --safe "$own" --branch t3/new --remote-branch t3/new; check "clean: a tag is proof enough" "$RC $O" removed '["refs/heads/t3/new","origin/t3/new"]'
-own_repo; git push -q origin "$own:refs/pull/7/head"; start="$(world)"; hook cut 'cat; echo'; hook on-git 'case "$*" in *ls-remote*refs/pull/*) exit 96 ;; esac'; racy clean --safe "$own" --branch t3/new --remote-branch t3/new
-turned_down "clean: PR heads with a blank line after them aren't" "can.t read the PR heads"
-clean --safe "$own" --branch t3/new --remote-branch t3/new; check "clean: the head of a PR is proof enough" "$RC $O" removed '["refs/heads/t3/new","origin/t3/new"]'
+start="$(world)"; clean --safe "$own" --branch t3/new; turned_down "clean: nor can a branch without its worktree" "leaves alone reaches it"
+own_repo() { clean_repo; own="$(later "$SHA")"; git branch t3/new "$own"; git push -q origin t3/new; git fetch -q; start="$(world)"; }   # t3/new, its copy on the remote and the tracking ref are all that reach $own
+own_repo; clean --safe "$own" --branch t3/new; check "clean: a tracking ref is proof enough" "$RC $O" removed '["refs/heads/t3/new"]'
+own_repo; git tag kept t3/new; git update-ref -d refs/remotes/origin/t3/new; clean --safe "$own" --branch t3/new; check "clean: so is a tag" "$RC $O" removed '["refs/heads/t3/new"]'
+own_repo; git update-ref -d refs/remotes/origin/t3/new; for ref in refs/heads/t3/alias refs/tags/alias refs/remotes/origin/alias; do git symbolic-ref "$ref" refs/heads/t3/new; done; start="$(world)"
+clean --safe "$own" --branch t3/new; turned_down "clean: symbolic refs aren't" "leaves alone reaches it"
+# a reviewer's worktree at a commit that isn't merged, whose PR branch exists only on the remote
+clean_repo; git worktree remove "$T/w1"; git branch -q -D "$BR"; hook on-git 'case "$*" in "push "*) touch "$FAKE/pushed" ;; esac'; start="$(remote_refs)"; racy review
+check "clean: a reviewer's worktree at an unmerged commit goes, without a push" "$RC $O" eval 'removed "[\"$T/w2\",\"refs/heads/t3/review\"]" && [ ! -e "$FAKE/pushed" ] && [ "$(remote_refs)" = "$start" ]'
+# nothing on the remote is deleted for work that isn't merged, whatever else reaches it
+unmerged() { local name="$1"; shift; start="$(world)"; clean --safe "$own" "$@"; turned_down "$name" "isn.t in origin/main, so no branch on origin"; }
+for to in refs/remotes/other refs/heads/mirror refs/tags/mirror; do   # the push would delete this one too
+  own_repo; git update-ref -d refs/remotes/origin/t3/new; git config remote.origin.fetch "+refs/heads/t3/*:$to/*"; git fetch -q
+  unmerged "clean: an unmerged branch isn't deleted on the remote, if it is fetched to $to" --branch t3/new --remote-branch t3/new
+done
+own_repo; git push -q origin "$own:refs/pull/7/head"; git tag kept "$own"; unmerged "clean: nor if a tag and a closed PR hold it" --branch t3/new --remote-branch t3/new
+unmerged "clean: nor on its own" --remote-branch t3/new
+unmerged "clean: nor with a merged one, and that one stays too" --branch t3/spec --remote-branch "$SP"
 
 fi
 
@@ -1021,7 +1029,7 @@ merge_told() {
 }
 for i in 1 2 3; do
   if part "fault-cleanup-$i"; then
-    merge_repo; echo hidden > "$T/w1/b"; git -C "$T/w1" update-index --assume-unchanged b
+    METHOD=merge; merge_repo; echo hidden > "$T/w1/b"; git -C "$T/w1" update-index --assume-unchanged b
     later="$(git commit-tree -p "$SHA" -m later "$SHA^{tree}")"; git branch "$BR-r2" "$later"
     git branch keep main; git symbolic-ref "refs/heads/$BR-r9" refs/heads/keep
     hook on-merge '[ -s "$FAKE/verified" ] || touch "$FAKE/unverified"'
@@ -1043,13 +1051,13 @@ clean_told() {
   local gone=()
   [ -e "$T/w3" ] || [ -e .git/worktrees/w3 ] || gone+=("$T/w3")
   ! has_not "$SP" || gone+=("refs/heads/$SP"); ! has_not t3/spec || gone+=("refs/heads/t3/spec")
-  [ -n "$(git -C "$T/origin.git" for-each-ref "refs/heads/$SP")" ] || gone+=("origin/$SP")
+  on_remote "$SP" || gone+=("origin/$SP")
   one_json && [ "$(jq -r '.removed[]' <<< "$O" | sort)" = "$(printf '%s\n' ${gone[@]+"${gone[@]}"} | sort)" ] &&
-    [ "$(git -C "$T/origin.git" rev-parse refs/heads/orch/ahead)" = "$later" ] && [ -z "$(ls -A "$TMPDIR")$(find .git/worktrees -name '*.lock')" ] &&
-    jq -e 'any(.kept[]; .path == "origin/orch/ahead")' >/dev/null <<< "$O"
+    [ "$(git -C "$T/origin.git" rev-parse refs/heads/orch/ahead) $(git rev-parse refs/heads/orch/ahead)" = "$later $later" ] && [ -z "$(ls -A "$TMPDIR")$(find .git/worktrees -name '*.lock')" ] &&
+    jq -e 'any(.kept[]; .path | endswith("/orch/ahead"))' >/dev/null <<< "$O"
 }
 has_not() { ! has "$1"; }
-fault_repo() { clean_repo; later="$(later main)"; git push -q origin "$later:refs/heads/orch/ahead"; git fetch -q; }
+fault_repo() { clean_repo; later="$(later main)"; git branch orch/ahead "$later"; git push -q origin orch/ahead; git fetch -q; }
 # These sweeps also fail the other tools the inspections use.
 case "$PART" in fault-clean*) for p in cat ls find realpath; do ln -s git "$T/faultbin/$p"; done ;; esac
 if part fault-clean; then
@@ -1057,14 +1065,14 @@ if part fault-clean; then
   sweep "fault: orch-cleanup removes nothing or reports what it removed" 1 1 clean_all '^git .*worktree remove ' clean_told stopped_clean
 fi
 if part fault-clean-branch; then
-  fault_repo; git -C "$T/w3" switch -q --detach; proof="$(git commit-tree -p main -m proof 'main^{tree}')"; git push -q origin "$proof:refs/pull/1/head"
-  clean_refs() { clean --safe "$proof" --branch "$SP" --branch t3/spec --remote-branch "$SP" --remote-branch orch/ahead; }
+  fault_repo; git -C "$T/w3" switch -q --detach; proof="$(git commit-tree -p main -m proof 'main^{tree}')"; git tag proof "$proof"
+  clean_refs() { clean --safe "$proof" --branch "$SP" --branch t3/spec --branch orch/ahead; }   # work that isn't merged
   # a bisect and a rebase elsewhere, of branches that are in no other record
   echo t3/bisected > .git/worktrees/w1/BISECT_START; mkdir .git/worktrees/w2/rebase-merge; echo refs/heads/t3/rebased > .git/worktrees/w2/rebase-merge/head-name
   printf 'refs/heads/t3/updated\n%s\n%s\n' "$SHA" "$SHA" > .git/worktrees/w2/rebase-merge/update-refs
   snapshot; faulty 0 early clean_refs; reached=""
   for b in rebased updated bisected; do reached+="$(sed -n "/^git update-ref /q;/^git check-ref-format refs\/heads\/t3\/$b\$/p" "$FAULT/calls" | wc -l) $(grep -c "^git check-ref-format refs/heads/t3/$b\$" "$FAULT/calls"), "; done
-  check "fault: the sweep reaches the rebase and bisect records before and after the first removal" "$reached" [ "$reached" = "1 2, 1 2, 1 2, " ]; restore
+  check "fault: the sweep reaches the rebase and bisect records before and after the first removal" "$reached" [ "$reached" = "1 3, 1 3, 1 3, " ]; restore
   sweep "fault: orch-cleanup does the same with branches alone" 1 1 clean_refs '^git update-ref ' clean_told stopped_clean
 fi
 

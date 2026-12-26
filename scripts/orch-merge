@@ -2,7 +2,8 @@
 # orch-merge <PR> --sha <reviewed sha> [--base <branch>] [--verify "<cmd>"]…
 # The deterministic part of orch-dispatch §F. It merges the reviewed SHA into the current base in a scratch worktree,
 # verifies it there, checks CI, merges exactly that SHA, verifies the merged main branch in a clean scratch worktree,
-# then removes the task's worktrees and branches. It never changes PR readiness or labels.
+# then removes the task's worktrees and branches. The branch on the remote is only deleted if the main branch contains
+# it, so not after a squash or a rebase, or a merge into an integration branch. It never changes PR readiness or labels.
 #
 # --base main (default): policy "main". CI must satisfy REQUIRED_CHECKS, and VERIFY_CMD and every --verify must pass.
 # --base orch/NNNN-int:  policy "integration", for the shards of a swarm. At least one --verify is required and all must
@@ -205,7 +206,7 @@ gate() {
 }
 blocked() { note --arg r "$2" '.evidence.reason = $r'; report "$1" 2; }
 
-# --- cleanup. A squash merge leaves the branch unmerged in git's eyes, so everything has to be in the reviewed SHA.
+# --- cleanup. A squash merge leaves the branch unmerged in git's eyes, so everything local has to be in the reviewed SHA.
 is_task_branch() { [ "$1" = "$BRANCH" ] || [[ "$1" == "$BRANCH"-r* && "${1#"$BRANCH"-r}" =~ ^[0-9]+$ ]]; }
 
 # on_task_branch: the check for ph_cli_drop_worktree. Sets STARTED_ON to the t3/ branch the worktree was on before the
@@ -292,7 +293,7 @@ refresh
 case "$ARG" in http*) [ "$ARG" = "$URL" ] || refuse "$ARG isn't a PR of this repo" ;; esac
 if [ "$POLICY" = integration ] && [[ "$BRANCH" != "${BASE%int}"* ]]; then refuse "$BRANCH isn't a shard of $BASE"; fi
 for b in "$MAIN" "$BASE" "$BRANCH"; do ph_cli_tracking "$b" || refuse "$WHY"; done   # before anything is written
-fetch "$MAIN"
+fetch "$MAIN"; MAIN_TIP="$FETCHED"
 ph_cli_config "$FETCHED" || refuse "$WHY"
 git merge-base --is-ancestor HEAD "$FETCHED" || refuse "local $MAIN has unpushed commits, so it can't follow the merge; push or undo them first"
 have_commit
@@ -352,6 +353,7 @@ fetch "$BASE"; TIP="$FETCHED"
 ph_is_oid "$MERGED_AS" && git merge-base --is-ancestor "$MERGED_AS" "$TIP" 2>/dev/null ||
   fail "GitHub says the PR is merged as '$MERGED_AS', but that isn't on $REMOTE/$BASE. Nothing was cleaned up"
 if [ "$POLICY" = main ]; then
+  MAIN_TIP="$TIP"
   git merge -q --ff-only "$TIP" >"$PH_TMP/log" 2>&1 || failed main-verify-failed 1 fast-forward "git merge --ff-only $TIP"
   load_policy "$TIP" || { echo "$WHY" > "$PH_TMP/log"; failed main-verify-failed 1 policy "read .ph-orch.json at $TIP"; }
   scratch "$TIP"

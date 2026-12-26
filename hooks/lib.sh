@@ -335,8 +335,6 @@ ph_look() {
   GOT="$(<"$PH_TMP/look")"
 }
 ph_look_quiet() { ph_look "$@" && [ ! -s "$PH_TMP/err" ]; }   # the same for one that only warns about what it couldn't read
-# ph_look_raw → GOT, the output of the last look with every byte of it; 1 if it holds a NUL, which bash can't
-ph_look_raw() { GOT=""; [ -r "$PH_TMP/look" ] && ! IFS= read -r -d '' GOT < "$PH_TMP/look"; }
 ph_is_oid() { [[ "$1" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; }
 ph_look_oid() { ph_look "$@" && ph_is_oid "$GOT"; }   # the same for a command that must print one object id
 
@@ -396,10 +394,10 @@ ph_cli_tracking() {
 # _ph_cli_one_row <ref>: judge the output of the ls-remote that was just looked at. 0 and GOT, the commit, if it is
 # exactly one line, "<commit><tab><ref>"; 3 if it is empty to the byte, so there is no such ref; 1 for anything else
 _ph_cli_one_row() {
-  local raw
-  ph_look_raw || return 1
-  raw="$GOT" GOT="${GOT%%$'\t'*}"
+  local raw=""
+  [ -r "$PH_TMP/look" ] && ! IFS= read -r -d '' raw < "$PH_TMP/look" || return 1   # every byte, and no NUL
   [ -n "$raw" ] || return 3
+  GOT="${raw%%$'\t'*}"
   ph_is_oid "$GOT" && [ "$raw" = "$GOT"$'\t'"$1"$'\n' ]
 }
 
@@ -444,16 +442,19 @@ ph_said() { tail -c 2000 "$1" 2>/dev/null | tr -d '\000'; }
 # Nothing is removed unless every fact it depends on was read and understood. The three ph_cli_drop_ functions return 0
 # if the thing is gone because of them, 3 if it didn't exist, and otherwise 1, with the reason in WHY.
 SAFE=() SAFE_NAME=""   # the script sets these: the commits that keep the work reachable, and how to call them
+MAIN_TIP=""   # and this: the tip of the main branch, from ph_cli_fetch
 PH_LOCKS=()
 PH_GOING=()   # the removal under way: worktree <path> <its git folder>, branch <name> or remote <name>
 
-# ph_cli_contained <commit>: is it part of a commit in SAFE? If not, or if git can't tell, 1 and WHY
+# ph_cli_contained <commit> [<name> <commit>…]: is it part of a commit in SAFE, or of one of those named here? If not, or
+# if git can't tell, 1 and WHY
 ph_cli_contained() {
-  local c
-  WHY="has commits beyond $SAFE_NAME ($1)"
-  for c in ${SAFE[@]+"${SAFE[@]}"}; do
-    git merge-base --is-ancestor "$1" "$c" 2>/dev/null
-    case $? in 0) return 0 ;; 1) ;; *) WHY="can't be compared with $SAFE_NAME ($1)"; return 1 ;; esac
+  local c tip="$1" name="${2-$SAFE_NAME}"
+  if [ $# -gt 1 ]; then shift 2; else set -- ${SAFE[@]+"${SAFE[@]}"}; fi
+  WHY="has commits beyond $name ($tip)"
+  for c in "$@"; do
+    git merge-base --is-ancestor "$tip" "$c" 2>/dev/null
+    case $? in 0) return 0 ;; 1) ;; *) WHY="can't be compared with $name ($tip)"; return 1 ;; esac
   done
   return 1
 }
@@ -602,7 +603,7 @@ ph_cli_went() {
       if [ -e "${PH_GOING[1]}" ] || [ -e "${PH_GOING[2]}" ]; then WHY="was removed only in part"; return 2; fi
       return 0 ;;
     branch) _ph_cli_tip "refs/heads/${PH_GOING[1]}"; rc=$? ;;
-    remote) ph_cli_remote_ref "refs/heads/${PH_GOING[1]}"; rc=$? ;;
+    remote) _ph_cli_remote_tip "${PH_GOING[1]}"; rc=$? ;;
   esac
   case $rc in 3) return 0 ;; 0) return 1 ;; *) WHY="can't tell whether it was removed"; return 2 ;; esac
 }
@@ -633,29 +634,31 @@ ph_cli_drop_branch() {
   git config --remove-section "branch.$1" 2>/dev/null || :   # it may have none
 }
 
-# ph_cli_remote_ref <ref> → the same as _ph_cli_tip, for a full ref name on the remote. A symbolic ref is given a second
+# _ph_cli_remote_tip <branch> → the same as _ph_cli_tip, for a branch on the remote. A symbolic ref is given a second
 # line there, and counts as unreadable: deleting it would delete the branch it points at.
-ph_cli_remote_ref() {
+_ph_cli_remote_tip() {
+  local ref="refs/heads/$1"
   WHY="can't be inspected"
-  ph_look git -c protocol.version=2 ls-remote --symref "$REMOTE" "$1" || { WHY+=": $(ph_said "$PH_TMP/err")"; return 1; }
+  ph_look git -c protocol.version=2 ls-remote --symref "$REMOTE" "$ref" || { WHY+=": $(ph_said "$PH_TMP/err")"; return 1; }
   [[ "$GOT" != "ref: "* ]] || { WHY="is a symbolic ref on $REMOTE"; return 1; }
-  _ph_cli_one_row "$1"
+  _ph_cli_one_row "$ref"
   case $? in 0) return 0 ;; 3) WHY="doesn't exist"; return 3 ;; *) return 1 ;; esac
 }
 
 # ph_cli_drop_remote_branch <name>: the same for a branch on the remote, where the lease makes the remote compare the
-# tip. It may be in use in a worktree, but not while there is one that can't be identified. 3 (the remote answered,
-# and has no such branch) goes in the report's "absent", not in "kept": there is nothing to look at.
+# tip. SAFE doesn't count here: only a branch that MAIN_TIP contains is deleted, as the push can delete local refs too. It
+# may be in use in a worktree, but not while there is one that can't be identified. 3 (the remote answered, and has no
+# such branch) goes in the report's "absent", not in "kept": there is nothing to look at.
 ph_cli_drop_remote_branch() {
   local ref="refs/heads/$1" url tip said
-  ph_cli_remote_ref "$ref" || return
+  _ph_cli_remote_tip "$1" || return
   tip="$GOT"
   WHY="can't tell where $REMOTE pushes to"
   ph_look git remote get-url "$REMOTE" && [ -n "$GOT" ] || return 1
   url="$GOT"
   ph_look git remote get-url --push --all "$REMOTE" || return 1
   [ "$GOT" = "$url" ] || { WHY="$REMOTE doesn't push to exactly the one repository it fetches from"; return 1; }
-  ph_cli_worktrees && ph_cli_contained "$tip" && ph_cli_tracking "$1" || return 1
+  ph_cli_worktrees && ph_cli_contained "$tip" "$REMOTE/$MAIN" "$MAIN_TIP" && ph_cli_tracking "$1" || return 1
   PH_GOING=(remote "$1")
   if ! git push -q --no-follow-tags --force-with-lease="$ref:$tip" "$REMOTE" ":$ref" >/dev/null 2>"$PH_TMP/err"; then
     said="$(ph_said "$PH_TMP/err")"

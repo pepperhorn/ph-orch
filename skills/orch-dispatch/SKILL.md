@@ -230,7 +230,8 @@ The one way to remove a review or spec worktree, or a leftover (`orch-sweep` §5
 ```bash
 orch-cleanup --safe <sha>|$REMOTE/$MAIN [--worktree <path>] [--branch <name>]… [--remote-branch <name>]…
 ```
-- `--safe` is the commit that must already contain the work: a full SHA, or exactly `$REMOTE/$MAIN`. Work on the live `$REMOTE/$MAIN` is safe too. A SHA outside the main branch also has to stay reachable: from a local branch or tag that the call leaves alone, or as the head of a PR on `$REMOTE`. Remote-tracking refs don't count. For a review of an earlier round whose branch is gone, pass the PR's `headRefOid`.
+- `--safe` is the commit that must already contain the work: a full SHA, or exactly `$REMOTE/$MAIN`. Work on the live `$REMOTE/$MAIN` is safe too. A SHA outside the main branch must still be reached by a local branch, tag or remote-tracking ref that the call leaves alone.
+- `--remote-branch` is only for work in `$REMOTE/$MAIN`. With a SHA outside it, also after a squash or rebase merge, the call is `refused`. The scripts never delete the remote branch of a closed, unmerged PR: `orch-sweep` reports it for the human to delete.
 - With `--worktree`, name the logged starting branch as a `--branch`. The script checks that the worktree was on it, and follows a rename by T3.
 - It keeps anything in use, changed, hidden from git status, beyond `--safe` or unreadable, stops there, and keeps the rest of the call too. Exit 0 covers that: read `kept`, and report each entry with its reason.
 - If the worktree is already gone, leave out `--worktree`. `doesn't exist` for a local branch, and anything in `absent` (remote branches already gone), needs no action.
