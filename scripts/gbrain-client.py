@@ -4,7 +4,7 @@
 
 An entry named gbrain that differs is replaced. Claude's goes through its own command. Codex's command can't write a
 header and Gemini may not be installed, so their files are edited, and only inside that entry. Nothing here prints the
-token. Files are created private, written beside the original and renamed over it, and the old settings are kept in a new
+token, or the address, which could hold a secret too. Files are created private, written beside the original and renamed over it, and the old settings are kept in a new
 backup each time. A harness that can't be connected keeps the settings it had, and the exit status is 1.
 
 Not covered: a harness that rewrites its settings between the last comparison and the rename.
@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -48,8 +49,8 @@ def snapshot(path):
 
 
 def private(path):
-    """Take a file that holds the token away from other users."""
-    if path.exists() and path.stat().st_mode & 0o077:
+    """Only the owner may read and write a file that holds the token: exactly mode 600."""
+    if path.exists() and stat.S_IMODE(path.stat().st_mode) != 0o600:
         path.chmod(0o600)
 
 
@@ -94,13 +95,16 @@ def not_a_number(name):
 
 
 def load_json(path, data):
+    """The config, its MCP servers and their gbrain entry. Only an absent or zero-byte file counts as empty."""
     try:
-        config = json.loads(data.decode() or "{}", object_pairs_hook=unique, parse_constant=not_a_number)
-    except ValueError:
+        config = json.loads(data.decode(), object_pairs_hook=unique, parse_constant=not_a_number) if data else {}
+    except (ValueError, RecursionError):
         raise Problem(f"{path} isn't plain JSON (comments in it?)")
-    if not isinstance(config, dict) or not isinstance(config.get("mcpServers") or {}, dict):
+    servers = config.get("mcpServers", {}) if isinstance(config, dict) else None
+    entry = servers.get("gbrain", {}) if isinstance(servers, dict) else None
+    if not isinstance(entry, dict):
         raise Problem(f"{path} doesn't have the expected shape")
-    return config
+    return config, servers, entry
 
 
 def dump_json(config):
@@ -122,8 +126,8 @@ def read_env(path):
         if not match or match[1] in values:
             raise Problem(f"line {number} of {path} isn't one plain GBRAIN_URL=… or GBRAIN_TOKEN=…")
         values[match[1]] = match[3]
-    if len(values) != 2 or not re.match("https?://.", values["GBRAIN_URL"]):
-        raise Problem(f"{path} needs GBRAIN_URL, an http(s) address, and GBRAIN_TOKEN")
+    if len(values) != 2 or not re.fullmatch(r"https?://[^/@?&=]+(/[^@?&=]*)?", values["GBRAIN_URL"]):
+        raise Problem(f"{path} needs GBRAIN_TOKEN and GBRAIN_URL, an http(s) address without a user name, password or query")
     private(path)
     return values["GBRAIN_URL"], values["GBRAIN_TOKEN"]
 
@@ -136,56 +140,49 @@ def claude(url, token):
         return None
     path = Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME) / ".claude.json"
     bearer = f"Bearer {token}"
+    want = {"type": "http", "url": url, "headers": {"Authorization": bearer}}
 
     def run(*args):
         """Whether the command worked. What it prints may hold the token, so it goes nowhere."""
         try:
-            done = subprocess.run([program, "mcp", *args], cwd=HOME, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+            return subprocess.run([program, "mcp", *args], cwd=HOME, stdin=subprocess.DEVNULL, capture_output=True, timeout=120).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
-            return None
-        return done.stdout.decode(errors="replace") if done.returncode == 0 else None
-
-    def entry():
-        """The user-scope entry, which only the settings file shows for certain."""
-        data = snapshot(path)
-        return None if data is None else (load_json(path, data).get("mcpServers") or {}).get("gbrain")
+            return False
 
     def connected():
-        if path.exists():
-            have = entry()
-            return isinstance(have, dict) and have.get("type") == "http" and have.get("url") == url \
-                and have.get("headers") == {"Authorization": bearer}
-        shown = run("get", "gbrain") or ""   # no settings file to look in: every value must be there, in the user scope
-        scope = re.search(r"Scope:\s*(\w+)", shown)
-        return {url, token} <= set(shown.split()) and (not scope or scope[1] == "User")
+        """Does the settings file show this server in the user scope, which is its top-level list?"""
+        entry = load_json(path, snapshot(path))[2]
+        return {key: entry.get(key) for key in want} == want
 
-    def restore():
-        data = snapshot(path)
-        config = load_json(path, data or b"{}")
-        config["mcpServers"] = {**(config.get("mcpServers") or {}), "gbrain": old}
-        replace(path, data, dump_json(config))
-
+    old = snapshot(path)
     if connected():
         private(path)
         return False
-    old, settled, saved = entry(), False, ""
     private(path)   # before the token goes in
-    if old is not None:
-        saved = backup(path, dump_json({"mcpServers": {"gbrain": old}}))
+    saved = None if old is None else backup(path, old)
+    settled = False
     try:
-        if old is None or run("remove", "-s", "user", "gbrain") is not None:
-            run("add", "-s", "user", "-t", "http", "gbrain", url, "-H", f"Authorization: {bearer}")
-        settled = connected()
+        if old == b"":
+            replace(path, old, b"{}\n")   # Claude takes a zero-byte file for a damaged one
+        if not load_json(path, old)[2] or run("remove", "-s", "user", "gbrain"):
+            settled = run("add", "-s", "user", "-t", "http", "gbrain", url, "-H", f"Authorization: {bearer}") and connected()
+    except Problem:
+        pass   # unreadable now, so not connected
     finally:   # also when interrupted between the two commands
-        if not settled and old is not None:
+        if not settled:
             try:
-                if entry() != old:
-                    restore()
+                now = snapshot(path)
+                if now != old:
+                    if now is not None:
+                        backup(path, now)   # another session may have saved something in it meanwhile
+                    if old is None:
+                        Path(os.path.realpath(path)).unlink()
+                    else:
+                        replace(path, now, old)
             except (OSError, Problem):
-                raise Problem(f"Claude's gbrain entry couldn't be replaced or put back; the old one is in {saved}")
+                raise Problem(f"the gbrain entry couldn't be replaced, and {path} couldn't be put back" + (f"; its contents are in {saved}" if saved else ""))
     if not settled:
-        raise Problem("Claude's gbrain entry couldn't be replaced, so the old one is still in place" if old is not None
-                      else "claude mcp add failed, so Claude has no user-scope gbrain server")
+        raise Problem("the gbrain entry couldn't be set, so its settings are as they were")
     private(path)
     return True
 
@@ -249,8 +246,12 @@ def edit_codex(text, url, token):
 
 def split_codex(config):
     """The entry's connection, and all the rest of the config."""
-    servers = dict(config.get("mcp_servers", {}))
-    entry = dict(servers.pop("gbrain", {}))
+    servers = config.get("mcp_servers", {})
+    entry = servers.get("gbrain", {}) if isinstance(servers, dict) else None
+    if not isinstance(entry, dict):
+        raise Problem("its config.toml doesn't have the expected shape")
+    servers = {key: value for key, value in servers.items() if key != "gbrain"}
+    entry = dict(entry)
     connection = {key: entry.pop(key) for key in CODEX_KEYS & set(entry)}
     rest = {key: value for key, value in config.items() if key != "mcp_servers"}
     return connection, (rest, servers, entry)
@@ -268,16 +269,13 @@ def codex(url, token):
         text = (old or b"").decode()
     except UnicodeDecodeError:
         raise Problem(f"{path} isn't text")
-    if text.strip():
+    if old:
         if tomllib is None:
             raise Problem(f"checking {path} needs Python 3.11 or later, so it was left alone")
         before = toml(text)
         if before is None:
             raise Problem(f"{path} isn't valid TOML")
-        try:
-            connection, rest = split_codex(before)
-        except (TypeError, ValueError):
-            raise Problem(f"{path} defines gbrain in a form this script can't replace; remove that entry and run install.sh again")
+        connection, rest = split_codex(before)
         if connection == want:
             private(path)
             return False
@@ -300,11 +298,7 @@ def gemini(url, token):
     if not path.parent.is_dir():
         return None
     old = snapshot(path)
-    config = load_json(path, (old or b"").strip())
-    servers = config.get("mcpServers") or {}
-    entry = servers.get("gbrain") or {}
-    if not isinstance(entry, dict):
-        raise Problem(f"{path} doesn't have the expected shape")
+    config, servers, entry = load_json(path, old)
     want = {"type": "http", "url": url, "headers": {"Authorization": f"Bearer {token}"}}
     if {key: value for key, value in entry.items() if key in GEMINI_KEYS} == want:
         private(path)
@@ -338,7 +332,7 @@ def main():
             failed = True
             continue
         if changed is not None:
-            print(f"connected {name} to GBrain at {url}" if changed else f"GBrain already configured for {name}")
+            print(f"connected {name} to GBrain" if changed else f"GBrain already configured for {name}")
     return 1 if failed else 0
 
 

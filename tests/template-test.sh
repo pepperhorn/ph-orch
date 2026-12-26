@@ -170,6 +170,9 @@ o="$(ss "$R")"; [[ "$o" == *"1 closed row(s) owe a GBrain write-back (0008)"*orc
 sed -i "0,/^2026-12-03 0007/s//2026-12-04 0008 — wrote it. GBrain: pending-project\/decisions\n&/" "$R/notes/wip/LEDGER.md"; echo "2026-12-01 0010 merged→closed — w. GBrain: pending" >> "$R/notes/wip/LEDGER.md"
 o="$(ss "$R")"; [[ "$o" == *"1 closed row(s) owe a GBrain write-back (0010)"* ]] && ok "session: a slug that starts with pending is settled" || bad "session: a slug that starts with pending is settled" "$o"
 
+sweep_awk="$(grep '^awk .*GBrain' "$KIT/skills/orch-sweep/SKILL.md")"
+o="$(LEDGER="$R/notes/wip/LEDGER.md" bash -c "$sweep_awk")"; [ "$o" = 0010 ] && ok "sweep: lists the same owed write-backs as the hook" || bad "sweep: lists the same owed write-backs as the hook" "$o"
+
 # Under any shell flags the hook exits 0 and says nothing about what it couldn't read.
 HF="$T/hookfaults"; mkdir -p "$HF"
 hook() { # <flags>: output, then the exit status
@@ -179,6 +182,8 @@ cp "$R/.ph-orch.json" "$T/cfg.good"; cp "$R/notes/wip/LEDGER.md" "$T/ledger.good
 for m in "" "-e" "-o pipefail" "-euo pipefail"; do
   o="$(hook "$m")"; [[ "$o" == *"(0010)"*"rc=0" ]] && ok "session: works under bash $m" || bad "session: works under bash $m" "$o"
   echo '{"kitVersion":' > "$R/.ph-orch.json"; o="$(hook "$m")"; [ "$o" = rc=0 ] && ok "session: silent on a broken config under bash $m" || bad "session: silent on a broken config under bash $m" "$o"
+  for c in ' ' '' '{"kitVersion":"v99"} {"kitVersion":"v12"}' '[]'; do printf '%s\n' "$c" > "$R/.ph-orch.json"; o="$(hook "$m")"; [ "$o" = rc=0 ] || break; done
+  [ "$o" = rc=0 ] && ok "session: silent unless the config is exactly one object, under bash $m" || bad "session: silent unless the config is exactly one object, under bash $m" "$c: $o"
   cp "$T/cfg.good" "$R/.ph-orch.json"; rm "$R/notes/wip/LEDGER.md"; o="$(hook "$m")"
   [[ "$o" == *LEAD.md* && "$o" != *orch-sweep* && "$o" == *rc=0 ]] && ok "session: a missing ledger is no error under bash $m" || bad "session: a missing ledger is no error under bash $m" "$o"
   cp "$T/ledger.good" "$R/notes/wip/LEDGER.md"
@@ -218,7 +223,7 @@ o="$(up)"; rc=$?
 [ "$rc" = 2 ] && seen "$o" '.outcome == "refused" and (.needs | length == 2 and any(startswith("REQUIRED_CHECKS")) and any(startswith("WORKTREE_SETUP")))' && [ -z "$(git -C "$P" status --porcelain)" ] \
   && ok "upgrade: refuses, writing nothing, until the settings are right" || bad "upgrade: refuses, writing nothing, until the settings are right" "$rc $o"
 jq '.REQUIRED_CHECKS=[] | .WORKTREE_SETUP="npm ci  # secrets are in the main checkout"' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"
-o="$(up)"
+o="$(up)"; report="$o"
 check "upgrade: done from v12, asking only about the customised file and the ledger" "$o" '.outcome == "done" and .from == "v12" and .customised == [".claude/agents/orch-reviewer.md"] and .ledger == "needs-column"'
 [ "$(tail -1 "$P/.claude/agents/orch-reviewer.md")" = "# mine" ] && git -C "$P" diff --quiet -- docs/wip .claude/agents/orch-reviewer.md \
   && ok "upgrade: a customised file and the ledger wait for the user" || bad "upgrade: a customised file and the ledger wait for the user"
@@ -232,7 +237,8 @@ jq -r .WORKTREE_SETUP "$P/.ph-orch.json" | bash -n && ok "upgrade: WORKTREE_SETU
 grep -qF 'Self-check:' "$P/.claude/agents/orch-implementer.md" && grep -qF 'Self-check' "$P/docs/handoffs/_TEMPLATE.md" && ok "upgrade: files nobody changed are updated" || bad "upgrade: files nobody changed are updated"
 needs() { (. "$KIT/hooks/lib.sh"; PH_ROOT="$P" PH_CFG="$P/.ph-orch.json"; ph_ledger_needs_lead); }
 save() { git -C "$P" add -A && git -C "$P" commit -qm "${1:-save}"; }
-[ "$(git -C "$P" status --porcelain | grep -vc '^[AM]  ')" = 0 ] && ok "upgrade: stages what it wrote" || bad "upgrade: stages what it wrote" "$(git -C "$P" status --porcelain)"
+git -C "$P" diff --cached --quiet && [ "$(git -C "$P" status --porcelain | cut -c4- | sort)" = "$(jq -r '.written[]' <<< "$report" | sort)" ] \
+  && ok "upgrade: lists what it wrote and stages nothing" || bad "upgrade: lists what it wrote and stages nothing" "$(git -C "$P" status --porcelain)"
 save; before="$(needs)"; o="$(up --ledger)"
 check "upgrade: --ledger adds only the column" "$o" '.ledger == "upgraded" and .written == ["docs/wip/LEDGER.md"]'
 PL="$P/docs/wip/LEDGER.md"
@@ -252,13 +258,13 @@ check "upgrade: refuses to take a newer project back" "$o" '.outcome == "refused
 
 P="$T/p12b"; v12_project "$P"; cp "$LG" "$P/docs/wip/LEDGER.md"; save
 jq '.REQUIRED_CHECKS=["test"] | .WORKTREE_SETUP="npm ci"' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"
-o="$(up)"; check "upgrade: nothing to ask on a project that changed no kit file" "$o" '.outcome == "done" and .customised == [] and .ledger == "current" and .notes == []'
-echo '<!-- ph-orch:begin v1 -->' >> "$P/CLAUDE.md"; git -C "$P" add -A; git -C "$P" commit -qm two; o="$(up)"
+o="$(up)"; check "upgrade: nothing to ask on a project that changed no kit file" "$o" '.outcome == "done" and .customised == [] and .ledger == "current"'
+save; echo '<!-- ph-orch:begin v1 -->' >> "$P/CLAUDE.md"; git -C "$P" add -A; git -C "$P" commit -qm two; o="$(up)"
 check "upgrade: refuses a file with two blocks" "$o" '.outcome == "refused" and .needs == ["CLAUDE.md"]'
 
 P="$T/fresh"; mkdir -p "$P"; git -C "$P" init -q -b main; jq '.REQUIRED_CHECKS=null' "$T/values.json" > "$P/.ph-orch.json"
 printf '@AGENTS.md\nmine\n' > "$P/CLAUDE.md"; o="$(up)"
-check "init: refuses to mix uncommitted work into its commit" "$o" '.outcome == "refused" and .needs == ["CLAUDE.md"]'
+check "init: refuses to mix uncommitted work into its commit" "$o" '.outcome == "refused" and .needs == ["CLAUDE.md: not committed"]'
 git -C "$P" add CLAUDE.md; git -C "$P" commit -qm mine; o="$(up)"
 check "init: a new project gets every file" "$o" '.outcome == "done" and .from == "none" and .ledger == "new" and .customised == [] and (.written | length == 15)'
 [ "$(grep -c '^@AGENTS.md' "$P/CLAUDE.md")" = 1 ] && [ "$(tail -1 "$P/CLAUDE.md")" = mine ] && ok "init: AGENTS.md is imported once" || bad "init: AGENTS.md is imported once"
@@ -275,7 +281,7 @@ breaks() { printf '#!/usr/bin/env bash\nreal=%q\ncase "$*" in %s) %s ;; esac\nex
 fup() { (cd "$P" && PATH="$F:$PATH" bash "$UP" "$@"); }
 intact() { [ -z "$(git -C "$P" status --porcelain --untracked-files=all)" ]; }
 holds() { # <test> <output> [jq test]: it says so, and changed nothing
-  if seen "$2" "(.outcome == \"refused\" or .outcome == \"error\") and (${3:-true})" && intact; then ok "$1"; else bad "$1" "$2 $(git -C "$P" status --porcelain | head -3)"; fi
+  if seen "$2" "(.outcome == \"refused\" or (.outcome == \"error\" and (.next | contains(\"git status\")))) and (${3:-true})" && intact; then ok "$1"; else bad "$1" "$2 $(git -C "$P" status --porcelain | head -3)"; fi
 }
 for m in "" "-e" "-o pipefail" "-euo pipefail"; do
   again; o="$(cd "$P" && bash $m "$UP")"; rc=$?
@@ -292,24 +298,45 @@ done
 again; breaks cat '*docs/wip/LEDGER.md' '"$real" "$@" | head -c 40; exit 5'; holds "upgrade: half a ledger isn't a ledger" "$(fup --ledger)"
 again; mkdir "$T/full"; echo x > "$T/full/keep"; breaks ls '*' 'exit 5'; o="$(fup --render "$T/full")"; o+="$(up --render "$T/full")"
 [ "$(ls "$T/full")" = keep ] && [[ "$o" == *'"error"'*'"refused"'* ]] && ok "upgrade: --render needs a folder proven empty" || bad "upgrade: --render needs a folder proven empty" "$o"
+set_cfg() { jq "$1" "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"; save; }
+mkdir -p "$T/rend/elsewhere" "$T/rend/out"; echo mine > "$T/rend/elsewhere/LEAD.md"
+render_refuses() { # <test> <config edit> <what needs says>
+  again; set_cfg "$2"; o="$(up --render "$T/rend/out")"
+  seen "$o" ".outcome == \"refused\" and (.needs | any(contains(\"$3\")))" && [ "$(cat "$T/rend/elsewhere/LEAD.md") $(ls -A "$T/rend/out" | wc -l) $(ls "$T/rend/elsewhere" | wc -l)" = "mine 0 1" ] && ok "$1" || bad "$1" "$o"
+}
+render_refuses "upgrade: --render stays inside its folder" '.DOCS="../elsewhere"' '../elsewhere/LEAD.md'
+render_refuses "upgrade: --render refuses one path for two files" '.LEDGER="docs/LEAD.md"' 'docs/LEAD.md: used for two files'
+render_refuses "upgrade: --render refuses a file where a folder goes" '.LEDGER="docs/plans"' 'docs/plans: used for a file and for the folder'
+again; ln -s "$T/rend/out" "$T/rend/link"; o="$(up --render "$T/rend/link")"; check "upgrade: --render resolves its folder first" "$o" ".outcome == \"done\" and .rendered == \"$T/rend/out\""
+[ "$(find "$T/rend/out" -type f | wc -l)" = "$(find "$KIT/template" -type f | wc -l)" ] && ok "upgrade: --render writes every template" || bad "upgrade: --render writes every template"
+o="$(up --render "$P/new")"; holds "upgrade: --render refuses a folder in the project" "$o"; [ ! -e "$P/new" ] || bad "upgrade: --render made a folder in the project"
 again; breaks chmod '*AGENTS.md*' 'echo late >> CLAUDE.md'; o="$(fup)"
-check "upgrade: an edit made while it runs stops it" "$o" '.outcome == "error" and (.error | contains("CLAUDE.md changed")) and (has("written") | not)'
+check "upgrade: an edit made while it runs stops it" "$o" '.outcome == "error" and (.error | contains("CLAUDE.md changed")) and (has("written") | not) and (.next | contains("git status"))'
 [ "$(git -C "$P" status --porcelain)" = " M CLAUDE.md" ] && [ "$(tail -1 "$P/CLAUDE.md")" = late ] && ok "upgrade: that edit is still there" || bad "upgrade: that edit is still there" "$(git -C "$P" status --porcelain)"
 again; breaks cat '*new/AGENTS.md*' 'printf "# Bef"; exit 5'; holds "upgrade: a failed write leaves every file whole" "$(fup)"
-again; breaks mv '*docs/LEAD.md' 'exit 5'; o="$(fup)"; check "upgrade: a failed rename reports what was replaced before it" "$o" '.outcome == "error" and (.written | index("AGENTS.md")) and (.written | index("docs/LEAD.md") | not)'
+again; breaks mv '*docs/LEAD.md' 'exit 5'; o="$(fup)"; check "upgrade: a failed rename says to look at git status" "$o" '.outcome == "error" and (.next | contains("may have been written") and contains("git status"))'
 [ "$(jq -r .kitVersion "$P/.ph-orch.json")" = v12 ] && ok "upgrade: kitVersion goes last" || bad "upgrade: kitVersion goes last"
+again; breaks chmod '*' 'kill -TERM $PPID; sleep 1'; holds "upgrade: so does an interrupted run" "$(fup)" '.error | contains("interrupted")'
+again; breaks cat '*CLAUDE.md*' 'exit 5'; breaks jq '-cn\ *' 'exit 5'; holds "upgrade: so does a report it can't build" "$(fup)" '.outcome == "error"'
+for c in ' ' '' '{"kitVersion":"v99"} {"kitVersion":"v12"}' '[]'; do again; printf '%s\n' "$c" > "$P/.ph-orch.json"; save; holds "upgrade: a config of '$c' isn't exactly one object" "$(up)" '.outcome == "refused"'; done
+again; echo CLAUDE.md > "$P/.gitignore"; git -C "$P" rm -q --cached CLAUDE.md; save; cp "$P/CLAUDE.md" "$T/mine"; o="$(up)"
+holds "upgrade: refuses to replace an ignored file, which has no copy in git" "$o" '.needs | any(startswith("CLAUDE.md"))'; cmp -s "$P/CLAUDE.md" "$T/mine" && ok "upgrade: and leaves it as it was" || bad "upgrade: and leaves it as it was"
+for f in docs/LEAD.md docs/PRODUCT.md .ph-orch.json; do
+  again; echo "$f" > "$P/.gitignore"; [ "$f" != .ph-orch.json ] || git -C "$P" rm -q --cached "$f"; save; holds "upgrade: refuses while git ignores $f" "$(up)" ".needs == [\"$f: ignored by git\"]"
+  [ "$(jq -r .kitVersion "$P/.ph-orch.json")" = v12 ] || bad "upgrade: kitVersion moved while git ignores $f"
+done
 again; echo x >> "$P/AGENTS.md"; o="$(up)"; check "upgrade: refuses uncommitted changes" "$o" '.outcome == "refused" and .needs == ["AGENTS.md"]'
 [ "$(git -C "$P" status --porcelain)" = " M AGENTS.md" ] && ok "upgrade: they stay as they were" || bad "upgrade: they stay as they were"
-again; echo x > "$P/docs/PRODUCT.md"; o="$(up)"; check "upgrade: refuses an untracked file in its way" "$o" '.outcome == "refused" and .needs == ["docs/PRODUCT.md"]'
+again; echo x > "$P/docs/PRODUCT.md"; o="$(up)"; check "upgrade: refuses an untracked file in its way" "$o" '.outcome == "refused" and .needs == ["docs/PRODUCT.md: not committed"]'
 again; echo x > "$P/unrelated"; o="$(up)"; check "upgrade: an untracked file elsewhere is no problem" "$o" '.outcome == "done"'
-[ "$(git -C "$P" status --porcelain -- unrelated)" = "?? unrelated" ] && ok "upgrade: and isn't staged" || bad "upgrade: and isn't staged"
+[ "$(git -C "$P" status --porcelain -- unrelated)" = "?? unrelated" ] && ok "upgrade: and stays as it was" || bad "upgrade: and stays as it was"
 again; git -C "$P" update-index --assume-unchanged AGENTS.md; echo hidden >> "$P/AGENTS.md"; o="$(up)"
 check "upgrade: refuses an edit git status can't see" "$o" '.outcome == "refused" and (.needs[0] | startswith("AGENTS.md"))'
 again; git -C "$P" checkout -q -b feature; holds "upgrade: refuses another branch" "$(up)" '.error | contains("main")'
 again; jq '.DOCS="../elsewhere" | .DECISIONS="../elsewhere/adr" | .LEDGER="../elsewhere/L.md"' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"; save; o="$(up)"
 holds "upgrade: refuses paths outside the repository" "$o" '.needs | length > 5 and all(.[]; startswith("../elsewhere"))'; [ ! -e "$T/elsewhere" ] && ok "upgrade: and writes nothing there" || bad "upgrade: and writes nothing there"
 again; jq '.LEDGER="docs/README.md"' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"; save; holds "upgrade: refuses one path for two files" "$(up)" '.needs[0] | contains("used for two files")'
-again; mv "$P/AGENTS.md" "$P/rules.md"; ln -s rules.md "$P/AGENTS.md"; save; holds "upgrade: a linked AGENTS.md doesn't count as upgraded" "$(up)" '.needs == ["AGENTS.md: a link, or not a plain path inside the repository"]'
+again; mv "$P/AGENTS.md" "$P/rules.md"; ln -s rules.md "$P/AGENTS.md"; save; holds "upgrade: a linked AGENTS.md doesn't count as upgraded" "$(up)" '.needs | length == 1 and (.[0] | startswith("AGENTS.md: a link"))'
 again; jq '.SWARM_MAX=null' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"; save; holds "upgrade: SWARM_MAX null isn't 4" "$(up)"
 again; jq 'del(.SWARM_MAX)' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"; up >/dev/null; [ "$(jq .SWARM_MAX "$P/.ph-orch.json")" = 4 ] && ok "upgrade: SWARM_MAX defaults to 4" || bad "upgrade: SWARM_MAX defaults to 4"
 again; chmod 755 "$P/AGENTS.md"; save; up >/dev/null; [ "$(stat -c %a "$P/AGENTS.md")" = 755 ] && ok "upgrade: keeps a file's mode" || bad "upgrade: keeps a file's mode"
@@ -318,20 +345,24 @@ again; chmod 755 "$P/AGENTS.md"; save; up >/dev/null; [ "$(stat -c %a "$P/AGENTS
 B="$T/bin"; IH="$T/ihome"; mkdir -p "$B" "$IH/.codex" "$IH/.gemini" "$IH/.config/ph-orch"
 cat > "$B/claude" <<'EOF'
 #!/usr/bin/env bash
-f="$HOME/.claude.json"; [ -f "$f" ] || echo '{}' > "$f"
+f="$HOME/.claude.json"; [ -e "$f" ] || echo '{}' > "$f"
+[ -s "$f" ] || exit 1   # as the real one does
 case "${FAKE_FAIL:-} $2" in   # wrong: it reports success and writes something else
   "add add"|"remove remove") exit 9 ;;
+  "cut add") printf '{' > "$f"; exit 9 ;;
+  "lost add") exit 0 ;;
   "wrong add") jq '.mcpServers.gbrain = {type:"http",url:"https://wrong.example"}' "$f" > "$f.t" && mv "$f.t" "$f"; exit 0 ;;
 esac
 case "$1 $2" in
-  "mcp add") jq --arg u "$8" --arg h "${10#Authorization: }" '.mcpServers.gbrain = {type:"http",url:$u,headers:{Authorization:$h}}' "$f" > "$f.t" && mv "$f.t" "$f"; echo "added with ${10}"; echo add >> "$HOME/calls" ;;
+  "mcp add") jq --arg u "$8" --arg h "${10#Authorization: }" '.mcpServers.gbrain = {type:"http",url:$u,headers:{Authorization:$h}}' "$f" > "$f.t" && mv "$f.t" "$f"; echo "added with ${10}"; echo add >> "$HOME/calls"; [ "${FAKE_FAIL:-}" != late ] || exit 9 ;;
   "mcp remove") jq 'del(.mcpServers.gbrain)' "$f" > "$f.t" && mv "$f.t" "$f"; echo remove >> "$HOME/calls" ;;
   "mcp get") [ -n "${FAKE_GET:-}" ] && echo "$FAKE_GET" || exit 1 ;;
 esac
 EOF
 printf '#!/usr/bin/env bash\nexit 0\n' > "$B/codex"; cp "$B/codex" "$B/gemini"
 printf '#!/usr/bin/env bash\n[ "$1 $2" = "auth create" ] && echo "${FAKE_AUTH:-token: gbrain_FAKE_minted}"\n' > "$B/gbrain"
-printf '#!/usr/bin/env bash\necho "$*" >> "%s/ssh.log"\ncase "$*" in *gbrain.env*) cat > "%s/ssh.env"; exit 0 ;; esac\nexit "${FAKE_SSH:-0}"\n' "$T" "$T" > "$B/ssh"
+# ssh runs the command on "the other box", another home directory, unless the connection fails
+printf '#!/usr/bin/env bash\necho "$*" >> "%s/ssh.log"; [ -z "${FAKE_SSH:-}" ] || exit "$FAKE_SSH"\nHOME="%s/box" exec sh -c "${@: -1}"\n' "$T" "$T" > "$B/ssh"
 chmod +x "$B"/*
 inst() { HOME="$IH" PATH="$IH/.local/bin:$B:$PATH" PH_ORCH_TOKENECONOMIZER=0 bash "$KIT/install.sh" 2>&1; }
 env_file() { (umask 077; printf 'GBRAIN_URL=%s\nGBRAIN_TOKEN=%s\n' "$1" "$2" > "$IH/.config/ph-orch/gbrain.env"); }
@@ -358,7 +389,7 @@ cp "$IH/.codex/config.toml" "$T/toml"; : > "$IH/calls"; o="$(inst)"; out+="$o"
 env_file https://two.example/mcp gbrain_FAKE_two; out+="$(inst)"
 o="$(regs https://two.example/mcp gbrain_FAKE_two)"; [ -z "$o" ] && ok "gbrain: moving the server takes one env change" || bad "gbrain: moving the server takes one env change" "$o"
 o="$(find "$IH" -type f -exec grep -l gbrain_FAKE {} + | while read -r f; do [ "$(stat -c %a "$f")" = 600 ] || echo "$f"; done)"
-[[ "$out" != *gbrain_FAKE* ]] && [ -z "$o" ] && ok "gbrain: no token in the output, and files that hold one are private" || bad "gbrain: no token in the output, and files that hold one are private" "$o"
+[[ "$out" != *gbrain_FAKE* && "$out" != *.example* ]] && [ -z "$o" ] && ok "gbrain: no token or address in the output, and files that hold one are private" || bad "gbrain: no token or address in the output, and files that hold one are private" "$o"
 # toml_ok <before> <after> <url> <token>: an independent check. The result is valid TOML, the entry connects to exactly this
 # server, the token is nowhere else, and everything but the entry's connection keys is as it was.
 toml_ok() { python3 - "$@" <<'PY'
@@ -437,9 +468,14 @@ refused "codex: a dotted entry it can't replace is left alone" 'mcp_servers.gbra
 '
 refused "codex: invalid TOML is left alone" 'model = "m
 '
+refused "codex: a non-breaking space isn't an empty config" $'\u00a0\n'
+refused "codex: an array of servers is left alone" $'[[mcp_servers]]\na = 1\nb = 2\n'
+refused "codex: a gbrain that isn't a table is left alone" $'[mcp_servers]\ngbrain = 1\n'
+codex_case "codex: a blank config is edited, not replaced" $' \n\n'
 printf '#!/usr/bin/env bash\n[ "$1" != -I ] || shift\n[ "$1" != -c ] || exec %q "$@"\nexec %q -c '"'"'import runpy, sys; sys.modules["tomllib"] = None; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name="__main__")'"'"' "$@"\n' "$(command -v python3)" "$(command -v python3)" > "$B/python3"; chmod +x "$B/python3"
 refused "codex: without a TOML parser an existing config is left alone" 'model = "m"
 '
+refused "codex: without a TOML parser even a blank config is left alone" $' \n'
 codex_case "codex: without a TOML parser an empty config can still be written" ""
 rm "$B/python3"
 
@@ -457,18 +493,37 @@ o="$(for d in "$IH/.codex/config.toml" "$IH/.gemini/settings.json" "$IH/.claude.
 o="$(find "$IH" -name '*.bak.*' -path '*' \( -name '.claude.json*' -o -name 'config.toml*' -o -path '*/.gemini/*' \) ! -perm 600)"; [ -z "$o" ] && ok "gbrain: backups are private" || bad "gbrain: backups are private" "$o"
 chmod 644 "$CT" "$IH/.claude.json" "$IH/.gemini/settings.json" "$IH/.config/ph-orch/gbrain.env"; o="$(inst)"
 [ "$(grep -c '^GBrain already' <<< "$o") $(stat -c %a "$CT" "$IH/.claude.json" "$IH/.gemini/settings.json" "$IH/.config/ph-orch/gbrain.env" | sort -u)" = "3 600" ] && ok "gbrain: a current entry's file is made private too" || bad "gbrain: a current entry's file is made private too" "$o"
+chmod 700 "$CT" "$IH/.claude.json" "$IH/.gemini/settings.json" "$IH/.config/ph-orch/gbrain.env"; o="$(inst)"
+[ "$(grep -c '^GBrain already' <<< "$o") $(stat -c %a "$CT" "$IH/.claude.json" "$IH/.gemini/settings.json" "$IH/.config/ph-orch/gbrain.env" | sort -u)" = "3 600" ] && ok "gbrain: private means exactly 600" || bad "gbrain: private means exactly 600" "$o"
 rm -f "$IH"/.claude.json.bak.*; env_file "$U2" "$K2"
-for c in add remove wrong; do
+for c in add remove wrong late cut lost; do   # late: it writes the entry and fails, cut: it breaks the file and fails, lost: it reports success and writes nothing
   old_setup; cp "$IH/.claude.json" "$T/claude.was"; o="$(FAKE_FAIL=$c inst)"; rc=$?
-  [ "$rc" != 0 ] && [ "$(jq -S . "$IH/.claude.json")" = "$(jq -S . "$T/claude.was")" ] && [[ "$o" == *"Claude's gbrain entry couldn't be replaced, so the old one is still in place"* && "$o" != *gbrain_FAKE* ]] \
-    && ok "claude: a failed replacement ($c) keeps the old entry and fails the install" || bad "claude: a failed replacement ($c) keeps the old entry and fails the install" "$rc $(jq -c .mcpServers "$IH/.claude.json")"
+  [ "$rc" != 0 ] && cmp -s "$IH/.claude.json" "$T/claude.was" && [[ "$o" == *"GBrain: Claude: the gbrain entry couldn't be set, so its settings are as they were"* && "$o" != *gbrain_FAKE* ]] \
+    && ok "claude: a failed replacement ($c) puts the settings back and fails the install" || bad "claude: a failed replacement ($c) puts the settings back and fails the install" "$rc $(cat "$IH/.claude.json")"
+  [ "$(for f in "$IH"/.claude.json.bak.*; do cmp -s "$f" "$T/claude.was" && stat -c %a "$f"; done | sort -u)" = 600 ] || bad "claude: no private copy of the whole file ($c)"
+  echo '{"keep":1,"mcpServers":{"other":{}}}' > "$IH/.claude.json"; cp "$IH/.claude.json" "$T/claude.was"; FAKE_FAIL=$c inst >/dev/null; rc=$?
+  [ "$c" = remove ] || { [ "$rc" != 0 ] && cmp -s "$IH/.claude.json" "$T/claude.was"; } && ok "claude: a failed first add ($c) leaves no entry" || bad "claude: a failed first add ($c) leaves no entry" "$rc $(cat "$IH/.claude.json")"
 done
+rm "$IH/.claude.json"; FAKE_FAIL=late inst >/dev/null; rc=$?; [ "$rc" != 0 ] && [ ! -e "$IH/.claude.json" ] && ok "claude: a failed first add leaves no file that wasn't there" || bad "claude: a failed first add leaves no file that wasn't there" "$rc"
+FAKE_GET="$(printf 'gbrain:\n  URL: %s\n  Authorization: Bearer %s' "$U2" "$K2")" FAKE_FAIL=lost inst >/dev/null; rc=$?; [ "$rc" != 0 ] && ok "claude: only the user entry in its settings counts as connected" || bad "claude: only the user entry in its settings counts as connected"
 regs "$U2" "$K2" | grep -q gemini && bad "claude: its failure doesn't stop the others" || ok "claude: its failure doesn't stop the others"
-echo '{"mcpServers":{"gbrain":null}}' > "$IH/.claude.json"; FAKE_GET="URL: $U2-stale Authorization: Bearer $K2" inst >/dev/null
-o="$(regs "$U2" "$K2")"; [ -z "$o" ] && ok "claude: only its own user entry counts as connected" || bad "claude: only its own user entry counts as connected" "$o"
-echo '{"a":1,}' > "$IH/.gemini/settings.json"; cp "$IH/.gemini/settings.json" "$T/g"; o="$(inst)"; rc=$?
-[ "$rc" != 0 ] && cmp -s "$T/g" "$IH/.gemini/settings.json" && ok "gemini: settings it can't read are left alone" || bad "gemini: settings it can't read are left alone" "$rc"
-echo '{}' > "$IH/.gemini/settings.json"
+jq -n --arg h "$HOME" --arg u "$U2" --arg k "Bearer $K2" '{projects:{($h):{mcpServers:{gbrain:{type:"http",url:$u,headers:{Authorization:$k}}}}}}' > "$IH/.claude.json"; inst >/dev/null
+o="$(regs "$U2" "$K2")"; [ -z "$o" ] && ok "claude: a project's entry isn't the user's" || bad "claude: a project's entry isn't the user's" "$o"
+cp "$IH/.claude.json" "$T/claude.good"
+for f in .gemini/settings.json .claude.json; do   # anything but an absent or zero-byte file has to have the right shape
+  for c in '{"a":1,}' ' ' $'\u00a0' '[]' '{} {}' '{"mcpServers":[]}' '{"mcpServers":null}' '{"mcpServers":{"gbrain":[]}}' '{"mcpServers":{"gbrain":null}}'; do
+    printf '%s\n' "$c" > "$IH/$f"; cp "$IH/$f" "$T/g"; o="$(inst)"; rc=$?
+    [ "$rc" != 0 ] && cmp -s "$T/g" "$IH/$f" && [[ "$o" == *"$f"* ]] || { bad "gbrain: $f that isn't settings is left alone" "$c: $rc"; c=""; break; }
+  done; [ -z "$c" ] || ok "gbrain: $f that isn't settings is left alone"
+  cp "$T/claude.good" "$IH/.claude.json"
+done
+: > "$IH/.gemini/settings.json"; : > "$IH/.claude.json"; inst >/dev/null; o="$(regs "$U2" "$K2")"; [ -z "$o" ] && ok "gbrain: zero-byte settings are a fresh start" || bad "gbrain: zero-byte settings are a fresh start" "$o"
+
+# An address that could hold a secret is refused, and none is printed
+for c in https://me:gbrain_FAKE_url@x.example/mcp 'https://x.example/mcp?access_token=gbrain_FAKE_url' 'https://x.example?gbrain_FAKE_url' 'https://x.example/mcp#gbrain_FAKE_url' https://gbrain_FAKE_url@x.example; do
+  env_file "$c" "$K2"; cp "$CT" "$T/was.toml"; o="$(inst)"; rc=$?; o+="$(GBRAIN_SHARED_URL="$c" HOME="$IH" PATH="$B:$PATH" bash "$KIT/share-gbrain.sh" --local 2>&1)" && rc=0
+  [ "$rc" != 0 ] && cmp -s "$CT" "$T/was.toml" && [[ "$o" != *FAKE_url* && "$o" != *x.example* ]] || { bad "gbrain: an address with a secret in it is refused" "$c $rc"; c=""; break; }
+done; [ -z "$c" ] || ok "gbrain: an address with a secret in it is refused"
 
 # A malformed credential file is never run or quoted
 for c in 'GBRAIN_TOKEN= gbrain_FAKE_two' 'GBRAIN_TOKEN=gbrain_FAKE_two; touch '"$T/ran" 'gbrain_FAKE_two' 'GBRAIN_TOKEN=$(touch '"$T/ran"')gbrain_FAKE_two'; do
@@ -482,8 +537,9 @@ o="$(for _ in 1 2; do echo '{"hooks":{}}' > "$IH/.codex/hooks.json"; chmod 600 "
 share() { HOME="$IH" PATH="$IH/.local/bin:$B:$PATH" PH_ORCH_TOKENECONOMIZER=0 bash "$KIT/share-gbrain.sh" "$@" 2>&1; }
 o="$(GBRAIN_SHARED_URL=https://three.example/mcp share --local)"; r="$(regs https://three.example/mcp gbrain_FAKE_minted)"
 [ -z "$r" ] && [[ "$o" != *gbrain_FAKE* ]] && [ "$(stat -c %a "$IH/.config/ph-orch/gbrain.env")" = 600 ] && ok "share: --local connects the brain host like any other box" || bad "share: --local connects the brain host like any other box" "$r $o"
+mkdir -p "$T/box/.claude/skills"; ln -s "$KIT/skills/orch-init" "$T/box/.claude/skills/orch-init"
 o="$(GBRAIN_SHARED_URL=https://three.example/mcp share me@box)"
-grep -qx 'GBRAIN_URL=https://three.example/mcp' "$T/ssh.env" && grep -q gbrain_FAKE_minted "$T/ssh.env" && [[ "$o" != *gbrain_FAKE* ]] && ! grep -q gbrain_FAKE "$T/ssh.log" \
+grep -qx 'GBRAIN_URL=https://three.example/mcp' "$T/box/.config/ph-orch/gbrain.env" && grep -q gbrain_FAKE_minted "$T/box/.config/ph-orch/gbrain.env" && grep -q gbrain_FAKE_minted "$T/box/.claude.json" && [[ "$o" != *gbrain_FAKE* ]] && ! grep -q gbrain_FAKE "$T/ssh.log" \
   && ok "share: another box gets the URL and token over stdin" || bad "share: another box gets the URL and token over stdin" "$o"
 
 E="$IH/.config/ph-orch/gbrain.env"; env_file https://old.example/mcp gbrain_FAKE_old; cp "$E" "$T/env.was"
@@ -495,17 +551,34 @@ o="$(share --local)"; rm "$B/mv"
 [ "$(cut -d' ' -f1 "$T/modes" | sort -u)" = 600 ] && [ "$(stat -c %a "$E")" = 600 ] && cmp -s "$E".bak.* "$T/env.was" && ok "share: the new file is private before it takes the name, and the old one is kept" || bad "share: the new file is private before it takes the name, and the old one is kept" "$(cat "$T/modes") $o"
 echo '{broken' > "$IH/.claude/settings.json"; share --local >/dev/null; rc=$?; rm "$IH/.claude/settings.json"
 [ "$rc" != 0 ] && ok "share: fails when install.sh does" || bad "share: fails when install.sh does"
-o="$(FAKE_SSH=3 share me@box)"; rc=$?; [ "$rc" != 0 ] && [[ "$o" == *"failed (3)"* ]] && ok "share: fails when the other box does" || bad "share: fails when the other box does" "$rc $o"
+o="$(FAKE_SSH=3 share me@box)"; rc=$?; [ "$rc" != 0 ] && [[ "$o" == *"couldn't write the settings (3)"* ]] && ok "share: fails when the other box can't be reached" || bad "share: fails when the other box can't be reached" "$rc $o"
+echo '{broken' > "$T/box/.claude/settings.json"; o="$(share me@box)"; rc=$?; rm "$T/box/.claude/settings.json"; [ "$rc" != 0 ] && [[ "$o" == *"install.sh failed"* ]] && ok "share: fails when install.sh does on the other box" || bad "share: fails when install.sh does on the other box" "$rc $o"
+env_file https://old.example/mcp gbrain_FAKE_old; cp "$E" "$T/env.was"; printf '#!/usr/bin/env bash\necho "# end"; exit 7\n' > "$B/tail"; chmod +x "$B/tail"
+for m in "" "-e" "-o pipefail" "-euo pipefail"; do
+  o="$(HOME="$IH" PATH="$B:$PATH" PH_ORCH_TOKENECONOMIZER=0 bash $m "$KIT/share-gbrain.sh" --local 2>&1)"; rc=$?
+  [ "$rc" != 0 ] && cmp -s "$E" "$T/env.was" && [[ "$o" == *"couldn't write the settings"* ]] && ok "share: a failed look at the new file publishes nothing under bash $m" || bad "share: a failed look at the new file publishes nothing under bash $m" "$rc"
+done; rm "$B/tail"
+o="$(export PH_ORCH_GBRAIN_ENV="$IH/else where/brain.env" GBRAIN_SHARED_URL=https://four.example/mcp; share --local)"; r="$(regs https://four.example/mcp gbrain_FAKE_minted)"
+[ -z "$r" ] && [ "$(stat -c %a "$IH/else where/brain.env")" = 600 ] && cmp -s "$E" "$T/env.was" && ok "share: install.sh reads the file that was written" || bad "share: install.sh reads the file that was written" "$r $o"
+mkdir -p "$IH/vault"; mv "$E" "$IH/vault/real.env"; ln -s "$IH/vault/real.env" "$E"
+printf '#!/usr/bin/env bash\ncase "$*" in *.gbrain.env.*) echo "${@:$#-1}" > %q ;; esac\nexec %q "$@"\n' "$T/moved" "$(command -v mv)" > "$B/mv"; chmod +x "$B/mv"
+o="$(GBRAIN_SHARED_URL=https://five.example/mcp share --local)"; rm "$B/mv"; r="$(regs https://five.example/mcp gbrain_FAKE_minted)"
+[ -z "$r" ] && [ -L "$E" ] && grep -q five.example "$IH/vault/real.env" && [[ "$(cat "$T/moved")" == "$IH/vault/.gbrain.env."*" $IH/vault/real.env" ]] && ok "share: a linked file is replaced where it is, by a rename in its folder" || bad "share: a linked file is replaced where it is, by a rename in its folder" "$r $(cat "$T/moved") $o"
 
-# --- update.sh: private log, and a failed install is tried again ---------------------------------
-UO="$T/uo.git"; UC="$T/uc"; git init -q --bare -b main "$UO"; git clone -q "$UO" "$UC" 2>/dev/null
-cp "$KIT/update.sh" "$UC/"; printf '#!/usr/bin/env bash\necho ran >> "$HOME/ran"; [ ! -e "$HOME/broken" ]\n' > "$UC/install.sh"
-git -C "$UC" add -A; git -C "$UC" commit -qm one; git -C "$UC" push -q origin HEAD:main 2>/dev/null; git -C "$UC" commit -q --allow-empty -m two
-git -C "$UC" push -q origin HEAD:main 2>/dev/null; git -C "$UC" reset -q --hard HEAD~1
-upd() { HOME="$T/uh" XDG_CACHE_HOME="$T/uh/.cache" bash "$UC/update.sh" >/dev/null 2>&1; echo $?; }
-mkdir -p "$T/uh/.cache/ph-orch"; touch "$T/uh/broken"; echo old > "$T/uh/.cache/ph-orch/update.log"; chmod 664 "$T/uh/.cache/ph-orch/update.log"
-o="$(upd)"; rm "$T/uh/broken"; o+="$(upd)$(upd)"; [ "$o $(wc -l < "$T/uh/ran")" = "100 2" ] && ok "update: a failed install runs again at the same commit" || bad "update: a failed install runs again at the same commit" "$o $(cat "$T/uh/ran")"
-[ "$(stat -c %a "$T/uh/.cache/ph-orch/update.log")" = 600 ] && ok "update: the log is private" || bad "update: the log is private"
+# --- update.sh: from the v12 updater, with this kit as the new version, until install.sh has worked ------
+UO="$T/uo.git"; UC="$T/uc"; UH="$T/uh"; git init -q --bare -b main "$UO"
+git clone -q "$KIT" "$UC" 2>/dev/null; git -C "$UC" checkout -q -B main 3c1026d; git -C "$UC" remote set-url origin "$UO"
+rm -rf "$UC"/*; (cd "$KIT" && git ls-files -z --cached --others --exclude-standard | tar -c --null -T -) | tar -x -C "$UC"; git -C "$UC" add -A; git -C "$UC" commit -qm v13
+git -C "$UC" push -q origin main 2>/dev/null; git -C "$UC" remote set-head origin main 2>/dev/null; git -C "$UC" reset -q --hard 3c1026d
+mkdir -p "$UH/.config/ph-orch" "$UH/.cache/ph-orch"; echo old > "$UH/.cache/ph-orch/update.log"; chmod 664 "$UH/.cache/ph-orch/update.log"
+printf 'GBRAIN_URL=%s\nGBRAIN_TOKEN=%s\n' "$U2" "$K2" > "$UH/.config/ph-orch/gbrain.env"
+upd() { HOME="$UH" XDG_CACHE_HOME="$UH/.cache" PH_ORCH_TOKENECONOMIZER=0 PATH="$B:$PATH" bash "$UC/update.sh" >/dev/null 2>&1; echo $?; }
+grep -q gbrain-client "$UC/install.sh" && bad "update: the test starts from the old kit" || ok "update: the test starts from the old kit"
+o="$(FAKE_FAIL=add upd)"; o+=" $(cat "$UC/VERSION") $(FAKE_FAIL=add upd)"; [ "$o" = "1 v13 1" ] && ok "update: a failed first install of v13 is still a failure next time" || bad "update: a failed first install of v13 is still a failure next time" "$o"
+o="$(upd)"; [ "$o $(jq -r .mcpServers.gbrain.url "$UH/.claude.json")" = "0 $U2" ] && ok "update: it runs again at the same commit until it works" || bad "update: it runs again at the same commit until it works" "$o"
+: > "$UH/calls"; rm "$UH/.claude.json"; o="$(upd)"; [ "$o" = 0 ] && [ ! -s "$UH/calls" ] && ok "update: and then it doesn't" || bad "update: and then it doesn't" "$o"
+HOME="$UH" PH_ORCH_TOKENECONOMIZER=0 PATH="$B:$PATH" FAKE_FAIL=add bash "$UC/install.sh" >/dev/null 2>&1; upd >/dev/null; [ -s "$UH/calls" ] && ok "update: a failed install by hand is tried again too" || bad "update: a failed install by hand is tried again too"
+[ "$(stat -c %a "$UH/.cache/ph-orch/update.log")" = 600 ] && ! grep -qE 'gbrain_FAKE|two\.example' "$UH/.cache/ph-orch/update.log" && ok "update: the log is private, with no token or address" || bad "update: the log is private, with no token or address"
 
 # --- wording that has to match across the kit ----------------------------------------------------
 o="$(cd "$KIT" && grep -rnE 'ts\.net|:8448' README.md install.sh update.sh share-gbrain.sh skills template hooks scripts | grep -v '^share-gbrain.sh:[0-9]*:url="${GBRAIN_SHARED_URL:-')"

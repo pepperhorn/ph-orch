@@ -1,5 +1,9 @@
 def valid_id: type == "string" and length > 0 and (test("[[:cntrl:]]")|not);
 def mcp_prefix: gsub("[^A-Za-z0-9_-]"; "_");
+# denies_all: does this permission rule deny every tool of the server?
+def denies_all($id):
+  ("mcp__" + ($id|mcp_prefix)) as $server
+  | . == $server or (endswith("*") and (.[:-1] as $start | $server + "__" | startswith($start)));
 def protected($kind;$id;$repo):
   if $kind == "mcp" then
     ($repo|index($id)) != null or ($id|ascii_downcase|test("^(t3[-_]code|gbrain|tokeneconomizer)([-_:].*)?$|^plugin:tokeneconomizer:"))

@@ -11,7 +11,7 @@ A kit for working with several agents in T3 Code. A **lead** (Claude Opus *or* C
 It links the lead's scripts (`orch-ledger`, `orch-merge`, `orch-cleanup`) into `~/.local/bin` (change it with `PH_ORCH_BIN_DIR`), which has to be on PATH. It also registers four hooks (SessionStart, PreToolUse, PostToolUse, and Stop) in `~/.claude/settings.json` and `~/.codex/hooks.json`. It's idempotent, so re-run it after pulling kit updates. Codex asks you to trust each new hook the first time it runs. See [Hooks](#hooks). Gemini CLI gets the skills and a `GEMINI.md` pointer, and no hooks.
 
 ## Updates
-Every machine keeps itself current. At session start (Claude or Codex) the SessionStart hook runs `update.sh --auto` in the background, at most once an hour. It fast-forwards the kit checkout from `origin` and re-runs `install.sh` if anything changed or its last run failed, so a merge to `main` reaches every machine on its next session. Skills are symlinks into the checkout, so a pull changes them immediately; open sessions pick up new skill text after a restart.
+Every machine keeps itself current. At session start (Claude or Codex) the SessionStart hook runs `update.sh --auto` in the background, at most once an hour. It fast-forwards the kit checkout from `origin` and re-runs `install.sh` unless it already succeeded at that commit, so a merge to `main` reaches every machine on its next session. Skills are symlinks into the checkout, so a pull changes them immediately; open sessions pick up new skill text after a restart.
 
 ```bash
 ./update.sh            # update now
@@ -21,7 +21,7 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
 - New hooks need trusting again in Codex on each machine.
 - Opt out on one machine with `.git/ph-orch-noupdate`; turn off the automatic run with `PH_ORCH_AUTOUPDATE=0`; change the interval with `PH_ORCH_UPDATE_INTERVAL` (seconds). Log: `~/.cache/ph-orch/update.log`.
 
-A repo set up with an older kit is upgraded on the lead's next new session: the SessionStart hook tells the lead to run `orch-init` without asking first. It asks only before changes to files you customised and to the ledger. With uncommitted changes in the checkout, it stops and tells you.
+A repo set up with an older kit is upgraded on the lead's next new session: the SessionStart hook tells the lead to run `orch-init` without asking first. It asks only before changes to files you customised and to the ledger. With uncommitted changes in the checkout, or a kit file that git ignores, it stops and tells you.
 
 ### What's new
 **Kit v13**
@@ -57,7 +57,7 @@ export GBRAIN_SHARED_URL=https://<brain host>:<port>/mcp   # optional; the scrip
 ./share-gbrain.sh user@host      # mints a read+write token, writes ~/.config/ph-orch/gbrain.env there, runs install.sh
 ./share-gbrain.sh --local        # the same for the brain host itself
 ```
-`install.sh` registers the server from that file (`GBRAIN_URL`, `GBRAIN_TOKEN`) and leaves a box without it alone. To move the brain, change the file on each box and re-run `install.sh`: it replaces a `gbrain` entry that differs, a local stdio one included. The old settings go to a private backup beside the file. If an entry can't be replaced, the old one stays and `install.sh` fails with the reason. This needs Python, 3.11 or later if Codex already has a config. Tokens are never printed. Revoke a box with `gbrain auth revoke ph-orch-<host>`.
+`install.sh` registers the server from that file (`GBRAIN_URL`, a plain address without a user name or query, and `GBRAIN_TOKEN`) and leaves a box without it alone. To move the brain, change the file on each box and re-run `install.sh`: it replaces a `gbrain` entry that differs, a local stdio one included. The old settings go to a private backup beside the file. If an entry can't be replaced, the old one stays and `install.sh` fails with the reason. This needs Python, 3.11 or later if Codex already has a config. Tokens are never printed. Revoke a box with `gbrain auth revoke ph-orch-<host>`.
 
 Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-specific notes stay small: `CLAUDE.md` covers Claude, `GEMINI.md` points Gemini at the rest, and everything shared lives in `AGENTS.md`.
 

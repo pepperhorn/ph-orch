@@ -78,9 +78,10 @@ part() {
 if [ -e "$root/.ph-orch.json" ]; then
   case "$source" in startup|resume|clear) ;; *) exit 0 ;; esac
   . "$KIT/hooks/lib.sh" 2>/dev/null || exit 0
-  # The settings are read once, here. A config that can't be read says nothing about this repo, so the hook says nothing.
+  # The settings are read once, here. A config that isn't exactly one JSON object says nothing about this repo, so the
+  # hook says nothing.
   declare -A CONF
-  conf="$(jq -r 'if type == "object" then to_entries[] | select(.value != null) | [.key, (.value | tostring)] | @tsv else error("not an object") end' "$root/.ph-orch.json" 2>/dev/null)" && [ -s "$root/.ph-orch.json" ] || exit 0
+  conf="$(jq -rs 'if length == 1 and (.[0] | type == "object") then .[0] | to_entries[] | select(.value != null) | [.key, (.value | tostring)] | @tsv else error("not one object") end' "$root/.ph-orch.json" 2>/dev/null)" || exit 0
   while IFS=$'\t' read -r key value; do [ -z "$key" ] || CONF[$key]="$value"; done <<< "$conf"
   ph_cfg() { local v="${CONF[$1]:-}"; printf '%s' "${v:-${2:-}}"; }   # lib.sh reads the file again for every setting
   PH_INPUT="$input"

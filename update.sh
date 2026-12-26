@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Update this ph-orch kit checkout from origin, then re-run install.sh if anything changed or if its last run failed.
+# Update this ph-orch kit checkout from origin, then re-run install.sh unless it already succeeded at that commit.
 #   ./update.sh          update now (prints what happened)
 #   ./update.sh --auto   quiet, at most once per PH_ORCH_UPDATE_INTERVAL seconds (default 3600); the SessionStart hook runs this
 # Only fast-forwards, and only when the checkout is on the default branch with no tracked local changes,
@@ -11,7 +11,7 @@ AUTO=0; [ "${1:-}" = "--auto" ] && AUTO=1
 [ "$AUTO" = 1 ] && [ "${PH_ORCH_AUTOUPDATE:-1}" = 0 ] && exit 0
 STATE="${XDG_CACHE_HOME:-$HOME/.cache}/ph-orch"
 mkdir -p "$STATE" 2>/dev/null || exit 0
-LOG="$STATE/update.log"; STAMP="$STATE/last-update-check"; RETRY="$STATE/install-failed"   # there until install.sh succeeds
+LOG="$STATE/update.log"; STAMP="$STATE/last-update-check"
 (umask 077; : >> "$LOG") && chmod 600 "$LOG" || exit 1   # it holds the output of install.sh and git
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >> "$LOG"; [ "$AUTO" = 1 ] || echo "$*"; }
 
@@ -37,7 +37,6 @@ before="$(git rev-parse HEAD)"
 "${to[@]}" git fetch -q origin "$main" 2>> "$LOG" 9>&- </dev/null || { log "fail: git fetch origin $main"; exit 1; }
 git -c gc.auto=0 merge -q --ff-only "origin/$main" 2>> "$LOG" 9>&- || { log "skip: local commits, can't fast-forward"; exit 0; }
 after="$(git rev-parse HEAD)"
-[ "$before" = "$after" ] && [ ! -e "$RETRY" ] && { log "up to date at ${after:0:7}"; exit 0; }
-if [ "$before" = "$after" ]; then log "up to date at ${after:0:7}, but the last install failed, running it again"; else log "updated ${before:0:7}..${after:0:7}"; fi
-: > "$RETRY"
-if bash "$KIT/install.sh" >> "$LOG" 2>&1 9>&- </dev/null; then rm -f "$RETRY"; log "install.sh ok"; else log "install.sh reported problems and runs again next time, see $LOG"; exit 1; fi
+[ "$before" = "$after" ] || log "updated ${before:0:7}..${after:0:7}"
+[ "$(cat "$HOME/.config/ph-orch/installed${KIT//\//-}" 2>/dev/null)" != "$after" ] || { log "up to date at ${after:0:7}"; exit 0; }   # install.sh writes it
+if bash "$KIT/install.sh" >> "$LOG" 2>&1 9>&- </dev/null; then log "install.sh ok"; else log "install.sh reported problems and runs again next time, see $LOG"; exit 1; fi

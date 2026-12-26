@@ -6,6 +6,10 @@
 # Refuses to replace a real (non-symlink) file or directory; pass --backup to move it aside first.
 set -euo pipefail
 KIT="$(cd "$(dirname "$0")" && pwd)"
+# While this file is missing or names another commit, update.sh runs this script again. So it goes now, and is written at
+# the end if everything worked. It is per checkout, because two of them can share this home directory.
+INSTALLED="$HOME/.config/ph-orch/installed$(cd "$KIT" && pwd -P | tr / -)"; rm -f "$INSTALLED"
+REV="$(git -C "$KIT" rev-parse HEAD 2>/dev/null)" || REV=""
 BACKUP=0; [ "${1:-}" = "--backup" ] && BACKUP=1
 fail=0
 # spare <path> → a name for its backup that nothing has yet
@@ -154,5 +158,7 @@ install_gbrain_client() {
   python3 -I "$KIT/scripts/gbrain-client.py" "$env_file"
 }
 install_gbrain_client || fail=1
+
+[ "$fail" = 1 ] || [ -z "$REV" ] || { echo "$REV" > "$INSTALLED"; } 2>/dev/null || echo "warning: couldn't write $INSTALLED, so update.sh will run this again" >&2
 
 exit $fail

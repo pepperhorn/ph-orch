@@ -85,12 +85,12 @@ Offer `latest:fable` for UI where it resolves. For long perf runs, offer `persis
    bash "$KIT/skills/orch-init/upgrade.sh"
    ```
    It writes the managed blocks (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `<DOCS>/LEAD.md`), keeping everything outside them, and creates missing files. It also updates files that still match an earlier kit version, sets `kitVersion`, and lowers `SWARM_MAX` from the old default of 8 to 4. It asks nothing and prints one JSON object:
-   - `refused`: nothing was written. Fix each entry in `needs` and run it again. It refuses uncommitted changes to any file but `.ph-orch.json`, untracked files where it would write, linked files, and paths outside the repo. Those may be the user's work, so ask before you commit, move or replace them.
-   - `error`: without `written`, nothing was changed. Otherwise `written` lists the files replaced before it failed. All of them were committed before, so restore those with `git restore --staged --worktree -- <file>`, delete the ones that are new, fix the cause and run it again. Restore `.ph-orch.json` only if you then redo the settings.
-   - `done`: `written` is what to commit, and it is staged already. Handle `customised` and `ledger` in step 3, and tell the user about any `notes`.
+   - `refused`: nothing was written. Fix each entry in `needs` and run it again. It refuses uncommitted changes to any file but `.ph-orch.json`, untracked or ignored files where it would write, linked files, and paths outside the repo. Those may be the user's work, so ask before you commit, move or replace them, or change an ignore rule.
+   - `error`: files may have been written, so inspect `git status` and `git diff` before you retry. Everything it replaces was committed before. Restore each file whose diff is only the kit's with `git restore -- <file>`, and delete the kit files that are new. Ask about any other change. Restore `.ph-orch.json` only if you then redo the settings. Fix the cause and run it again.
+   - `done`: `written` is what to commit. The script stages nothing, so step 5 does that. Handle `customised` and `ledger` in step 3.
 3. **With the user's OK**, after the commit in step 5:
-   - **`customised`** files differ from every kit version. Render the current templates with `bash "$KIT/skills/orch-init/upgrade.sh" --render <new empty folder>`, show the user the `diff` for each, and merge the kit's changes into their version. Skip a file whose diff shows only their own edits. Implementers and reviewers need the `Assumed:`, `Self-check:`, `RESULT` and `REVIEW` parts, so recommend those.
-   - **`ledger: needs-column`**: offer the `Autonomy` column. Existing Active rows become `gated`. Run the script again with `--ledger`, then commit and push.
+   - **`customised`** files differ from every kit version. Render the current templates with `bash "$KIT/skills/orch-init/upgrade.sh" --render <new folder outside the project>`, show the user the `diff` for each, and merge the kit's changes into their version. Skip a file whose diff shows only their own edits. Implementers and reviewers need the `Assumed:`, `Self-check:`, `RESULT` and `REVIEW` parts, so recommend those.
+   - **`ledger: needs-column`**: offer the `Autonomy` column. Existing Active rows become `gated`. Run the script again with `--ledger`, then check, commit and push what it wrote as in step 5.
    - **Archive**: offer `orch-ledger archive`, which moves Done rows and Log lines older than 30 days to `LEDGER-archive.md` and pushes its own commit. Everything else must be committed and pushed first.
 4. `.gitignore`: make sure worktree folders the project might create (e.g. `.worktrees/`) are ignored, without duplicating lines.
 5. **Remote**: `gh auth status` must pass. If `REMOTE` uses SSH and `git ls-remote` fails, offer to run `gh auth setup-git` and switch the remote to HTTPS. Recommend GitHub's "Automatically delete head branches" setting (Settings → General): the kit can't delete the remote branch of a squash-merged PR it didn't merge.
@@ -117,7 +117,7 @@ grep -nE '\{\{[A-Z_]+\}\}' AGENTS.md CLAUDE.md GEMINI.md "$DOCS"/*.md "$DOCS"/*/
 grep -c '^<!-- ph-orch:begin' AGENTS.md CLAUDE.md GEMINI.md "$DOCS"/LEAD.md   # each must be 1
 ```
 
-Stage `.ph-orch.json` and any `.gitignore` change you made. `git diff --cached --name-only` must list only those and the files in `written`. Commit on the main branch and push. AGENTS.md §4 allows this project setup commit straight to main.
+The script commits nothing, so check before you do. Run `git status --short`, then `git diff` on the files in `written`. The diffs must hold only the kit's changes: if there is an edit you can't explain, ask the user and leave it out. Stage the files in `written`, `.ph-orch.json` and any `.gitignore` change you made, by path. `git diff --cached --name-only` must list only those. Commit on the main branch and push. AGENTS.md §4 allows this project setup commit straight to main.
 - **Upgrade**: commit without asking (`chore: upgrade ph-orch to v13`).
 - **New setup**: show `git status` and a short summary, and commit once the user agrees (`chore: set up ph-orch agent orchestration`).
 

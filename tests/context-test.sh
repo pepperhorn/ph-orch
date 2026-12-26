@@ -73,7 +73,7 @@ cp "$HOME/.codex/config.toml" "$T/codex.user.original"
 cp "$HOME/.claude.json" "$T/claude.user.original"
 
 cat > "$T/init.jsonl" <<'EOF'
-{"type":"system","subtype":"init","mcp_servers":[{"name":"claude.ai Drive","source":"claudeai","status":"connected"},{"name":"spare","status":"connected"}],"skills":["notes"],"tools":["mcp__claude_ai_Drive__read_file","mcp__spare__list","Read"],"plugins":[{"source":"extra@test","path":"fixture"},{"source":"superpowers@test","path":"fixture"}]}
+{"type":"system","subtype":"init","mcp_servers":[{"name":"claude.ai Drive","source":"claudeai","status":"connected"},{"name":"spare","status":"connected"},{"name":"gbrain","status":"connected"}],"skills":["notes"],"tools":["mcp__claude_ai_Drive__read_file","mcp__spare__list","mcp__gbrain__search","Read"],"plugins":[{"source":"extra@test","path":"fixture"},{"source":"superpowers@test","path":"fixture"}]}
 {"type":"result","result":"fixture finished"}
 EOF
 echo '{"id":1,"result":{"data":[{"name":"spare","tools":{"tool_one":{},"tool_two":{}}}]}}' > "$T/codex-status.jsonl"
@@ -110,7 +110,28 @@ expect "Claude with the server denied" "$(claude_plugin)" keep
 cp "$T/claude.original" .claude/settings.json
 echo '{"type":"system","subtype":"init","mcp_servers":[{"name":"gbrain","status":"failed"}]}' > "$T/failed.jsonl"
 expect "Claude with a server that failed" "$(claude_plugin --claude-init "$T/failed.jsonl")" keep
-cp "$T/codex.user.original" "$HOME/.codex/config.toml"; cp "$T/codex.original" .codex/config.toml
+# init <tools JSON> [servers JSON]: a session where the server is connected
+ON='[{"name":"gbrain","status":"connected"}]'
+init() { jq -nc --argjson t "$1" --argjson s "${2:-$ON}" '{type:"system",subtype:"init",mcp_servers:$s,tools:$t}' > "$T/run.jsonl"; }
+init '["mcp__gbrain__search"]'; expect "Claude with a tool in the session" "$(claude_plugin --claude-init "$T/run.jsonl")" off
+init '["Read","mcp__gbrain_x__search"]'; expect "Claude with a connected server and none of its tools" "$(claude_plugin --claude-init "$T/run.jsonl")" keep
+init '["Read"]' '[]'; expect "Claude with a session that doesn't have the server" "$(claude_plugin --claude-init "$T/run.jsonl")" keep
+init '["mcp__gbrain__search"]'
+for rule in 'mcp__gbrain__*' mcp__gbrain 'mcp__*' '*'; do
+  jq --arg r "$rule" '.permissions.deny += [$r]' "$T/claude.original" > .claude/settings.json
+  expect "Claude with every tool denied by $rule" "$(claude_plugin) $(claude_plugin --claude-init "$T/run.jsonl")" "keep keep"
+done
+jq '.permissions.deny += ["mcp__gbrain__put_page","mcp__gbrain__put*","mcp__gbrain_x__*","Bash(*)"]' "$T/claude.original" > .claude/settings.json
+expect "Claude with some tools denied" "$(claude_plugin)" off
+helper inventory | jq -e 'all(.items[]; .kind | IN("mcp","plugins","skills"))' >/dev/null
+cp "$T/claude.original" .claude/settings.json; cp "$T/codex.original" .codex/config.toml
+echo '{"result":{"data":[{"name":"gbrain","tools":{"search":{}}}]}}' > "$T/run.jsonl"
+expect "Codex with a tool in its status" "$(codex_plugin --codex-status "$T/run.jsonl")" off
+echo '{"result":{"data":[{"name":"gbrain","tools":{}}]}}' > "$T/run.jsonl"
+expect "Codex with no tools in its status" "$(codex_plugin --codex-status "$T/run.jsonl")" keep
+echo 'enabled_tools = []' >> "$HOME/.codex/config.toml"
+expect "Codex with no tools enabled" "$(codex_plugin)" keep
+cp "$T/codex.user.original" "$HOME/.codex/config.toml"
 echo "PASS context: the gbrain plugin stays while its server is off or unavailable"
 
 cat > "$T/profile.json" <<'EOF'

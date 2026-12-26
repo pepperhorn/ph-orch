@@ -1,32 +1,36 @@
 #!/usr/bin/env bash
 # The deterministic part of orch-init, for a new project and for an upgrade. Run it from the project's main checkout, on
-# its main branch, after writing every value to .ph-orch.json. It stages what it wrote and never commits.
+# its main branch, after writing every value to .ph-orch.json. It never stages or commits.
 #   upgrade.sh                 render the managed blocks and missing files, update what nobody changed, set kitVersion
 #   upgrade.sh --ledger        the same, and add the Autonomy column to an existing ledger (needs the user's OK)
-#   upgrade.sh --render <dir>  only write every current template, rendered, to an empty folder outside the project
+#   upgrade.sh --render <dir>  only write every current template, rendered, to a new or empty folder outside the project
 #
 # Without a question, it only touches what the kit owns: the text between the ph-orch markers, files that don't exist yet,
 # and files that match an earlier version of their kit template. Anything else is reported under "customised", and the
 # skill asks about it.
 #
 # Every read is checked before its result is used, and every file is read once: the new version is built from that copy,
-# and it only replaces the file, by rename, while the file still equals the copy. Uncommitted changes (other than to
-# .ph-orch.json, which the skill has just edited) are refused, so the commit holds nothing but the upgrade. The config
-# goes last, because its kitVersion says that the rest is done.
+# and it only replaces the file, by rename, while the file still equals the copy. Every file it could write to must be
+# committed (.ph-orch.json aside, which the skill has just edited) and not ignored, so git can show and undo all of it. The
+# config goes last, because its kitVersion says that the rest is done.
 #
-# Prints one JSON object: outcome ("done", "refused" or "error"), from, to, written, customised, ledger ("new", "current",
-# "needs-column" or "upgraded") and notes; or error, and needs: what to fix first.
-# Exit: 0 done, 1 error, with what was replaced before it in written, 2 refused, with nothing written.
+# Not covered: a branch switch, a folder swapped for a link, or an edit in the moment before a rename, while this runs.
+#
+# Prints one JSON object: outcome ("done", "refused" or "error"), from, to, written, customised and ledger ("new",
+# "current", "needs-column" or "upgraded"); or error, with needs (what to fix first) or next.
+# Exit: 0 done, 1 error, when files may have been written, 2 refused, with nothing written.
 set +e -uo pipefail   # the checks below don't depend on the flags of the calling shell
-. "$(dirname "$(readlink -f "$0")")/../../hooks/lib.sh" || { echo '{"outcome":"error","error":"hooks/lib.sh could not be loaded"}'; exit 1; }
+NEXT="files may have been written: inspect git status before you run this again"
+. "$(dirname "$(readlink -f "$0")")/../../hooks/lib.sh" || { echo '{"outcome":"error","error":"hooks/lib.sh could not be loaded","next":"'"$NEXT"'"}'; exit 1; }
 KIT="$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")"
-command -v jq >/dev/null 2>&1 || { echo '{"outcome":"error","error":"jq is not installed"}'; exit 1; }
+command -v jq >/dev/null 2>&1 || { echo '{"outcome":"error","error":"jq is not installed","next":"'"$NEXT"'"}'; exit 1; }
 
-fail()   { ph_cli_report error 1 --arg e "$1" --args '{outcome:"error",error:$e} + (if $ARGS.positional == [] then {} else {written:$ARGS.positional} end)' -- ${WRITTEN[@]+"${WRITTEN[@]}"}; }
+fail()   { ph_cli_report error 1 --arg e "$1" --arg n "$NEXT" '{outcome:"error",error:$e,next:$n}'; }
+cli_known() { printf ',"next":"%s"' "$NEXT"; }   # for lib.sh, when it has to report without the above
 refuse() { local e="$1"; shift; ph_cli_report refused 2 --arg e "$e" --args '{outcome:"refused",error:$e,needs:$ARGS.positional}' -- "$@"; }
 cli_cleanup() { [ "${#TEMPS[@]}" -eq 0 ] || rm -f -- "${TEMPS[@]}"; }
 
-PLANNED=() ADD=() WRITTEN=() TEMPS=() CUSTOMISED=() NOTES=() LEDGER_STATE="" ADD_COLUMN="" RENDER_TO=""
+PLANNED=() TEMPS=() CUSTOMISED=() LEDGER_STATE="" ADD_COLUMN="" RENDER_TO=""
 BEGIN='<!-- ph-orch:begin ' END='<!-- ph-orch:end -->'
 MANAGED="AGENTS.md CLAUDE.md GEMINI.md docs/LEAD.md"
 VERSION_RE='^v[0-9]+(\.[0-9]+)*$'
@@ -177,33 +181,45 @@ settings() {
   [ "${#needs[@]}" -eq 0 ] || refuse "set these in .ph-orch.json first" "${needs[@]}"
 }
 
-# targets → TARGETS, each a regular file or absent, inside the repository, reached without a link, and only named once
+# targets <root> → TARGETS, for each of FILES a path under the root: a regular file or absent, reached without a link, and
+# neither named twice nor the folder of another one
 targets() {
-  local f to p bad=() line; local -A seen=([.ph-orch.json]=1)
+  local f to p bad=(); local -A seen=([.ph-orch.json]=1)
   TARGETS=()
   for f in "${FILES[@]}"; do
-    to="$(target "$f")"
-    ph_look realpath -m -- "$PH_ROOT/$to" || fail "can't resolve $to"
-    if [ "$GOT" != "$PH_ROOT/$to" ] || [[ "$to" == .git/* ]]; then bad+=("$to: a link, or not a plain path inside the repository"); continue; fi
-    [ -z "${seen[$to]:-}" ] || { bad+=("$to: used for two files, check DOCS, DECISIONS and LEDGER"); continue; }
-    seen[$to]=1; TARGETS+=("$to")
-    p="$to"; while [[ "$p" == */* ]]; do p="${p%/*}"; [ ! -e "$p" ] || [ -d "$p" ] || bad+=("$p: not a folder"); done
-    [ ! -e "$to" ] || [ -f "$to" ] || bad+=("$to: not a regular file")
+    to="$(target "$f")"; TARGETS+=("$to")
+    ph_look realpath -m -- "$1/$to" || fail "can't resolve $to"
+    if [ "$GOT" != "$1/$to" ] || [[ "$to" == .git/* ]]; then bad+=("$to: a link, or not a plain path inside $1"); continue; fi
+    [ -z "${seen[$to]:-}" ] || bad+=("$to: used for two files, check DOCS, DECISIONS and LEDGER")
+    seen[$to]=1
+    [ ! -e "$1/$to" ] || [ -f "$1/$to" ] || bad+=("$to: not a regular file")
   done
-  [ ! -L .ph-orch.json ] || bad+=(".ph-orch.json: a link")
+  for to in "${TARGETS[@]}"; do
+    p="$to"
+    while [[ "$p" == */* ]]; do
+      p="${p%/*}"
+      [ -z "${seen[$p]:-}" ] || bad+=("$p: used for a file and for the folder of $to")
+      [ ! -e "$1/$p" ] || [ -d "$1/$p" ] || bad+=("$p: not a folder")
+    done
+  done
   [ "${#bad[@]}" -eq 0 ] || refuse "the kit can't manage these paths; nothing was changed" "${bad[@]}"
 }
 
-# clean: refuse if the commit after this could pick up work that isn't the upgrade's
+# clean: refuse unless git can show, undo and commit everything this could write
 clean() {
-  local dirty=() line
+  local bad=() line f tracked
+  [ ! -L .ph-orch.json ] || bad+=(".ph-orch.json: a link")
   ph_look_quiet git status --porcelain --no-renames --untracked-files=no || fail "can't read git status"
-  while IFS= read -r line; do [ -z "$line" ] || [ "${line:3}" = .ph-orch.json ] || dirty+=("${line:3}"); done <<< "$GOT"
-  ph_look_quiet git --literal-pathspecs status --porcelain --no-renames --untracked-files=all -- "${TARGETS[@]}" || fail "can't read git status"
-  while IFS= read -r line; do [[ "$line" != '?? '* ]] || dirty+=("${line:3}"); done <<< "$GOT"
+  while IFS= read -r line; do [ -z "$line" ] || [ "${line:3}" = .ph-orch.json ] || bad+=("${line:3}"); done <<< "$GOT"
+  ph_look_quiet git --literal-pathspecs -c core.quotepath=off ls-files -- "${TARGETS[@]}" || fail "can't list the committed files"
+  tracked=$'\n'"$GOT"$'\n'
+  for f in "${TARGETS[@]}"; do [ ! -e "$f" ] || [[ "$tracked" == *$'\n'"$f"$'\n'* ]] || bad+=("$f: not committed"); done
   ph_look_hidden "$PH_ROOT" "${TARGETS[@]}" .ph-orch.json || fail "can't tell whether git hides changes to the kit's files"
-  while IFS= read -r line; do [ -z "$line" ] || dirty+=("$line (git status can't see changes to it)"); done <<< "$GOT"
-  [ "${#dirty[@]}" -eq 0 ] || refuse "commit or set aside these changes first" "${dirty[@]}"
+  while IFS= read -r line; do [ -z "$line" ] || bad+=("$line: git status can't see changes to it"); done <<< "$GOT"
+  ph_look_quiet git -c core.quotepath=off check-ignore -- "${TARGETS[@]}" .ph-orch.json   # tracked files don't count as ignored
+  case $? in 0) while IFS= read -r line; do bad+=("$line: ignored by git"); done <<< "$GOT" ;; 1) [ ! -s "$PH_TMP/err" ] ;; *) false ;; esac ||
+    fail "can't tell which files git ignores"
+  [ "${#bad[@]}" -eq 0 ] || refuse "commit, set aside or stop ignoring these first; nothing was changed" "${bad[@]}"
 }
 
 # unchanged <path>: is it still what was read at the start?
@@ -226,20 +242,8 @@ publish() {
   for i in "${!PLANNED[@]}"; do
     f="${PLANNED[$i]}"
     unchanged "$f" || fail "$f changed while this ran"
-    WRITTEN+=("$f")
-    mv -f -- "${TEMPS[$i]}" "$f" || { unset 'WRITTEN[-1]'; fail "can't replace $f"; }
+    mv -f -- "${TEMPS[$i]}" "$f" || fail "can't replace $f"
   done
-}
-
-# to_stage → ADD, the planned files that git add will take
-to_stage() {
-  local f; local -A ignored=()
-  ADD=()
-  [ "${#PLANNED[@]}" -gt 0 ] || return 0
-  ph_look git -c core.quotepath=off check-ignore -- "${PLANNED[@]}"
-  case $? in 0) ;; 1) GOT="" ;; *) fail "can't tell which files git ignores" ;; esac
-  while IFS= read -r f; do [ -z "$f" ] || { ignored[$f]=1; NOTES+=("$f is ignored by git, so it isn't staged"); }; done <<< "$GOT"
-  for f in "${PLANNED[@]}"; do [ -n "${ignored[$f]:-}" ] || ADD+=("$f"); done
 }
 
 ph_cli_start
@@ -284,17 +288,23 @@ for f in "${FILES[@]}"; do
   case $? in 1) ;; 0) refuse "$f still has a placeholder after rendering" "$GOT" ;; *) fail "can't check $f" ;; esac
 done
 if [ -n "$RENDER_TO" ]; then
-  mkdir -p "$RENDER_TO" && ph_look_quiet ls -A "$RENDER_TO" || fail "can't look into $RENDER_TO"
-  [ -z "$GOT" ] || refuse "$RENDER_TO isn't an empty folder"
-  for f in "${FILES[@]}"; do
-    to="$RENDER_TO/$(target "$f")"
-    mkdir -p "$(dirname "$to")" && cp -- "$PH_TMP/out/$f" "$to" || fail "can't write to $RENDER_TO"
+  ph_look realpath -m -- "$RENDER_TO" || fail "can't resolve $RENDER_TO"
+  RENDER_TO="$GOT"
+  [[ "$RENDER_TO/" != "$PH_ROOT/"* ]] || refuse "$RENDER_TO is inside the project"
+  if [ -e "$RENDER_TO" ]; then
+    ph_look_quiet ls -A -- "$RENDER_TO" || fail "can't look into $RENDER_TO"
+    [ -d "$RENDER_TO" ] && [ -z "$GOT" ] || refuse "$RENDER_TO isn't an empty folder"
+  fi
+  targets "$RENDER_TO"
+  for i in "${!FILES[@]}"; do
+    to="$RENDER_TO/${TARGETS[$i]}"
+    mkdir -p "$(dirname "$to")" && (set -C; cat -- "$PH_TMP/out/${FILES[$i]}" > "$to") || fail "can't write $to"
   done
   ph_cli_report done 0 --arg d "$RENDER_TO" '{outcome:"done",rendered:$d}'
 fi
 
 PH_STEP="reading the project's files"
-targets
+targets "$PH_ROOT"
 clean
 mkdir -p "$PH_TMP/cur" && cp -- "$PH_TMP/config" "$PH_TMP/cur/.ph-orch.json" || fail "can't copy .ph-orch.json"
 for f in "${TARGETS[@]}"; do
@@ -316,14 +326,10 @@ done
 ph_look jq -n --slurpfile a "$PH_TMP/config" --slurpfile b "$PH_TMP/next" '$a == $b' || fail "can't compare the settings"
 [ "$GOT" = true ] || plan "$PH_TMP/next" .ph-orch.json
 
-to_stage
-
 PH_STEP="writing the files"
 publish
-[ "${#ADD[@]}" -eq 0 ] || ph_look git --literal-pathspecs add -- "${ADD[@]}" || fail "everything is written, but git add failed: $(ph_said "$PH_TMP/err")"
-lists="$(jq -nc --args '$ARGS.positional' -- ${WRITTEN[@]+"${WRITTEN[@]}"} &&
-  jq -nc --args '$ARGS.positional' -- ${CUSTOMISED[@]+"${CUSTOMISED[@]}"} &&
-  jq -nc --args '$ARGS.positional' -- ${NOTES[@]+"${NOTES[@]}"})" || fail "everything is written, but the report could not be built"
+lists="$(jq -nc --args '$ARGS.positional' -- ${PLANNED[@]+"${PLANNED[@]}"} &&
+  jq -nc --args '$ARGS.positional' -- ${CUSTOMISED[@]+"${CUSTOMISED[@]}"})" || fail "everything is written, but the report could not be built"
 mapfile -t lists <<< "$lists"
-ph_cli_report done 0 --arg from "$FROM" --arg to "$TO" --arg l "$LEDGER_STATE" --argjson w "${lists[0]}" --argjson c "${lists[1]}" --argjson n "${lists[2]}" \
-  '{outcome:"done",from:$from,to:$to,written:$w,customised:$c,ledger:$l,notes:$n}'
+ph_cli_report done 0 --arg from "$FROM" --arg to "$TO" --arg l "$LEDGER_STATE" --argjson w "${lists[0]}" --argjson c "${lists[1]}" \
+  '{outcome:"done",from:$from,to:$to,written:$w,customised:$c,ledger:$l}'

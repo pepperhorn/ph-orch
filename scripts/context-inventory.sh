@@ -36,7 +36,8 @@ claude_sources() {
   for settings in "$CC_HOME/settings.json" "$CLAUDE" .claude/settings.local.json; do
     read_json "$settings" | jq -c '
       (.enabledPlugins // {} | to_entries[] | {harness:"claude",kind:"plugins",id:.key,enabled:.value}),
-      (.deniedMcpServers[]?.serverName? // empty | {harness:"claude",kind:"mcp",id:.,enabled:false})'
+      (.deniedMcpServers[]?.serverName? // empty | {harness:"claude",kind:"mcp",id:.,enabled:false}),
+      (.permissions.deny[]? | {harness:"claude",kind:"deny",id:.})'
   done
 }
 
@@ -57,7 +58,8 @@ read_init() {
     map(select(.type=="system" and .subtype=="init")) | last
     | if . == null then error("No Claude system/init event") else . end
     | . as $init
-    | ( .mcp_servers[]? | .name as $id
+    | {harness:"claude",kind:"runtime",id:"init"},
+      ( .mcp_servers[]? | .name as $id
         | [$init.tools[]? | select(startswith("mcp__"+($id|gsub("[^A-Za-z0-9_-]";"_"))+"__"))] as $tools
         | {harness:"claude",kind:"mcp",id:$id,status:.status,
             connector:(.source == "claudeai" or ($id|startswith("claude.ai "))),
@@ -70,9 +72,9 @@ read_init() {
 read_codex_status() {
   jq -sc '
     map(.result.data? // .data? // empty) | if length == 0 then error("No Codex MCP status result") else add end
-    | .[] | .name as $id | (.tools // {} | keys) as $tools
+    | {harness:"codex",kind:"runtime",id:"status"}, (.[] | .name as $id | (.tools // {} | keys) as $tools
     | {harness:"codex",kind:"mcp",id:$id,status:"listed",tool_count:($tools|length),
-       chars:([$id] + $tools | join("\n") | length)}' "$1"
+       chars:([$id] + $tools | join("\n") | length)})' "$1"
 }
 
 inventory() {
