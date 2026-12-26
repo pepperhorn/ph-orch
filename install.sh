@@ -8,13 +8,15 @@ set -euo pipefail
 KIT="$(cd "$(dirname "$0")" && pwd)"
 BACKUP=0; [ "${1:-}" = "--backup" ] && BACKUP=1
 fail=0
+# spare <path> → a name for its backup that nothing has yet
+spare() { local base n=1 to; base="$1.bak.$(date +%Y%m%d%H%M%S)"; to="$base"; while [ -e "$to" ] || [ -L "$to" ]; do to="$base.$n"; n=$((n + 1)); done; printf '%s' "$to"; }
 link() { # <path in the kit> <folder>
   local src="$KIT/$1" dest="$2/${1##*/}"
   [ -e "$src" ] || { echo "SKIP $dest: $src is missing from this kit checkout" >&2; fail=1; return 0; }
   mkdir -p "$2"
   if [ -e "$dest" ] && [ ! -L "$dest" ]; then
     if [ "$BACKUP" = 1 ]; then
-      mv "$dest" "$dest.bak.$(date +%Y%m%d%H%M%S)"; echo "backed up $dest"
+      mv "$dest" "$(spare "$dest")"; echo "backed up $dest"
     else
       echo "SKIP $dest: it isn't a symlink. Re-run with --backup to move it aside." >&2
       fail=1; return 0
@@ -51,7 +53,7 @@ register() {
     if [ -f "$dir/skills/orch-init/SKILL.md" ] || { [ ! -e "$dir" ] && grep -qxF "$dir" "$KITS" 2>/dev/null; }; then stale+=("$other"); fi
   done < <(jq -r --arg e "$event" '.hooks[$e][]?.hooks[]?.command // empty' "$file")
   if [ "${#stale[@]}" -gt 0 ]; then
-    cp "$file" "$file.bak.$(date +%Y%m%d%H%M%S)"
+    cp -p "$file" "$(spare "$file")"; cp -p "$file" "$file.tmp"   # the copy keeps the file's mode
     jq --arg e "$event" --arg c "$cmd" --argjson t "$timeout" --argjson codex "$codex" --args '
       def st: . as $x | $ARGS.positional | index($x) != null;
       def trim: if (.hooks[$e] | length) == 0 then .
@@ -74,7 +76,7 @@ register() {
   if jq -e --arg e "$event" --arg c "$cmd" '[.hooks[$e][]? | select((.matcher // "*") | IN("", "*")) | .hooks[]?.command] | index($c)' "$file" >/dev/null; then
     echo "$event hook already in $file"; return 0
   fi
-  cp "$file" "$file.bak.$(date +%Y%m%d%H%M%S)"
+  cp -p "$file" "$(spare "$file")"; cp -p "$file" "$file.tmp"   # the copy keeps the file's mode
   jq --arg e "$event" --arg c "$cmd" --argjson t "$timeout" \
     '.hooks[$e] = ((.hooks[$e] // []) + [{hooks:[{type:"command",command:$c,timeout:$t}]}])' "$file" > "$file.tmp" \
     && mv "$file.tmp" "$file" && echo "registered $event hook in $file"
@@ -143,88 +145,14 @@ install_tokeneconomizer() {
 [ "${PH_ORCH_TOKENECONOMIZER:-1}" = 0 ] || install_tokeneconomizer
 
 # Shared GBrain: one client everywhere, the HTTP MCP server named `gbrain`, on the brain host too (share-gbrain.sh writes
-# the env file). Reads GBRAIN_URL and GBRAIN_TOKEN from ~/.config/ph-orch/gbrain.env (mode 600, never committed). No file:
-# nothing to do. To move a box to another server or token, change that file and re-run this script: an entry named gbrain
-# that differs is replaced. Nothing here prints the token, and the files and backups that hold it are mode 600.
-gb_warn() { echo "GBrain: $*" >&2; }
-backup() { local to; to="$1.bak.$(date +%Y%m%d%H%M%S)"; (umask 077; cp "$1" "$to"); }
-put() { chmod 600 "$1" && mv -f "$1" "$(readlink -f "$2")"; }   # through a symlinked config, not over it
-
-gbrain_claude() {
-  local cfg="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" have=absent
-  command -v claude >/dev/null || return 0
-  if [ -f "$cfg" ]; then
-    have="$(jq -r '.mcpServers.gbrain | if . == null then "absent" elif .type == "http" and .url == env.GBRAIN_URL
-      and .headers.Authorization == "Bearer " + env.GBRAIN_TOKEN then "current" else "other" end' "$cfg" 2>/dev/null)" ||
-      { gb_warn "can't read $cfg, skipped Claude"; return 0; }
-  fi
-  if [ "$have" = absent ] && claude mcp get gbrain </dev/null 2>/dev/null | grep -F "$GBRAIN_URL" >/dev/null; then have=current; fi
-  [ "$have" != current ] || { echo "GBrain already connected for Claude"; return 0; }
-  if [ "$have" = other ]; then
-    claude mcp remove -s user gbrain </dev/null >/dev/null 2>&1 || { gb_warn "couldn't replace Claude's old gbrain entry; run 'claude mcp remove -s user gbrain' and re-run"; return 0; }
-  fi
-  if claude mcp add -s user -t http gbrain "$GBRAIN_URL" -H "Authorization: Bearer $GBRAIN_TOKEN" </dev/null >/dev/null 2>&1; then
-    echo "connected Claude to GBrain at $GBRAIN_URL"
-  else gb_warn "claude mcp add failed, so Claude has no user-scope gbrain server. Is there a 'gbrain' entry in another scope?"; fi
+# the env file). ~/.config/ph-orch/gbrain.env holds GBRAIN_URL and GBRAIN_TOKEN (mode 600, never committed). No file:
+# nothing to do. To move a box to another server or token, change that file and re-run this script.
+install_gbrain_client() {
+  local env_file="${PH_ORCH_GBRAIN_ENV:-$HOME/.config/ph-orch/gbrain.env}"
+  [ -e "$env_file" ] || [ -L "$env_file" ] || return 0
+  command -v python3 >/dev/null || { echo "GBrain: python3 is needed to connect the harnesses, skipped" >&2; return 1; }
+  python3 -I "$KIT/scripts/gbrain-client.py" "$env_file"
 }
-
-# The [mcp_servers.gbrain] table is rewritten in place: our two lines go under its header, and the old connection keys
-# and header/env subtables go. Other keys and subtables stay, such as `enabled` and per-tool approvals.
-gbrain_codex() {
-  local cfg="$HOME/.codex/config.toml" new
-  if ! command -v codex >/dev/null && [ ! -d "$HOME/.codex" ]; then return 0; fi
-  mkdir -p "$HOME/.codex"; [ -e "$cfg" ] || (umask 077; : > "$cfg")
-  new="$(umask 077; mktemp "$HOME/.codex/.gbrain.XXXXXX")"
-  awk '
-    function lines() { printf "url = \"%s\"\nhttp_headers = { Authorization = \"Bearer %s\" }\n", ENVIRON["GBRAIN_URL"], ENVIRON["GBRAIN_TOKEN"] }
-    /^[ \t]*\[\[?[^]]+\]\]?[ \t]*(#.*)?$/ {
-      h = $0; gsub(/[ \t"]/, "", h); sub(/#.*/, "", h); drop = 0
-      ours = (h == "[mcp_servers.gbrain]")
-      gone = (h ~ /^\[mcp_servers\.gbrain\.(http_headers|env_http_headers|env)\]$/)
-      if (gone) next
-      print; if (ours) { lines(); found = 1 }
-      next
-    }
-    gone { next }
-    /^[ \t]*(#.*)?$/ { drop = 0 }
-    ours && /^[ \t]*[A-Za-z0-9_"-]+[ \t]*=/ {
-      k = $0; sub(/=.*/, "", k); gsub(/[ \t"]/, "", k)
-      drop = (k ~ /^(url|http_headers|env_http_headers|bearer_token_env_var|command|args|env|env_vars|cwd)$/)
-    }
-    ours && drop { next }
-    { print }
-    END { if (!found) { if (NR) print ""; print "[mcp_servers.gbrain]"; lines() } }
-  ' "$cfg" > "$new" || { rm -f "$new"; gb_warn "can't read $cfg, skipped Codex"; return 0; }
-  if cmp -s "$new" "$cfg"; then rm -f "$new"; echo "GBrain already configured for Codex"; return 0; fi
-  # A gbrain entry in another TOML form would now be defined twice, and Codex wouldn't start.
-  if python3 -c 'import tomllib' 2>/dev/null && ! python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$new" 2>/dev/null; then
-    rm -f "$new"; gb_warn "$cfg defines gbrain in a form this script can't replace, or isn't valid TOML. Remove that entry and re-run"; return 0
-  fi
-  backup "$cfg"; put "$new" "$cfg"; echo "connected Codex to GBrain at $GBRAIN_URL"
-}
-
-gbrain_gemini() {
-  local cfg="$HOME/.gemini/settings.json" new
-  [ -d "$HOME/.gemini" ] || return 0
-  [ -s "$cfg" ] || (umask 077; echo '{}' > "$cfg")
-  new="$(umask 077; mktemp "$HOME/.gemini/.gbrain.XXXXXX")"
-  jq '.mcpServers.gbrain |= (((. // {}) | del(.command, .args, .env, .cwd, .httpUrl))
-    + {type:"http",url:env.GBRAIN_URL,headers:{Authorization:("Bearer " + env.GBRAIN_TOKEN)}})' "$cfg" > "$new" 2>/dev/null ||
-    { rm -f "$new"; gb_warn "can't edit $cfg (comments in it?), skipped Gemini"; return 0; }
-  if [ "$(jq -S . "$new")" = "$(jq -S . "$cfg")" ]; then rm -f "$new"; echo "GBrain already configured for Gemini"; return 0; fi
-  backup "$cfg"; put "$new" "$cfg"; echo "connected Gemini to GBrain at $GBRAIN_URL"
-}
-
-install_gbrain_client() (   # a subshell, so the exported token reaches only the commands in here
-  env_file="${PH_ORCH_GBRAIN_ENV:-$HOME/.config/ph-orch/gbrain.env}"; GBRAIN_URL="" GBRAIN_TOKEN=""
-  [ -f "$env_file" ] || exit 0
-  # shellcheck disable=SC1090
-  . "$env_file"
-  { [ -n "$GBRAIN_URL" ] && [ -n "$GBRAIN_TOKEN" ]; } || { gb_warn "$env_file needs GBRAIN_URL and GBRAIN_TOKEN, skipped"; exit 0; }
-  case "$GBRAIN_URL$GBRAIN_TOKEN" in *[\"\\[:cntrl:][:space:]]*) gb_warn "$env_file has a quote, backslash or space in a value, skipped"; exit 0 ;; esac
-  export GBRAIN_URL GBRAIN_TOKEN
-  gbrain_claude; gbrain_codex; gbrain_gemini
-)
-install_gbrain_client
+install_gbrain_client || fail=1
 
 exit $fail

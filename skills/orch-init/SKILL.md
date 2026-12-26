@@ -11,7 +11,7 @@ Works the same whether Claude or Codex runs it. "Ask the user" means AskUserQues
 
 **Project config**: `.ph-orch.json` at the repo root holds every placeholder value. It's the source of truth on upgrade, so local customisation lives there and never inside the managed blocks.
 
-**Upgrades run without a question.** If `.ph-orch.json` exists and its `kitVersion` is older than `$KIT/VERSION`, don't ask whether to upgrade: run `git pull --ff-only` (another machine may have done it already), do it, commit, and say so in one line. Ask only about a setting you can't work out, and for the steps marked **with the user's OK**, which touch files customised here or the ledger. Batch those questions at the end, after the commit. If one is declined, skip it and carry on.
+**Upgrades run without a question.** If `.ph-orch.json` exists and its `kitVersion` is older than `$KIT/VERSION`, don't ask whether to upgrade: check that `git status --porcelain` is empty, run `git pull --ff-only` (another machine may have done it already), do it, commit, and say so in one line. With uncommitted changes, don't start: tell the user which files, because the upgrade is committed without asking and must not pick them up. Ask only about a setting you can't work out, and for the steps marked **with the user's OK**, which touch files customised here or the ledger. Batch those questions at the end, after the commit. If one is declined, skip it and carry on.
 
 ## 1. Inspect the target (the current project root)
 
@@ -85,9 +85,9 @@ Offer `latest:fable` for UI where it resolves. For long perf runs, offer `persis
    bash "$KIT/skills/orch-init/upgrade.sh"
    ```
    It writes the managed blocks (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `<DOCS>/LEAD.md`), keeping everything outside them, and creates missing files. It also updates files that still match an earlier kit version, sets `kitVersion`, and lowers `SWARM_MAX` from the old default of 8 to 4. It asks nothing and prints one JSON object:
-   - `refused`: nothing was written. Fix each entry in `needs` and run it again.
-   - `error`: `written` lists what was changed before it failed. Fix the cause and run it again.
-   - `done`: `written` is what to commit. Handle `customised` and `ledger` in step 3, and tell the user about any `notes`.
+   - `refused`: nothing was written. Fix each entry in `needs` and run it again. It refuses uncommitted changes to any file but `.ph-orch.json`, untracked files where it would write, linked files, and paths outside the repo. Those may be the user's work, so ask before you commit, move or replace them.
+   - `error`: without `written`, nothing was changed. Otherwise `written` lists the files replaced before it failed. All of them were committed before, so restore those with `git restore --staged --worktree -- <file>`, delete the ones that are new, fix the cause and run it again. Restore `.ph-orch.json` only if you then redo the settings.
+   - `done`: `written` is what to commit, and it is staged already. Handle `customised` and `ledger` in step 3, and tell the user about any `notes`.
 3. **With the user's OK**, after the commit in step 5:
    - **`customised`** files differ from every kit version. Render the current templates with `bash "$KIT/skills/orch-init/upgrade.sh" --render <new empty folder>`, show the user the `diff` for each, and merge the kit's changes into their version. Skip a file whose diff shows only their own edits. Implementers and reviewers need the `Assumed:`, `Self-check:`, `RESULT` and `REVIEW` parts, so recommend those.
    - **`ledger: needs-column`**: offer the `Autonomy` column. Existing Active rows become `gated`. Run the script again with `--ledger`, then commit and push.
@@ -117,7 +117,7 @@ grep -nE '\{\{[A-Z_]+\}\}' AGENTS.md CLAUDE.md GEMINI.md "$DOCS"/*.md "$DOCS"/*/
 grep -c '^<!-- ph-orch:begin' AGENTS.md CLAUDE.md GEMINI.md "$DOCS"/LEAD.md   # each must be 1
 ```
 
-Commit the files in `written`, `.ph-orch.json` and any `.gitignore` change on the main branch, and push. AGENTS.md §4 allows this project setup commit straight to main.
+Stage `.ph-orch.json` and any `.gitignore` change you made. `git diff --cached --name-only` must list only those and the files in `written`. Commit on the main branch and push. AGENTS.md §4 allows this project setup commit straight to main.
 - **Upgrade**: commit without asking (`chore: upgrade ph-orch to v13`).
 - **New setup**: show `git status` and a short summary, and commit once the user agrees (`chore: set up ph-orch agent orchestration`).
 

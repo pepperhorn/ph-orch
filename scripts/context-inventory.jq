@@ -1,8 +1,10 @@
 include "context-rules";
 
 ($project[0].context.profile // {}) as $saved
-| ([.[] | select(.kind == "mcp" and .id == "gbrain" and .enabled != false) | .harness] | unique) as $gbrain
 | group_by([.harness,.kind,.id])
+# The harnesses whose gbrain server is usable once every later setting has overridden the earlier ones
+| ([.[] | add | select(.kind == "mcp" and .id == "gbrain" and .enabled != false
+    and ((.status // "listed") | IN("listed","connected"))) | .harness]) as $gbrain
 | map(
     . as $rows | add | .project = any($rows[]; .project == true)
     | . as $item

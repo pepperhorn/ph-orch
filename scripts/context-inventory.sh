@@ -35,7 +35,8 @@ claude_sources() {
       paths:[.value[]?.installPath | strings]}'
   for settings in "$CC_HOME/settings.json" "$CLAUDE" .claude/settings.local.json; do
     read_json "$settings" | jq -c '
-      .enabledPlugins // {} | to_entries[] | {harness:"claude",kind:"plugins",id:.key,enabled:.value}'
+      (.enabledPlugins // {} | to_entries[] | {harness:"claude",kind:"plugins",id:.key,enabled:.value}),
+      (.deniedMcpServers[]?.serverName? // empty | {harness:"claude",kind:"mcp",id:.,enabled:false})'
   done
 }
 

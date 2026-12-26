@@ -93,6 +93,26 @@ jq -e '(.profile == {}) and (.items |
 )' "$T/inventory" >/dev/null
 echo "PASS context: inventory, estimates and protected defaults"
 
+# The plugin is only redundant while the gbrain server works in that harness, after every override.
+codex_plugin() { helper inventory "$@" | jq -r '.items[] | select(.id == "gbrain-coding@test" and .harness == "codex").recommendation'; }
+claude_plugin() { helper inventory "$@" | jq -r '.items[] | select(.id == "gbrain@test" and .harness == "claude").recommendation'; }
+expect() { [ "$2" = "$3" ] || { echo "FAIL context: $1: $2, not $3" >&2; exit 1; }; }
+printf '\n[mcp_servers.gbrain]\nurl = "http://example.invalid/brain"\n' >> "$HOME/.codex/config.toml"
+expect "Codex with a server" "$(codex_plugin)" off
+printf '\n[mcp_servers.gbrain]\nenabled = false\n' >> .codex/config.toml
+expect "Codex with the server off in the project" "$(codex_plugin)" keep
+expect "Claude with a server" "$(claude_plugin)" off
+jq --arg r "$PWD" '.projects[$r].disabledMcpServers = ["gbrain"]' "$T/claude.user.original" > "$HOME/.claude.json"
+expect "Claude with the server disabled in the project" "$(claude_plugin)" keep
+cp "$T/claude.user.original" "$HOME/.claude.json"
+jq '.deniedMcpServers += [{"serverName":"gbrain"}]' "$T/claude.original" > .claude/settings.json
+expect "Claude with the server denied" "$(claude_plugin)" keep
+cp "$T/claude.original" .claude/settings.json
+echo '{"type":"system","subtype":"init","mcp_servers":[{"name":"gbrain","status":"failed"}]}' > "$T/failed.jsonl"
+expect "Claude with a server that failed" "$(claude_plugin --claude-init "$T/failed.jsonl")" keep
+cp "$T/codex.user.original" "$HOME/.codex/config.toml"; cp "$T/codex.original" .codex/config.toml
+echo "PASS context: the gbrain plugin stays while its server is off or unavailable"
+
 cat > "$T/profile.json" <<'EOF'
 {"claude":{"mcp":["manual","claude.ai Drive","claude.ai Gmail","spare"],"plugins":["extra@test","prior@test"],"skills":{"notes":"name-only"}},
  "codex":{"mcp":["manual","spare","docs"],"plugins":["extras@test"]}}

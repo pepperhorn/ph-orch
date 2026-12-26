@@ -226,7 +226,7 @@ For a review or spec worktree, or a leftover (`orch-sweep` §5). Identify a work
 ```bash
 orch-cleanup --safe <sha>|$REMOTE/$MAIN [--worktree <path>] [--branch <name>]… [--remote-branch <name>]…
 ```
-- `--safe` is the commit that must already contain the work: a full SHA, or exactly `$REMOTE/$MAIN`.
+- `--safe` is a full SHA, or exactly `$REMOTE/$MAIN`. It, or the live `$REMOTE/$MAIN`, must already contain the work. A SHA outside `$REMOTE/$MAIN` must also stay reachable from a ref here that the call doesn't delete.
 - `--remote-branch` is only for work in `$REMOTE/$MAIN`. A squash or rebase merge doesn't count, and `orch-sweep` lists those branches for the human.
 - With `--worktree`, name the logged starting branch as a `--branch`.
 - It stops at the first thing it can't prove safe and keeps the rest of the call, still with exit 0. Read `kept`, and report each entry with its reason.

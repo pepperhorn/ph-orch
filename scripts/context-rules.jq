@@ -12,7 +12,7 @@ def overlaps($kind;$id;$has_gbrain):
   if $kind == "skills" then null
   elif $id|ascii_downcase|test(if $kind == "mcp" then "^plugin:gbrain[^:]*:" else "^gbrain[^@]*(@|$)" end) then
     if $has_gbrain then "the gbrain MCP server is the one client; with the plugin off, tool names match across harnesses"
-    else "keep until install.sh has registered the gbrain MCP server here" end
+    else "keep until the gbrain MCP server works here: install.sh registers it, and it must not be disabled" end
   elif $id|ascii_downcase|test(if $kind == "mcp" then "^plugin:superpowers:" else "^superpowers(@|$)" end) then
     "its brainstorming, subagent-driven-development and review skills overlap orch-grill, delegate_task and orch-review"
   else null end;

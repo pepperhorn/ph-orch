@@ -2,7 +2,7 @@
 
 # ph-orch
 
-A kit for working with several agents in T3 Code. A **lead** (Claude Opus *or* Codex) works out the spec with you, writes the plan, owns the ledger, and is the only one who uses GBrain. **Implementers** each work in their own T3 worktree and open PRs. A **reviewer** from a different vendor checks the work where available, then the lead merges it.
+A kit for working with several agents in T3 Code. A **lead** (Claude Opus *or* Codex) works out the spec with you, writes the plan, owns the ledger, and is the only one who writes to GBrain (a spec author may search it). **Implementers** each work in their own T3 worktree and open PRs. A **reviewer** from a different vendor checks the work where available, then the lead merges it.
 
 ## Install
 ```bash
@@ -11,7 +11,7 @@ A kit for working with several agents in T3 Code. A **lead** (Claude Opus *or* C
 It links the lead's scripts (`orch-ledger`, `orch-merge`, `orch-cleanup`) into `~/.local/bin` (change it with `PH_ORCH_BIN_DIR`), which has to be on PATH. It also registers four hooks (SessionStart, PreToolUse, PostToolUse, and Stop) in `~/.claude/settings.json` and `~/.codex/hooks.json`. It's idempotent, so re-run it after pulling kit updates. Codex asks you to trust each new hook the first time it runs. See [Hooks](#hooks). Gemini CLI gets the skills and a `GEMINI.md` pointer, and no hooks.
 
 ## Updates
-Every machine keeps itself current. At session start (Claude or Codex) the SessionStart hook runs `update.sh --auto` in the background, at most once an hour. It fast-forwards the kit checkout from `origin` and re-runs `install.sh` if anything changed, so a merge to `main` reaches every machine on its next session. Skills are symlinks into the checkout, so a pull changes them immediately; open sessions pick up new skill text after a restart.
+Every machine keeps itself current. At session start (Claude or Codex) the SessionStart hook runs `update.sh --auto` in the background, at most once an hour. It fast-forwards the kit checkout from `origin` and re-runs `install.sh` if anything changed or its last run failed, so a merge to `main` reaches every machine on its next session. Skills are symlinks into the checkout, so a pull changes them immediately; open sessions pick up new skill text after a restart.
 
 ```bash
 ./update.sh            # update now
@@ -21,7 +21,7 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
 - New hooks need trusting again in Codex on each machine.
 - Opt out on one machine with `.git/ph-orch-noupdate`; turn off the automatic run with `PH_ORCH_AUTOUPDATE=0`; change the interval with `PH_ORCH_UPDATE_INTERVAL` (seconds). Log: `~/.cache/ph-orch/update.log`.
 
-A repo set up with an older kit is upgraded on the lead's next new session: the SessionStart hook tells the lead to run `orch-init` without asking first. It asks only before changes to files you customised and to the ledger.
+A repo set up with an older kit is upgraded on the lead's next new session: the SessionStart hook tells the lead to run `orch-init` without asking first. It asks only before changes to files you customised and to the ledger. With uncommitted changes in the checkout, it stops and tells you.
 
 ### What's new
 **Kit v13**
@@ -42,7 +42,7 @@ A repo set up with an older kit is upgraded on the lead's next new session: the 
 
 ## Project context profiles
 
-Run `/orch-context` in Claude or `$orch-context` in Codex. On setup or upgrade, `orch-init` offers it if `.ph-orch.json` has no `context` key. It inventories MCP servers, Claude connectors, plugins, and skills, estimates startup cost, and asks which to keep. Commit the approved profile and settings so new worktrees inherit them.
+Run `/orch-context` in Claude or `$orch-context` in Codex. `orch-init` offers it if `.ph-orch.json` has no `context` key, and once more on the upgrade to v13. It inventories MCP servers, Claude connectors, plugins, and skills, estimates startup cost, and asks which to keep. Commit the approved profile and settings so new worktrees inherit them.
 
 In ph-orch repos it recommends turning off the superpowers plugin, whose brainstorming, subagent and review skills overlap `orch-grill`, `delegate_task` and `orch-review`, and the gbrain plugins, which duplicate the `gbrain` MCP server. You choose.
 
@@ -57,7 +57,7 @@ export GBRAIN_SHARED_URL=https://<brain host>:<port>/mcp   # optional; the scrip
 ./share-gbrain.sh user@host      # mints a read+write token, writes ~/.config/ph-orch/gbrain.env there, runs install.sh
 ./share-gbrain.sh --local        # the same for the brain host itself
 ```
-`install.sh` registers the server from that file (`GBRAIN_URL`, `GBRAIN_TOKEN`) and leaves a box without it alone. To move the brain, change the file on each box and re-run `install.sh`: it replaces a `gbrain` entry that differs, a local stdio one included. Tokens are never printed. Revoke a box with `gbrain auth revoke ph-orch-<host>`.
+`install.sh` registers the server from that file (`GBRAIN_URL`, `GBRAIN_TOKEN`) and leaves a box without it alone. To move the brain, change the file on each box and re-run `install.sh`: it replaces a `gbrain` entry that differs, a local stdio one included. The old settings go to a private backup beside the file. If an entry can't be replaced, the old one stays and `install.sh` fails with the reason. This needs Python, 3.11 or later if Codex already has a config. Tokens are never printed. Revoke a box with `gbrain auth revoke ph-orch-<host>`.
 
 Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-specific notes stay small: `CLAUDE.md` covers Claude, `GEMINI.md` points Gemini at the rest, and everything shared lives in `AGENTS.md`.
 
@@ -111,7 +111,7 @@ docs/wip/LEDGER.md         # the WIP ledger (lead is the only writer; Waiting on
 3. `orch-dispatch NNNN` → handoffs are committed and pushed → each task goes to its own worktree and branch `orch/K-…`.
 4. The implementer checks its own diff, pushes and opens a **draft PR**, plus a return handoff with its proof and its `Assumed:` lines. Questions go to the lead's thread without stopping work. What siblings need goes in the item's bulletin (`handoffs/NNNN-notes.md`).
 5. A fresh reviewer audits the diff before reading the implementer's account, and posts a PR comment with a `Verdict:` line, Coverage, and Limitations. Fix rounds happen in the same worktree, and later reviews cover what changed.
-6. The lead merges with `orch-merge`, which also cleans up, closes the ledger row, and writes the outcome and decisions to GBrain.
+6. The lead merges with `orch-merge`, which also cleans up. The lead then writes the outcome and decisions to GBrain and closes the ledger row.
 
 For a consequential fix, name what must not break and show the focused check failing for the expected reason before it passes on the candidate. For an important boundary between tasks, assign one owner for the integrated check. If one unknown could invalidate the plan, test a small slice before wider dispatch. Use the project's existing tools. The fail-then-pass practice draws on [100x's prove-it skill](https://github.com/DeadInternetStudios/100x-engineer-skill/blob/db57003588b2dd3804b77534eeb21252738b9e93/standalone/prove-it/SKILL.md).
 
