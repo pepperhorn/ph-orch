@@ -1,29 +1,45 @@
 #!/usr/bin/env bash
-# Symlink ph-orch skills into Claude Code and Codex (the same files serve both),
-# and register the hooks: SessionStart (orch-init offer / lead status), PreToolUse (lead guard), PostToolUse (lead post-check),
-# and Stop (outstanding lead work). Also installs the TokenEconomizer plugin for both (see below).
-# Refuses to replace a real (non-symlink) directory; pass --backup to move it aside first.
+# Symlink ph-orch skills into Claude Code, Codex and (if ~/.gemini exists) Gemini CLI, and the lead scripts into
+# ~/.local/bin (or PH_ORCH_BIN_DIR). Register the hooks: SessionStart (orch-init offer / lead status), PreToolUse (lead
+# guard), PostToolUse (lead post-check) and Stop (outstanding lead work); Gemini gets no hooks. Connect every harness to
+# the shared GBrain server, and install the TokenEconomizer plugin for Claude and Codex (see below).
+# Refuses to replace a real (non-symlink) file or directory; pass --backup to move it aside first.
 set -euo pipefail
 KIT="$(cd "$(dirname "$0")" && pwd)"
+# While this file is missing or names another commit, update.sh runs this script again. So it goes now, and is written at
+# the end if everything worked. It is per checkout, because two of them can share this home directory.
+# update.sh names it the same way, and that folder holds nothing else. Without a name for this checkout, an older record
+# couldn't be withdrawn if this run failed, so nothing is touched.
+ID="$(cd "$KIT" && pwd -P | sha256sum)" && ID="${ID%% *}" && [[ "$ID" =~ ^[0-9a-f]{64}$ ]] ||
+  { echo "install.sh: sha256sum gave no usable hash of this checkout's path, so nothing was installed or changed. Fix that and run it again" >&2; exit 1; }
+RECORD="$HOME/.config/ph-orch/installed/$ID"; rm -f "$RECORD"
+REV="$(git -C "$KIT" rev-parse HEAD 2>/dev/null)" && [[ "$REV" =~ ^[0-9a-f]{40}$ ]] || REV=""
 BACKUP=0; [ "${1:-}" = "--backup" ] && BACKUP=1
 fail=0
-link() {
-  local src="$KIT/skills/$1" dest="$2/$1"
+# spare <path> → a name for its backup that nothing has yet
+spare() { local base n=1 to; base="$1.bak.$(date +%Y%m%d%H%M%S)"; to="$base"; while [ -e "$to" ] || [ -L "$to" ]; do to="$base.$n"; n=$((n + 1)); done; printf '%s' "$to"; }
+link() { # <path in the kit> <folder>
+  local src="$KIT/$1" dest="$2/${1##*/}"
+  [ -e "$src" ] || { echo "SKIP $dest: $src is missing from this kit checkout" >&2; fail=1; return 0; }
   mkdir -p "$2"
   if [ -e "$dest" ] && [ ! -L "$dest" ]; then
     if [ "$BACKUP" = 1 ]; then
-      mv "$dest" "$dest.bak.$(date +%Y%m%d%H%M%S)"; echo "backed up $dest"
+      mv "$dest" "$(spare "$dest")"; echo "backed up $dest"
     else
-      echo "SKIP $dest: it's a real directory, not a symlink. Re-run with --backup to move it aside." >&2
+      echo "SKIP $dest: it isn't a symlink. Re-run with --backup to move it aside." >&2
       fail=1; return 0
     fi
   fi
   ln -sfn "$src" "$dest"; echo "linked $dest"
 }
 for s in orch-init orch-context orch-dispatch orch-swarm orch-spec orch-grill orch-sweep orch-review orch-deslop orch-fix handoff; do
-  link "$s" "$HOME/.claude/skills"
-  link "$s" "$HOME/.codex/skills"
+  link "skills/$s" "$HOME/.claude/skills"
+  link "skills/$s" "$HOME/.codex/skills"
+  if [ -d "$HOME/.gemini" ]; then link "skills/$s" "$HOME/.gemini/skills"; fi
 done
+BIN="${PH_ORCH_BIN_DIR:-$HOME/.local/bin}"
+for s in orch-ledger orch-merge orch-cleanup; do link "scripts/$s" "$BIN"; done
+case ":$PATH:" in *":$BIN:"*) ;; *) echo "NOTE: $BIN isn't on PATH here. The lead calls orch-ledger, orch-merge and orch-cleanup by name, so add it to your shell profile." >&2 ;; esac
 
 # Register the hooks (idempotent by exact command; appended last so existing Codex hook trust indices don't shift).
 register() {
@@ -45,7 +61,7 @@ register() {
     if [ -f "$dir/skills/orch-init/SKILL.md" ] || { [ ! -e "$dir" ] && grep -qxF "$dir" "$KITS" 2>/dev/null; }; then stale+=("$other"); fi
   done < <(jq -r --arg e "$event" '.hooks[$e][]?.hooks[]?.command // empty' "$file")
   if [ "${#stale[@]}" -gt 0 ]; then
-    cp "$file" "$file.bak.$(date +%Y%m%d%H%M%S)"
+    cp -p "$file" "$(spare "$file")"; cp -p "$file" "$file.tmp"   # the copy keeps the file's mode
     jq --arg e "$event" --arg c "$cmd" --argjson t "$timeout" --argjson codex "$codex" --args '
       def st: . as $x | $ARGS.positional | index($x) != null;
       def trim: if (.hooks[$e] | length) == 0 then .
@@ -68,7 +84,7 @@ register() {
   if jq -e --arg e "$event" --arg c "$cmd" '[.hooks[$e][]? | select((.matcher // "*") | IN("", "*")) | .hooks[]?.command] | index($c)' "$file" >/dev/null; then
     echo "$event hook already in $file"; return 0
   fi
-  cp "$file" "$file.bak.$(date +%Y%m%d%H%M%S)"
+  cp -p "$file" "$(spare "$file")"; cp -p "$file" "$file.tmp"   # the copy keeps the file's mode
   jq --arg e "$event" --arg c "$cmd" --argjson t "$timeout" \
     '.hooks[$e] = ((.hooks[$e] // []) + [{hooks:[{type:"command",command:$c,timeout:$t}]}])' "$file" > "$file.tmp" \
     && mv "$file.tmp" "$file" && echo "registered $event hook in $file"
@@ -136,35 +152,18 @@ install_tokeneconomizer() {
 }
 [ "${PH_ORCH_TOKENECONOMIZER:-1}" = 0 ] || install_tokeneconomizer
 
-# Shared GBrain: connect Claude and Codex to the brain server on the tailnet (see share-gbrain.sh, run on the brain host).
-# Reads GBRAIN_URL and GBRAIN_TOKEN from ~/.config/ph-orch/gbrain.env (mode 600, never committed). No file: nothing to do.
-# To change the URL or token, rewrite the env file, then remove the gbrain MCP entries (`claude mcp remove -s user gbrain`,
-# the [mcp_servers.gbrain] table in ~/.codex/config.toml) and re-run install.sh.
+# Shared GBrain: one client everywhere, the HTTP MCP server named `gbrain`, on the brain host too (share-gbrain.sh writes
+# the env file). ~/.config/ph-orch/gbrain.env holds GBRAIN_URL and GBRAIN_TOKEN (mode 600, never committed). No file:
+# nothing to do. To move a box to another server or token, change that file and re-run this script.
 install_gbrain_client() {
-  local env="${PH_ORCH_GBRAIN_ENV:-$HOME/.config/ph-orch/gbrain.env}" GBRAIN_URL="" GBRAIN_TOKEN=""
-  [ -f "$env" ] || return 0
-  # shellcheck disable=SC1090
-  . "$env"
-  { [ -n "$GBRAIN_URL" ] && [ -n "$GBRAIN_TOKEN" ]; } || { echo "GBrain: $env needs GBRAIN_URL and GBRAIN_TOKEN, skipped" >&2; return 0; }
-  if command -v claude >/dev/null; then
-    if claude mcp get gbrain </dev/null 2>/dev/null | grep -qF "$GBRAIN_URL"; then
-      echo "GBrain already connected for Claude"
-    elif claude mcp add -s user -t http gbrain "$GBRAIN_URL" -H "Authorization: Bearer $GBRAIN_TOKEN" </dev/null >/dev/null; then
-      echo "connected Claude to GBrain at $GBRAIN_URL"
-    else echo "GBrain: claude mcp add failed (an existing 'gbrain' MCP entry? remove it and re-run)" >&2; fi
-  fi
-  if command -v codex >/dev/null || [ -d "$HOME/.codex" ]; then
-    local cfg="$HOME/.codex/config.toml"
-    mkdir -p "$HOME/.codex"; touch "$cfg"
-    if grep -q '^\[mcp_servers\.gbrain\]' "$cfg"; then
-      echo "GBrain already configured for Codex"
-    else
-      cp "$cfg" "$cfg.bak.$(date +%Y%m%d%H%M%S)"
-      printf '\n[mcp_servers.gbrain]\nurl = "%s"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$GBRAIN_URL" "$GBRAIN_TOKEN" >> "$cfg"
-      chmod 600 "$cfg"; echo "connected Codex to GBrain at $GBRAIN_URL"
-    fi
-  fi
+  local env_file="${PH_ORCH_GBRAIN_ENV:-$HOME/.config/ph-orch/gbrain.env}"
+  [ -e "$env_file" ] || [ -L "$env_file" ] || return 0
+  command -v python3 >/dev/null || { echo "GBrain: python3 is needed to connect the harnesses, skipped" >&2; return 1; }
+  python3 -I "$KIT/scripts/gbrain-client.py" "$env_file"
 }
-install_gbrain_client
+install_gbrain_client || fail=1
+
+[ "$fail" = 1 ] || [ ! -e "$KIT/.git" ] || { [ -n "$REV" ] && mkdir -p "${RECORD%/*}" && echo "$REV" > "$RECORD"; } 2>/dev/null ||
+  echo "warning: couldn't record that this commit is installed, so update.sh will run this again" >&2
 
 exit $fail

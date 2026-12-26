@@ -27,7 +27,10 @@ Show exact IDs, harness, current state, approximate cost and recommendation. Est
 
 ## 2. Ask the user to edit the selection
 
-- Keep `t3-code`, GBrain's server and plugin, `orch-*`, `handoff`, and MCP servers declared in the repo's `.mcp.json`.
+- Keep `t3-code`, the `gbrain` MCP server, `orch-*`, `handoff`, and MCP servers declared in the repo's `.mcp.json`.
+- **Recommend turning these plugins off in ph-orch repos, and say why** (the inventory gives a `reason`). The user still chooses:
+  - **superpowers**: its brainstorming, subagent-driven-development and review skills overlap `orch-grill`, `delegate_task` and `orch-review`, so an agent gets two sets of instructions for the same step.
+  - **gbrain plugins** (`gbrain`, `gbrain-coding` and similar): the `gbrain` MCP server that `install.sh` registers is the one client, so tool names match across harnesses, and the plugin's ambient writeback contradicts the lead-only rule (AGENTS.md §8). The profile reaches every machine, so check first that each one has the server: the inventory says `keep` where it is missing here, where a rule denies all its tools, or where the session data you passed shows none of them. To add it, run `share-gbrain.sh` on the brain host.
 - Read AGENTS.md, CLAUDE.md and the stack's manifests or CI config. Preselect tools with a concrete job here, such as database tooling for a schema repo or browser tooling for a frontend. Cite the reason for each keep. Propose off for other controllable user items. Review plugin effects on skills, hooks and MCP together.
 - On a re-run, start from the saved selection and show new items as proposals. Explain any unmanaged overrides you find. Claude skill options are `off`, `name-only` (a good middle ground), `user-invocable-only`, and `on`. Leave built-ins and Codex standalone skills out of the default disable list.
 - Show the proposed items in groups. Ask which to keep or bring back and which Claude skills should be name-only. Skip writes if declined. Keep any probe outputs and profile drafts outside the repo.

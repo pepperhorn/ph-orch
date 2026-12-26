@@ -34,11 +34,14 @@ url = "http://example.invalid/fixture"
 [plugins."extras@test"]
 enabled = true
 
+[plugins."gbrain-coding@test"]
+enabled = true
+
 [[skills.config]]
 name = "user-skill"
 enabled = false
 EOF
-echo 'Keep the Drive connector for this project.' > AGENTS.md
+echo 'Keep the Drive connector for this project. GBrain is lead-only. superpowers is mentioned here too.' > AGENTS.md
 echo '{"kitVersion":"v7","MAIN_BRANCH":"main"}' > .ph-orch.json
 echo '{"mcpServers":{"repo-api":{}}}' > .mcp.json
 cat > .claude/settings.json <<'EOF'
@@ -70,7 +73,7 @@ cp "$HOME/.codex/config.toml" "$T/codex.user.original"
 cp "$HOME/.claude.json" "$T/claude.user.original"
 
 cat > "$T/init.jsonl" <<'EOF'
-{"type":"system","subtype":"init","mcp_servers":[{"name":"claude.ai Drive","source":"claudeai","status":"connected"},{"name":"spare","status":"connected"}],"skills":["notes"],"tools":["mcp__claude_ai_Drive__read_file","mcp__spare__list","Read"],"plugins":[{"source":"extra@test","path":"fixture"}]}
+{"type":"system","subtype":"init","mcp_servers":[{"name":"claude.ai Drive","source":"claudeai","status":"connected"},{"name":"spare","status":"connected"},{"name":"gbrain","status":"connected"}],"skills":["notes"],"tools":["mcp__claude_ai_Drive__read_file","mcp__spare__list","mcp__gbrain__search","Read"],"plugins":[{"source":"extra@test","path":"fixture"},{"source":"superpowers@test","path":"fixture"}]}
 {"type":"result","result":"fixture finished"}
 EOF
 echo '{"id":1,"result":{"data":[{"name":"spare","tools":{"tool_one":{},"tool_two":{}}}]}}' > "$T/codex-status.jsonl"
@@ -83,9 +86,53 @@ jq -e '(.profile == {}) and (.items |
   any(.[]; .id == "claude.ai Drive" and .connector and .tool_count == 1 and .approx_tokens > 4 and .recommendation == "keep") and
   any(.[]; .id == "extra@test" and .kind == "plugins") and
   any(.[]; .id == "spare" and .harness == "codex" and .transport == "stdio" and .tool_count == 2) and
+  any(.[]; .id == "gbrain@test" and (.protected | not) and .recommendation == "off" and (.reason | contains("one client"))) and
+  any(.[]; .id == "superpowers@test" and .recommendation == "off" and (.reason | contains("orch-grill"))) and
+  any(.[]; .id == "gbrain-coding@test" and .harness == "codex" and .recommendation == "keep" and (.reason | contains("install.sh"))) and
   all(.[]; .id != "elsewhere")
 )' "$T/inventory" >/dev/null
 echo "PASS context: inventory, estimates and protected defaults"
+
+# The plugin is only redundant while the gbrain server works in that harness, after every override.
+codex_plugin() { helper inventory "$@" | jq -r '.items[] | select(.id == "gbrain-coding@test" and .harness == "codex").recommendation'; }
+claude_plugin() { helper inventory "$@" | jq -r '.items[] | select(.id == "gbrain@test" and .harness == "claude").recommendation'; }
+expect() { [ "$2" = "$3" ] || { echo "FAIL context: $1: $2, not $3" >&2; exit 1; }; }
+printf '\n[mcp_servers.gbrain]\nurl = "http://example.invalid/brain"\n' >> "$HOME/.codex/config.toml"
+expect "Codex with a server" "$(codex_plugin)" off
+printf '\n[mcp_servers.gbrain]\nenabled = false\n' >> .codex/config.toml
+expect "Codex with the server off in the project" "$(codex_plugin)" keep
+expect "Claude with a server" "$(claude_plugin)" off
+jq --arg r "$PWD" '.projects[$r].disabledMcpServers = ["gbrain"]' "$T/claude.user.original" > "$HOME/.claude.json"
+expect "Claude with the server disabled in the project" "$(claude_plugin)" keep
+cp "$T/claude.user.original" "$HOME/.claude.json"
+jq '.deniedMcpServers += [{"serverName":"gbrain"}]' "$T/claude.original" > .claude/settings.json
+expect "Claude with the server denied" "$(claude_plugin)" keep
+cp "$T/claude.original" .claude/settings.json
+echo '{"type":"system","subtype":"init","mcp_servers":[{"name":"gbrain","status":"failed"}]}' > "$T/failed.jsonl"
+expect "Claude with a server that failed" "$(claude_plugin --claude-init "$T/failed.jsonl")" keep
+# init <tools JSON> [servers JSON]: a session where the server is connected
+ON='[{"name":"gbrain","status":"connected"}]'
+init() { jq -nc --argjson t "$1" --argjson s "${2:-$ON}" '{type:"system",subtype:"init",mcp_servers:$s,tools:$t}' > "$T/run.jsonl"; }
+init '["mcp__gbrain__search"]'; expect "Claude with a tool in the session" "$(claude_plugin --claude-init "$T/run.jsonl")" off
+init '["Read","mcp__gbrain_x__search"]'; expect "Claude with a connected server and none of its tools" "$(claude_plugin --claude-init "$T/run.jsonl")" keep
+init '["Read"]' '[]'; expect "Claude with a session that doesn't have the server" "$(claude_plugin --claude-init "$T/run.jsonl")" keep
+init '["mcp__gbrain__search"]'
+for rule in 'mcp__gbrain__*' mcp__gbrain 'mcp__*' '*'; do
+  jq --arg r "$rule" '.permissions.deny += [$r]' "$T/claude.original" > .claude/settings.json
+  expect "Claude with every tool denied by $rule" "$(claude_plugin) $(claude_plugin --claude-init "$T/run.jsonl")" "keep keep"
+done
+jq '.permissions.deny += ["mcp__gbrain__put_page","mcp__gbrain__put*","mcp__gbrain_x__*","Bash(*)"]' "$T/claude.original" > .claude/settings.json
+expect "Claude with some tools denied" "$(claude_plugin)" off
+helper inventory | jq -e 'all(.items[]; .kind | IN("mcp","plugins","skills"))' >/dev/null
+cp "$T/claude.original" .claude/settings.json; cp "$T/codex.original" .codex/config.toml
+echo '{"result":{"data":[{"name":"gbrain","tools":{"search":{}}}]}}' > "$T/run.jsonl"
+expect "Codex with a tool in its status" "$(codex_plugin --codex-status "$T/run.jsonl")" off
+echo '{"result":{"data":[{"name":"gbrain","tools":{}}]}}' > "$T/run.jsonl"
+expect "Codex with no tools in its status" "$(codex_plugin --codex-status "$T/run.jsonl")" keep
+echo 'enabled_tools = []' >> "$HOME/.codex/config.toml"
+expect "Codex with no tools enabled" "$(codex_plugin)" keep
+cp "$T/codex.user.original" "$HOME/.codex/config.toml"
+echo "PASS context: the gbrain plugin stays while its server is off or unavailable"
 
 cat > "$T/profile.json" <<'EOF'
 {"claude":{"mcp":["manual","claude.ai Drive","claude.ai Gmail","spare"],"plugins":["extra@test","prior@test"],"skills":{"notes":"name-only"}},
@@ -142,10 +189,9 @@ reject() {
 }
 reject '{"claude":{"mcp":["repo-api"]}}' 'protected items'
 reject '{"codex":{"mcp":["gbrain"]}}' 'protected items'
-reject '{"claude":{"plugins":["gbrain@test"]}}' 'protected items'
+reject '{"claude":{"plugins":["gbrain@test"]}}' 'conflicts'   # the project's own settings turn it on
 reject '{"claude":{"skills":{"orch-context":"off"}}}' 'protected items'
-reject '{"claude":{"plugins":["gbrain-coding@gbrain"]}}' 'protected items'
-reject '{"claude":{"mcp":["plugin:gbrain-coding:gbrain"]}}' 'protected items'
+reject '{"claude":{"mcp":["gbrain"]}}' 'protected items'
 reject '{"claude":{"plugins":["tokeneconomizer@tokeneconomizer"]}}' 'protected items'
 reject '{"codex":{"plugins":["tokeneconomizer@tokeneconomizer"]}}' 'protected items'
 reject '{"claude":{"plugins":["gbrain@other"],"mcp":17}}' 'Invalid profile'
@@ -153,6 +199,11 @@ reject '{"claude":{"skills":{"other":"off"}}}' 'already|conflicts'
 reject '{"codex":{"mcp":["not-installed"]}}' 'cannot infer transport'
 reject '{"codex":{"skills":["other"]}}' 'Invalid profile'
 echo "PASS context: invalid, protected and conflicting selections leave settings untouched"
+
+jq '.claude.plugins += ["gbrain-coding@gbrain","superpowers@official"] | .codex.plugins += ["gbrain-coding@test"]' "$T/profile.json" > "$T/overlap.json"
+helper apply "$T/overlap.json" >/dev/null
+jq -e '.enabledPlugins["gbrain-coding@gbrain"] == false and .enabledPlugins["superpowers@official"] == false' .claude/settings.json >/dev/null
+echo "PASS context: the overlapping plugins can be turned off, the gbrain server can't"
 
 echo '{}' > "$T/reset.json"
 helper apply "$T/reset.json"

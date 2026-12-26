@@ -21,7 +21,7 @@ A row needs you when its Waiting on starts with `lead`, or it's empty and the st
 
 **Owed write-backs.** List the rows closed with `GBrain: pending`. If GBrain is reachable, write each one back (`orch-dispatch` G), which logs the slugs and takes it off this list:
 ```bash
-awk '/^## /{on = tolower($2) == "log"} on && /GBrain:/ {sub(/^[-*] /, ""); sub(/,$/, "", $2); if (!seen[$2]++ && /GBrain: *pending/) print $2}' "$LEDGER"
+awk '/^## /{on = tolower($2) == "log"} on && match($0, /GBrain: *[[:alnum:]\/_-]+/) {note = substr($0, RSTART, RLENGTH); sub(/^GBrain: */, "", note); sub(/^[-*] /, ""); sub(/,$/, "", $2); if (!seen[$2]++ && note == "pending") print $2}' "$LEDGER"
 ```
 
 ## 2. Open PRs not in the ledger
