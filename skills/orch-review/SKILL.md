@@ -28,8 +28,10 @@ Read `AGENTS.md`, the spec, the plan task, and the dispatch handoff. **Don't ope
 **Round 1:** review `git diff <REMOTE>/<base>...<sha> -- . ':(exclude)<return handoff path>'`.
 
 **Round 2 and later:** the brief gives the previously reviewed SHA and the unresolved findings. Review `git diff <previous reviewed sha>..<sha>` with the same exclusion, and check every unresolved finding against the code. Earlier rounds already covered the rest. If the brief gives no previous SHA, review the full diff.
-- Widen to the full round 1 diff only when the delta touches a file outside the earlier diff (`git diff --name-only <REMOTE>/<base>...<previous reviewed sha>`) or changes a contract (a signature, schema, env var, or type that other code relies on). Say under Coverage that you widened and why.
-- After a merge from the base branch, the delta also shows the base's own changes. Skip files that aren't in `git diff --name-only <REMOTE>/<base>...<sha>`. They don't widen the review.
+- After a merge from the base branch, the delta also shows the base's own changes. Keep a delta path if it appears in either list below, and skip it only if it's in neither. The earlier list matters because conflict resolution can drop a change the PR made before, and that file then leaves the current diff.
+  - earlier PR diff: `git diff --name-only <REMOTE>/<base>...<previous reviewed sha>`
+  - current PR diff: `git diff --name-only <REMOTE>/<base>...<sha>`
+- Widen to the full round 1 diff only when a kept path is outside the earlier PR diff, or a change in a kept path alters a contract (a signature, schema, env var, or type that other code relies on). Say under Coverage that you widened and why.
 
 Apart from the findings in your brief, don't read the PR's comments or earlier reviews until step 4.
 
@@ -60,7 +62,10 @@ Report regressions the diff causes, including ones caused by **removed** code (a
 
 **Now read the return handoff and the PR description.** Write down your findings from the diff first, so the implementer's account can answer them but not replace them.
 
-**Proof of done** (`light`: judge the recorded evidence and skip the re-runs and the replay)
+**Proof of done**
+
+`light` reviewers assess the recorded evidence for every item below, integrated and must-not-break checks included, and run none of them. Running checks yourself applies to `standard` and `high` only.
+
 - Check the return handoff's evidence against each acceptance criterion and run the handoff's candidate **Verify with** commands yourself. Report what you verified independently and what is still unverified. Accept equivalent evidence from older handoffs or adopted PRs rather than requiring the new format.
 - For a named must-not-break check, rerun the passing check on the reviewed SHA. Inspect the failing assertion and its base SHA or fixture to see whether the same check detected the named failure. Don't modify the reviewed checkout to reproduce it.
 - For an integrated check due on this PR, verify the agreed failure or recovery across the boundary. If a model check was used, say what it exercised and whether it was exhaustive within the model, bounded, or sampled.
