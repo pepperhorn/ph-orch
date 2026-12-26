@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
-# Self-contained tests for the lead scripts (orch-ledger, orch-merge). Usage: bash tests/scripts-test.sh
+# Self-contained tests for the lead scripts (orch-ledger, orch-merge). Usage: bash tests/scripts-test.sh [part]
+# Without a part, all parts run at the same time, each with its own fixtures.
 # Local fixture repos, a fake gh on PATH and a fake Mybuddy under a fake HOME: nothing reaches the network.
 set -u
 KIT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+PARTS="ledger archive cleanup outcomes verify races report"; PART="${1:-}"
+if [ -z "$PART" ]; then
+  for p in $PARTS; do bash "$0" "$p" > "$T/$p.log" 2>&1 & done; wait
+  for p in $PARTS; do cat "$T/$p.log"; done | grep -v '^TOTAL '
+  for p in $PARTS; do tail -n 1 "$T/$p.log" | grep '^TOTAL ' || echo "TOTAL 0 1 (part $p stopped early)"; done |
+    awk '{ p += $2; f += $3; if (NF > 3) print } END { print "---"; print p " passed, " f " failed"; exit f > 0 }'
+  exit
+fi
+part() { [ "$PART" = "$1" ]; }
 pass=0; fail=0
 ok()  { pass=$((pass + 1)); echo "PASS $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL $1"; [ -n "${2:-}" ] && printf '     got: %s\n' "$2"; }
@@ -17,7 +27,7 @@ TODAY="$(date +%F)"; ago() { date -d "$1 days ago" +%F; }
 
 # run <script> <args…> → O (stdout), RC
 run() { local s="$1"; shift; O="$("$KIT/scripts/$s" "$@" 2>"$T/stderr")"; RC=$?; }
-is() { [ "$RC" = "$1" ] && jq -e "$2" >/dev/null 2>&1 <<< "$O"; }   # is <exit code> <jq test on the JSON>
+is() { [ "$RC" = "$1" ] && jq -es "length == 1 and (.[0] | $2)" >/dev/null 2>&1 <<< "$O"; }   # is <exit code> <jq test on the one JSON object>
 
 # --- orch-ledger ------------------------------------------------------------------
 R="$T/repo"
@@ -79,6 +89,9 @@ refused() { # <name> <args…>: exit 2, nothing changed
   if is 2 '.outcome == "refused"' && [ "$(commits)" = "$n" ] && [ -z "$(git status --porcelain)" ]; then ok "$name"; else bad "$name" "rc=$RC $O"; fi
 }
 
+unchanged() { is 1 '.outcome == "error"' && [ "$(git rev-parse HEAD)" = "$at" ] && [ -z "$(git status --porcelain)" ]; }   # an error that left HEAD at $at
+
+if part ledger; then
 for shape in "" autonomy; do
   ledger_repo "$shape"; tag="ledger${shape:+ (Autonomy column)}"; g="${shape:+ gated |}"
   run orch-ledger set 0001 --status in-review --waiting "lead: review" --pr https://x/pull/1 --log "PR up"
@@ -107,7 +120,22 @@ refused "ledger: closed with empty --gbrain refused" set 0003 --status closed --
 ledger_repo
 refused "ledger: --autonomy without the column refused" set 0001 --autonomy item
 refused "ledger: status change that leaves Waiting on empty refused" set 0002 --status dispatched
-run orch-ledger set 0404 --log x; check "ledger: unknown key is an error" "$RC $O" is 1 '.error | test("no row 0404")'
+refused "ledger: unknown key refused" set 0404 --log x
+sed -i 's/^| 0002 |/| 0001 |/' "$L"; git commit -qam dup; git push -q
+refused "ledger: a key on two Active rows refused" set 0001 --autonomy e2e
+refused "ledger: a key on two rows can't be closed either" set 0001 --status closed --gbrain none
+ledger_repo; sed -i 's/^| 0000 |/| 0001 |/' "$L"; git commit -qam dup; git push -q
+refused "ledger: a key in both Active and Done refused" set 0001 --waiting ci
+
+ledger_repo; sed -i '/^## Done/,/^## Sugg/s/^| K |/| ID |/' "$L"; git commit -qam id; git push -q
+run orch-ledger set 0003 --status closed --gbrain none --log ok
+check "ledger: K closes into a Done table headed ID" "$RC $O $(row 0003)" [ "$(row 0003)" = "| 0003 | third | #7 | $TODAY | ok |" ]
+ledger_repo; sed -i '/^## Done/,/^## Sugg/s/| Notes |/| Outcome |/' "$L"; git commit -qam col; git push -q
+refused "ledger: a Done column nothing maps to is refused" set 0003 --status closed --gbrain none
+ledger_repo; sed -i "s/^$(ago 5) 0000/$(ago 3) 0003 ready→merged — PR\n&/" "$L"; git commit -qam merged; git push -q
+run orch-ledger set 0003 --status closed --gbrain none --log ok
+check "ledger: a late close keeps the logged merge date" "$(row 0003)" [ "$(row 0003)" = "| 0003 | third | #7 | $(ago 3) | ok |" ]
+ledger_repo
 
 echo '- staged' > docs/other.md; git add docs/other.md
 run orch-ledger set 0003 --status closed --gbrain "decisions/x, gotchas/y" --log "Shipped."
@@ -124,15 +152,49 @@ refused "ledger: status change on a Done row refused" set 0003 --status ready --
 git clone -q "$T/origin.git" "$T/other"; echo n > "$T/other/new.txt"; git -C "$T/other" add -A; git -C "$T/other" commit -qm other; git -C "$T/other" push -q
 run orch-ledger set 0001 --waiting ci
 check "ledger: fast-forwards onto a moved remote" "$RC $O" [ "$RC$(git rev-parse HEAD)" = "0$(git ls-remote origin refs/heads/main | cut -f1)" ]
-cp "$L" "$T/before"; printf '#!/bin/sh\nexit 1\n' > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit
-run orch-ledger set 0001 --waiting "review r1"
-check "ledger: failed commit restores the file" "$RC $O" cmp -s "$L" "$T/before"
-check "ledger: failed commit is an error" "$RC $O" is 1 '.outcome == "error"'
-rm .git/hooks/pre-commit
-printf '#!/bin/sh\nexit 1\n' > "$T/origin.git/hooks/pre-receive"; chmod +x "$T/origin.git/hooks/pre-receive"
-run orch-ledger set 0001 --waiting "review r1"
-check "ledger: rejected push says the commit is local" "$RC $O" is 1 ".error | test(\"committed $(git rev-parse HEAD) but the push failed\")"
-rm "$T/origin.git/hooks/pre-receive"; git push -q origin main
+
+# A push that fails, loudly or not, changes nothing, so the next run can't publish a leftover commit.
+hook="$T/origin.git/hooks/pre-receive"; at="$(git rev-parse HEAD)"
+printf '#!/bin/sh\necho no; exit 1\n' > "$hook"; chmod +x "$hook"
+run orch-ledger set 0001 --waiting "review r1"; check "ledger: rejected push changes nothing" "$RC $O" unchanged
+rm "$hook"; printf '#!/bin/sh\nexit 1\n' > .git/hooks/pre-push; chmod +x .git/hooks/pre-push
+run orch-ledger set 0001 --waiting "review r1"; check "ledger: silently failing push is an error" "$RC $O" unchanged
+rm .git/hooks/pre-push; run orch-ledger set 0001 --waiting ci --log again
+check "ledger: the retry pushes one commit" "$(git log --oneline "$at..origin/main")" [ "$RC $(git rev-list --count "$at..origin/main")" = "0 1" ]
+
+# Local commits never ride along, whatever hides them from the hooks.
+diverged() { # <name>
+  local o; o="$(git ls-remote origin refs/heads/main)"; run orch-ledger set 0001 --waiting ci
+  if is 2 '.outcome == "refused" and (.error | test("app.js"))' && [ "$(git ls-remote origin refs/heads/main)" = "$o" ]; then ok "$1"; else bad "$1" "$RC $O"; fi
+}
+ledger_repo; echo y > src/app.js; git commit -qam code; git update-ref -d refs/remotes/origin/main
+diverged "ledger: code commit with no tracking ref refused"
+ledger_repo; git switch -qc side; echo d > docs/d.md; git add -A; git commit -qm d; git switch -q main
+git merge -q --no-ff --no-commit side 2>/dev/null; echo y > src/app.js; git add -A; git commit -qm merge; diverged "ledger: code changed only in a merge commit refused"
+ledger_repo; echo d > docs/d.md; git add -A; git commit -qm docs; n="$(commits)"; run orch-ledger set 0001 --waiting ci
+check "ledger: unpushed docs commits refused" "$RC $O" [ "$RC $(commits)" = "2 $n" ]
+
+# Uncommitted edits to the ledger are neither published nor lost.
+ledger_repo; echo hand >> "$L"; run orch-ledger set 0001 --waiting ci
+check "ledger: dirty ledger refused and kept" "$RC $O" [ "$RC $(tail -1 "$L") $(commits)" = "2 hand 1" ]
+git add "$L"; git show HEAD:"$L" > "$L"; run orch-ledger set 0001 --waiting ci
+check "ledger: staged-only ledger content refused and kept" "$RC $O" [ "$RC $(git show :"$L" | tail -1)" = "2 hand" ]
+
+# Two writers at once: both updates land.
+ledger_repo; cat > .git/hooks/pre-push <<EOH
+#!/bin/sh
+touch "$T/pushing"; sleep 1
+EOH
+chmod +x .git/hooks/pre-push
+"$KIT/scripts/orch-ledger" set 0001 --waiting ci --log one >"$T/o1" 2>/dev/null & p1=$!
+for _ in $(seq 100); do [ -e "$T/pushing" ] && break; sleep 0.05; done
+"$KIT/scripts/orch-ledger" set 0003 --waiting "review r1" --log two >"$T/o2" 2>/dev/null; r2=$?; wait "$p1"; r1=$?
+check "ledger: concurrent writers both land" "$r1 $r2 $(cat "$T/o1" "$T/o2")" \
+  [ "$r1$r2 $(git show origin/main:"$L" | grep -cE '^\| 0001 .*\| ci \||^\| 0003 .*\| review r1 \|| — (one|two)$') $(commits)" = "00 4 3" ]
+exec 8> .git/ph-orch-ledger.lock; flock 8; export PH_ORCH_LOCK_WAIT=0
+run orch-ledger archive; check "ledger: archive waits on the same lock" "$RC $O" is 2 '.error | test("lock")'
+exec 8>&-; unset PH_ORCH_LOCK_WAIT; ledger_repo
+
 git worktree add -q "$T/lwt" -b orch/x; cd "$T/lwt" || exit 1
 run orch-ledger set 0001 --waiting ci; check "ledger: refused in a linked worktree" "$RC $O" is 2 .error
 cd "$R" || exit 1
@@ -152,7 +214,9 @@ run orch-ledger set 0001 --waiting "human: y"
 check "buddy: failure is reported, update succeeds" "$RC $O" is 0 '.notify == "failed" and (.warning | test("no network"))'
 check "buddy: failure still pushes one commit" "$(commits)" [ "$(commits)" = $((n + 1)) ]
 
-# archive
+fi
+
+if part archive; then
 . "$KIT/hooks/lib.sh"
 ledger_repo; ph_main_checkout; view() { ph_ledger_table | grep -a $'\x1factive\x1f' | cut -d $'\x1f' -f2-; ph_ledger_needs_lead; }
 active="$(view)"; sugg="$(sed -n '/^## Suggestions/,/^## Log/p' "$L")"
@@ -174,27 +238,49 @@ $(ago 45) 0011 merged→closed — done. GBrain: a/b
 check "archive: one pushed commit, tree clean" "$(git status --porcelain)" [ "$(commits)$(git status --porcelain)" = 2 ]
 run orch-ledger archive; check "archive: nothing left to move, no commit" "$RC $O" is 0 '.commit == null and .doneRows == 0'
 run orch-ledger set 0014 --gbrain a/late; run orch-ledger archive
-check "archive: a written-back close moves next time, above older entries" "$O $(cat "$A")" \
-  [ "$(jq -c '[.doneRows,.logLines]' <<< "$O") $(grep -c '^| 00' "$A") $(grep -A2 '^| K' "$A" | tail -1 | cut -c1-6)" = "[1,1] 3 | 0014" ]
+check "archive: a written-back close moves next time" "$O $(cat "$A")" [ "$(jq -c '[.doneRows,.logLines]' <<< "$O")" = "[1,1]" ]
+check "archive: rows stay newest first across runs" "$(cat "$A")" [ "$(grep -o '^| 00[0-9]*' "$A" | tr -d '| \n')" = 001100120014 ]
+check "archive: log stays newest first across runs, continuation attached" "$(cat "$A")" \
+  [ "$(sed -n '/^## Log/,$p' "$A" | sed 1d | cut -c1-15)" = "$(ago 45) 0011
+  continued
+2020-03-01 0012
+2020-02-01 0014
+2020-02-01 0014" ]
+
+# archive failures: all or nothing
+ledger_repo; run orch-ledger set 0014 --gbrain x; cp "$L" "$A"; sed -i '/^## Active/,/^## Done/{/^|/d}; /^| 00/d; /^20/d' "$A"; git add -A; git commit -qm arch; git push -q; chmod 444 "$A"
+run orch-ledger archive
+check "archive: a read-only archive still gets what the ledger loses" "$RC $O" [ "$RC $(git show origin/main:"$A" | grep -c '^| 00') $(git show origin/main:"$L" | grep -c '^| 001[124]')" = "0 3 0" ]
+ledger_repo; at="$(git rev-parse HEAD)"; mkdir -p "$T/cut"; printf '#!/bin/sh\nexit 1\n' > "$T/cut/sort"; chmod +x "$T/cut/sort"
+PATH="$T/cut:$PATH" run orch-ledger archive; check "archive: a failing step changes nothing" "$RC $O" unchanged
+sed -i 's/| Notes |/| Outcome |/' "$L"; git show HEAD:"$L" > "$A"; git commit -qam x; git add -A; git commit -qm arch; git push -q; n="$(commits)"
+run orch-ledger archive; check "archive: differing Done columns refused" "$RC $O" [ "$RC $(commits)" = "2 $n" ]
+
+fi
 
 # --- orch-merge -------------------------------------------------------------------
 # Fake gh: PR 1 from $FAKE/branch into $FAKE/base on the local origin. Merging squashes there, as GitHub would.
+# $FAKE/on-checks and $FAKE/on-merge run just before those calls answer, to move things under the script.
 cat > "$T/bin/gh" <<'EOG'
 #!/usr/bin/env bash
 echo "$*" >> "$FAKE/calls"
-O="$FAKE/../origin.git"; b="$(cat "$FAKE/branch")"; base="$(cat "$FAKE/base")"
+O="$FAKE/../origin.git"
+case "$1 $2" in
+  "pr checks") [ -x "$FAKE/on-checks" ] && "$FAKE/on-checks" >/dev/null 2>&1 ;;
+  "pr merge") [ -x "$FAKE/on-merge" ] && "$FAKE/on-merge" >/dev/null 2>&1 ;;
+esac
+b="$(cat "$FAKE/branch")"; base="$(cat "$FAKE/base")"
 head="$(cat "$FAKE/merged-head" 2>/dev/null || git -C "$O" rev-parse "refs/heads/$b")"
 case "$1 $2" in
   "pr view")
     [ -e "$FAKE/merged" ] && st=MERGED || st=OPEN
     jq -n --arg h "$head" --arg b "$b" --arg base "$base" --arg st "$st" --arg m "$(cat "$FAKE/merged" 2>/dev/null)" \
       --argjson over "$(cat "$FAKE/over" 2>/dev/null || echo '{}')" \
-      '{url:"https://x/pull/1",state:$st,isDraft:false,isCrossRepository:false,headRefName:$b,headRefOid:$h,baseRefName:$base,mergeStateStatus:"CLEAN",mergeCommit:(if $m == "" then null else {oid:$m} end)} + $over' ;;
+      '{number:1,url:"https://x/pull/1",state:$st,isDraft:false,isCrossRepository:false,headRefName:$b,headRefOid:$h,baseRefName:$base,mergeable:"MERGEABLE",mergeStateStatus:"CLEAN",mergeCommit:(if $m == "" then null else {oid:$m} end)} + $over' ;;
   "pr checks")
     [ -s "$FAKE/checks" ] || { echo "no checks reported on the '$b' branch" >&2; exit 1; }
-    cat "$FAKE/checks"; grep -q '"pass"' "$FAKE/checks" ;;
+    cat "$FAKE/checks"; ! grep -qE '"(fail|pending)"' "$FAKE/checks" ;;
   "pr merge")
-    [ -x "$FAKE/on-merge" ] && "$FAKE/on-merge"
     [ "$(git -C "$O" rev-parse "refs/heads/$b")" = "${@: -1}" ] || { echo "head mismatch" >&2; exit 1; }
     rm -rf "$FAKE/clone"; git clone -q -b "$base" "$O" "$FAKE/clone" && cd "$FAKE/clone" && git merge -q --squash "origin/$b" >/dev/null || exit 1
     git commit -qm "squash $b"; git push -q origin "$base"; git rev-parse HEAD > "$FAKE/merged"; echo "$head" > "$FAKE/merged-head" ;;
@@ -202,39 +288,52 @@ case "$1 $2" in
 esac
 EOG
 chmod +x "$T/bin/gh"
+# A git that first runs $FAKE/on-git with the same arguments, for changes between two of the script's own git calls.
+REALGIT="$(command -v git)"; mkdir -p "$T/gitbin"; export REALGIT
+printf '#!/bin/sh\n[ ! -x "$FAKE/on-git" ] || PATH="${PATH#*:}" "$FAKE/on-git" "$@" >/dev/null 2>&1\nexec "$REALGIT" "$@"\n' > "$T/gitbin/git"; chmod +x "$T/gitbin/git"
+hook() { printf '#!/bin/bash\n%s\n' "$2" > "$FAKE/$1"; chmod +x "$FAKE/$1"; }   # hook <on-…> <script>
+
 PASS_CI='[{"name":"test","bucket":"pass","link":"https://ci/1","workflow":"CI"}]'
+SKIPPED='{"name":"e2e","bucket":"skipping","link":"","workflow":"CI"}'
 BR=orch/0001-x
-merge_repo() { # fresh origin + lead checkout with a PR branch in worktree $T/w1; SHA = its pushed head
+merge_repo() { # [pr branch]: fresh origin + lead checkout with a PR branch in worktree $T/w1; SHA = its pushed head
+  BR="${1:-orch/0001-x}"
   cd "$T" || exit 1; rm -rf "$R" "$T/origin.git" "$FAKE" "$T"/w[0-9]; mkdir -p "$R/docs" "$R/.github/workflows" "$FAKE"
   git init -q --bare -b main "$T/origin.git"; git init -q -b main "$R"; cd "$R" || exit 1; git remote add origin "$T/origin.git"
-  jq -n --arg v "echo verify >> '$FAKE/verified'; cat a b; ! grep -q BROKEN a b" '{MAIN_BRANCH:"main",VERIFY_CMD:$v,WORKTREE_SETUP:"none needed (plain files)"}' > .ph-orch.json
-  echo 'on: pull_request' > .github/workflows/ci.yml; echo a > a; echo b > b
+  jq -n --arg v "echo verify >> '$FAKE/verified'; cat a b; ! grep -q BROKEN a b" '{MAIN_BRANCH:"main",VERIFY_CMD:$v,WORKTREE_SETUP:""}' > .ph-orch.json
+  echo 'on: pull_request' > .github/workflows/ci.yml; echo a > a; echo b > b; echo '*.ignored' > .gitignore
   git add -A; git commit -qm init; git push -qu origin main
-  git worktree add -q "$T/w1" -b "$BR"; echo feature > "$T/w1/a"; git -C "$T/w1" commit -qam feature; git -C "$T/w1" push -qu origin "$BR"
+  git worktree add -q "$T/w1" -b t3/start; git -C "$T/w1" switch -qc "$BR"
+  echo feature > "$T/w1/a"; git -C "$T/w1" commit -qam feature; git -C "$T/w1" push -qu origin "$BR"
   SHA="$(git -C "$T/w1" rev-parse HEAD)"
   echo "$BR" > "$FAKE/branch"; echo main > "$FAKE/base"; echo "$PASS_CI" > "$FAKE/checks"
 }
 main_moves() { echo "$2" > "$1"; git commit -qam "main: $1"; git push -q origin main; }
+policy() { jq "$@" .ph-orch.json > .p && mv .p .ph-orch.json; git commit -qam policy; git push -q origin main; }   # change .ph-orch.json on main
 no_scratch() { [ "$(git worktree list | grep -c "$TMPDIR")" = 0 ] && [ -z "$(ls -A "$TMPDIR")" ]; }
 merged_calls() { grep -c '^pr merge' "$FAKE/calls"; }
+verifies() { cat "$FAKE/verified" 2>/dev/null | wc -l; }
 outcome() { # <name> <exit> <outcome> <jq test on evidence>: also no merge, no scratch worktree, task worktree kept
   if is "$2" ".outcome == \"$3\" and (.evidence | $4) and .removed == []" && [ "$(merged_calls)" = 0 ] && no_scratch && [ -d "$T/w1" ]; then ok "$1"
   else bad "$1" "rc=$RC $O $(cat "$T/stderr")"; fi
 }
+merge() { run orch-merge 1 --sha "$SHA" "$@"; }
 
-merge_repo; run orch-merge 1 --sha "$SHA"
+if part cleanup; then
+merge_repo; merge
 check "merge: merged" "$RC $O $(cat "$T/stderr")" is 0 '.outcome == "merged" and .pr == "https://x/pull/1" and .kept == []'
 check "merge: pinned to the reviewed SHA, squash" "$(cat "$FAKE/calls")" grep -qx "pr merge 1 --squash --match-head-commit $SHA" "$FAKE/calls"
 check "merge: gh only views, reads checks and merges" "$(cat "$FAKE/calls")" [ -z "$(grep -vE '^pr (view|checks|merge) ' "$FAKE/calls")" ]
-check "merge: main fast-forwarded and verified once" "$(git log --oneline)" [ "$(cat a) $(git rev-parse HEAD) $(wc -l < "$FAKE/verified")" = "feature $(cat "$FAKE/merged") 1" ]
-check "merge: worktree, local and remote branch removed" "$O" [ "$(jq -r '.removed[]' <<< "$O") $(ls -d "$T/w1" 2>&1 | grep -c 'No such') [$(git branch --list 'orch/*')$(git ls-remote origin 'refs/heads/orch/*')]" = "$T/w1 1 []" ]
+check "merge: main fast-forwarded; candidate and main each verified" "$(git log --oneline)" [ "$(cat a) $(git rev-parse HEAD) $(verifies)" = "feature $(cat "$FAKE/merged") 2" ]
+check "merge: worktree and every task branch removed, t3/ included" "$O" [ "$(jq -r '.removed[]' <<< "$O") $(ls -d "$T/w1" 2>&1 | grep -c 'No such') [$(git branch --list 'orch/*' 't3/*')$(git ls-remote origin 'refs/heads/orch/*')]" = "$T/w1 1 []" ]
 check "merge: no scratch left" "$(git worktree list)" no_scratch
-run orch-merge 1 --sha "$SHA"; check "merge: rerun on a merged PR is harmless" "$RC $O" is 0 '.outcome == "merged"'
+merge; check "merge: rerun on a merged PR is harmless" "$RC $O" is 0 '.outcome == "merged"'
 check "merge: rerun doesn't merge again" "" [ "$(merged_calls)" = 1 ]
 
+# --- cleanup
 merge_repo; git worktree add -q "$T/w2" -b "$BR-r2" "$SHA"; echo later > "$T/w2/a"; git -C "$T/w2" commit -qam later
 git worktree add -q "$T/w3" -b "$BR-r3" main; git worktree add -q "$T/w4" -b "$BR-extra" main; git branch "$BR-r4" main; git branch "$BR-r5" "$BR-r2"
-run orch-merge 1 --sha "$SHA"
+merge
 # must-not-break: a worktree with commits beyond the reviewed SHA survives
 check "cleanup: worktree with later commits is kept" "$O" [ "$(cat "$T/w2/a" 2>/dev/null)" = later ]
 check "cleanup: its branch is kept" "$(git branch)" git show-ref -q --verify "refs/heads/$BR-r2"
@@ -242,73 +341,157 @@ check "cleanup: both kept refs reported with a reason" "$O" is 0 "[.kept[] | sel
 check "cleanup: contained replacements removed, other branches left" "$O $(git branch)" \
   [ "$(jq -c '.removed' <<< "$O") $(git for-each-ref --format='%(refname:lstrip=3)' refs/heads/orch | tr '\n' ' ')" = "[\"$T/w1\",\"$T/w3\"] 0001-x-extra 0001-x-r2 0001-x-r5 " ]
 
-merge_repo; echo wip > "$T/w1/b"; run orch-merge 1 --sha "$SHA"
-check "cleanup: uncommitted edits keep the worktree" "$O" is 0 ".kept == [{path:\"$T/w1\",reason:\"has uncommitted changes to tracked files\"}]"
-merge_repo; echo junk > "$T/w1/build.log"; run orch-merge 1 --sha "$SHA"; check "cleanup: untracked leftovers don't keep it" "$O" [ ! -e "$T/w1" ]
-merge_repo
-cat > .git/hooks/post-merge <<EOH
+kept() { # <name> <reason regex>: merged, $T/w1 kept with that reason, its git locks released
+  if is 0 ".removed == [] and (.kept[0] | .path == \"$T/w1\" and (.reason | test(\"$2\")))" && [ -z "$(find .git/worktrees -name '*.lock' -newer "$FAKE/branch")" ]; then ok "$1"; else bad "$1" "$RC $O"; fi
+}
+merge_repo; echo wip > "$T/w1/b"; merge; kept "cleanup: uncommitted edits keep the worktree" "uncommitted"
+merge_repo; echo only-copy > "$T/w1/new-source.py"; merge; kept "cleanup: an untracked file keeps the worktree" "new-source.py"
+check "cleanup: and the file is intact" "" [ "$(cat "$T/w1/new-source.py" 2>/dev/null)" = only-copy ]
+merge_repo; echo x > "$T/w1/new"; git config status.showUntrackedFiles no; merge; kept "cleanup: untracked files count even if git config hides them" "new"
+merge_repo; echo x > "$T/w1/b"; git -C "$T/w1" update-index --assume-unchanged b; merge; kept "cleanup: assume-unchanged edits keep the worktree" "hidden from git status"
+merge_repo; echo x > "$T/w1/build.ignored"; merge; check "cleanup: ignored files don't keep it" "$O" [ ! -e "$T/w1" ]
+merge_repo; : > .git/worktrees/w1/index.lock; touch -d yesterday .git/worktrees/w1/index.lock; merge; kept "cleanup: a worktree git is busy in is kept" "in use"
+check "cleanup: and its lock is left alone" "" [ -e .git/worktrees/w1/index.lock ]
+merge_repo; mv "$T/w1" "$T/w5"; merge; kept "cleanup: a worktree that can't be inspected is kept" "inspected"
+# races: an edit just before git removes the folder; a switch to another task after the listing; a ref that moves
+merge_repo; hook on-git "case \"\$*\" in *'worktree remove $T/w1'*|*'worktree remove --force $T/w1'*) echo late > $T/w1/late.py ;; esac"
+PATH="$T/gitbin:$PATH" merge; kept "cleanup: a file written just before removal is kept" "untracked"
+merge_repo; git branch orch/0002-y main; hook on-git "case \"\$*\" in *'worktree list --porcelain'*) git -C $T/w1 switch -q orch/0002-y ;; esac"
+# the listing answers first, then the switch happens
+printf '#!/bin/sh\ncase "$*" in "worktree list --porcelain") "$REALGIT" "$@"; "$FAKE/on-git" "$@"; exit ;; esac\nexec "$REALGIT" "$@"\n' > "$T/gitbin/git-late"; chmod +x "$T/gitbin/git-late"
+mkdir -p "$T/latebin"; ln -sf "$T/gitbin/git-late" "$T/latebin/git"
+sed -i 's/git -C/$REALGIT -C/' "$FAKE/on-git"; PATH="$T/latebin:$PATH" merge; check "cleanup: a worktree that switched to another task is kept" "$O" [ -d "$T/w1" ]
+merge_repo; hook on-git "case \"\$*\" in *' status --porcelain'*) \$REALGIT -C $T/w1 switch -q -c orch/0002-z && touch $FAKE/switched ;; esac"
+PATH="$T/gitbin:$PATH" merge; check "cleanup: nothing can switch branch while the worktree is inspected" "$O" [ ! -e "$FAKE/switched" ]
+merge_repo; git branch "$BR-r3" main; new="$(git commit-tree -p "$SHA" -m newer "$SHA^{tree}")"
+hook on-git "case \"\$*\" in 'update-ref -d refs/heads/$BR-r3'*|'branch -D $BR-r3') \$REALGIT update-ref refs/heads/$BR-r3 $new ;; esac"
+PATH="$T/gitbin:$PATH" merge; check "cleanup: a branch that moves before deletion is kept" "$O" [ "$(git rev-parse -q --verify "refs/heads/$BR-r3")" = "$new" ]
+# the t3/ branch the worktree started on
+merge_repo; git update-ref refs/heads/t3/start "$(git commit-tree -p "$SHA" -m own "$SHA^{tree}")"; merge
+check "cleanup: a t3/ branch with its own commits is kept" "$O" is 0 '.kept | map(.path) == ["refs/heads/t3/start"]'
+merge_repo; git worktree add -q "$T/w2" t3/start; git branch t3/other main; merge
+check "cleanup: a t3/ branch in use elsewhere, or unrelated, is kept" "$O" is 0 '.kept[0].reason == "in use in a worktree"'
+check "cleanup: both t3/ branches still exist" "" [ "$(git branch --list 't3/*' | wc -l)" = 2 ]
+merge_repo; cat > .git/hooks/post-merge <<EOH
 #!/bin/sh
 cd "$T/w1" && echo late > b && git commit -qam late && git push -q origin $BR
 EOH
-chmod +x .git/hooks/post-merge; run orch-merge 1 --sha "$SHA"
+chmod +x .git/hooks/post-merge; merge
 check "cleanup: a remote branch pushed to after the merge is kept" "$O" is 0 "[.kept[].path] == [\"$T/w1\",\"origin/$BR\"]"
 check "cleanup: and still exists" "" [ -n "$(git ls-remote origin "refs/heads/$BR")" ]
-merge_repo; echo '{"isCrossRepository":true}' > "$FAKE/over"; run orch-merge 1 --sha "$SHA"
+merge_repo; echo '{"isCrossRepository":true}' > "$FAKE/over"; merge
 check "cleanup: a fork's PR cleans nothing" "$O" is 0 '.removed == [] and (.kept | length == 1)'
 
-merge_repo; echo more > "$T/w1/a"; git -C "$T/w1" commit -qam more; git -C "$T/w1" push -q; run orch-merge 1 --sha "$SHA"
+fi
+
+if part outcomes; then
+merge_repo; echo more > "$T/w1/a"; git -C "$T/w1" commit -qam more; git -C "$T/w1" push -q; merge
 outcome "outcome: head-moved" 2 head-moved ".head == \"$(git -C "$T/w1" rev-parse HEAD)\""
-merge_repo; main_moves a clash; run orch-merge 1 --sha "$SHA"; outcome "outcome: conflict" 2 conflict '.conflicts == ["a"]'
-merge_repo; echo '[{"name":"t","bucket":"pending","link":"l","workflow":"CI"}]' > "$FAKE/checks"; run orch-merge 1 --sha "$SHA"
+merge_repo; main_moves a clash; merge; outcome "outcome: conflict" 2 conflict '.conflicts == ["a"]'
+merge_repo; echo '{"mergeable":"CONFLICTING"}' > "$FAKE/over"; merge; outcome "outcome: conflict when only GitHub sees one" 2 conflict '.reason'
+merge_repo; echo '[{"name":"t","bucket":"pending","link":"l","workflow":"CI"}]' > "$FAKE/checks"; merge
 outcome "outcome: checks-pending" 2 checks-pending '.pending[0].name == "t"'
 echo '[{"name":"t","bucket":"fail","link":"https://ci/9","workflow":"CI"},{"name":"u","bucket":"pending","link":"","workflow":"CI"}]' > "$FAKE/checks"
-run orch-merge 1 --sha "$SHA"; outcome "outcome: checks-failed, with names and links" 2 checks-failed '.failed == [{name:"t",workflow:"CI",link:"https://ci/9"}]'
-: > "$FAKE/checks"; run orch-merge 1 --sha "$SHA"; outcome "outcome: checks-missing, none reported" 2 checks-missing .reason
-echo '[{"name":"t","bucket":"skipping","link":"","workflow":"CI"}]' > "$FAKE/checks"; run orch-merge 1 --sha "$SHA"
-outcome "outcome: checks-missing, all skipped" 2 checks-missing '.skipped[0].name == "t"'
-echo "$PASS_CI" > "$FAKE/checks"; echo '{"isDraft":true}' > "$FAKE/over"; run orch-merge 1 --sha "$SHA"; outcome "outcome: checks-missing for a draft" 2 checks-missing '.reason | test("draft")'
-echo '{"mergeStateStatus":"BLOCKED"}' > "$FAKE/over"; run orch-merge 1 --sha "$SHA"; outcome "outcome: checks-missing when GitHub blocks" 2 checks-missing '.reason | test("blocks")'
-merge_repo; main_moves b BROKEN; run orch-merge 1 --sha "$SHA"
+merge; outcome "outcome: checks-failed, with names and links" 2 checks-failed '.failed == [{name:"t",workflow:"CI",link:"https://ci/9"}]'
+: > "$FAKE/checks"; merge; outcome "outcome: checks-missing, none reported" 2 checks-missing '.missing | length == 1'
+echo "[$SKIPPED]" > "$FAKE/checks"; merge; outcome "outcome: checks-missing, all skipped" 2 checks-missing '.skipped[0].name == "e2e"'
+jq -c ". + [$SKIPPED]" <<< "$PASS_CI" > "$FAKE/checks"; merge; outcome "outcome: checks-missing, one skipped" 2 checks-missing '.missing == ["e2e"]'
+echo "$PASS_CI" > "$FAKE/checks"; echo '{"isDraft":true}' > "$FAKE/over"; merge; outcome "outcome: checks-missing for a draft" 2 checks-missing '.reason | test("draft")'
+echo '{"mergeStateStatus":"BLOCKED"}' > "$FAKE/over"; merge; outcome "outcome: checks-missing when GitHub blocks" 2 checks-missing '.reason | test("blocks")'
+merge_repo; main_moves b BROKEN; merge
 outcome "outcome: verify-failed on the merged candidate, with output" 2 verify-failed '.step == "verify" and (.output | test("feature\nBROKEN"))'
-jq '.WORKTREE_SETUP="cat no-such-file"' .ph-orch.json > .p && mv .p .ph-orch.json; run orch-merge 1 --sha "$SHA"
-outcome "outcome: verify-failed names a failing setup" 2 verify-failed '.step == "setup"'
-merge_repo; main_moves b two; jq --arg v "[ -e .git/refs ] && exit 1; test -e ready" '.VERIFY_CMD=$v | .WORKTREE_SETUP="touch ready"' .ph-orch.json > .p && mv .p .ph-orch.json
-run orch-merge 1 --sha "$SHA"
-check "outcome: main-verify-failed" "$RC $O" is 1 '.outcome == "main-verify-failed" and .evidence.step == "verify" and .evidence.verifiedAgainst and .removed == []'
+merge_repo; policy '.VERIFY_CMD="[ \"$(git rev-list --count HEAD)\" = 2 ]"'; merge   # true before the merge, false after
+check "outcome: main-verify-failed" "$RC $O" is 1 '.outcome == "main-verify-failed" and .evidence.step == "verify" and .evidence.mergeCommit and .removed == []'
 check "outcome: main-verify-failed merged but kept the worktree" "" [ "$(merged_calls) $(ls -d "$T/w1")" = "1 $T/w1" ]
 check "outcome: main-verify-failed leaves no scratch" "" no_scratch
-git checkout -q .ph-orch.json; run orch-merge 1 --sha "$SHA"; check "merge: rerun after main is fixed cleans up" "$RC $O" is 0 ".removed == [\"$T/w1\"]"
+policy '.VERIFY_CMD="true"'; merge; check "merge: rerun after main is fixed cleans up" "$RC $O" is 0 ".removed == [\"$T/w1\"]"
 
-merge_repo; main_moves b two; run orch-merge 1 --sha "$SHA"
-check "merge: moved base verified in scratch, then main" "$RC $O" is 0 '.outcome == "merged" and .evidence.verifiedAgainst'
-check "merge: verify ran twice, no scratch left" "$(cat "$FAKE/verified")" [ "$(wc -l < "$FAKE/verified") $(git worktree list | wc -l)" = "2 1" ]
-merge_repo; printf '%s\n' "$PASS_CI" | jq -c '. + [{name:"e2e",bucket:"skipping",link:"",workflow:"CI"}]' > "$FAKE/checks"; run orch-merge 1 --sha "$SHA"
-check "merge: a skipped job makes the script verify the candidate" "$RC $O" is 0 '.evidence.skipped[0].name == "e2e" and .evidence.verifiedAgainst'
-merge_repo; git rm -q .github/workflows/ci.yml; git commit -qm "no ci"; git push -q; git -C "$T/w1" merge -q main 2>/dev/null; git -C "$T/w1" push -q; SHA="$(git -C "$T/w1" rev-parse HEAD)"; : > "$FAKE/checks"
-run orch-merge 1 --sha "$SHA"; check "merge: a repo without PR CI relies on the local verify" "$RC $O" is 0 '.outcome == "merged" and .evidence.verifiedAgainst'
+# --- CI policy: REQUIRED_CHECKS on the base
+merge_repo; policy '.REQUIRED_CHECKS=[]'; : > "$FAKE/checks"; merge
+check "policy: [] needs no CI" "$RC $O" is 0 '.outcome == "merged" and .evidence.requiredChecks == []'
+merge_repo; policy '.REQUIRED_CHECKS=[]'; echo '[{"name":"t","bucket":"fail","link":"","workflow":"CI"}]' > "$FAKE/checks"; merge
+outcome "policy: [] still stops on a red check" 2 checks-failed '.failed[0].name == "t"'
+merge_repo; policy '.REQUIRED_CHECKS=["test"]'; jq -c ". + [$SKIPPED]" <<< "$PASS_CI" > "$FAKE/checks"; merge
+check "policy: a skipped check that isn't required is fine" "$RC $O" is 0 '.outcome == "merged" and .evidence.skipped[0].name == "e2e"'
+merge_repo; policy '.REQUIRED_CHECKS=["test","lint"]'; merge; outcome "policy: a required check nobody reported" 2 checks-missing '.missing == ["lint"]'
+merge_repo; policy '.REQUIRED_CHECKS="none"'; merge; check "policy: an invalid value is refused" "$RC $O" is 2 '.error | test("REQUIRED_CHECKS")'
+merge_repo; jq '.REQUIRED_CHECKS=[] | .VERIFY_CMD="true"' .ph-orch.json > .p && cp .p "$T/w1/.ph-orch.json" && mv .p .ph-orch.json; rm "$T/w1/.github/workflows/ci.yml"
+git -C "$T/w1" commit -qam "drop ci"; git -C "$T/w1" push -q; SHA="$(git -C "$T/w1" rev-parse HEAD)"; : > "$FAKE/checks"; merge
+outcome "policy: neither the PR nor the checkout can waive CI" 2 checks-missing '.requiredChecks == null'
+
+fi
+
+if part verify; then
+merge_repo; main_moves b two; merge --verify "echo task >> '$FAKE/task'; grep -q two b && grep -q feature a"
+check "verify: --verify runs on the merged candidate" "$RC $O" is 0 ".evidence.verified[0].commands | length == 2"
+check "verify: once, before the merge" "" [ "$(wc -l < "$FAKE/task") $(verifies)" = "1 2" ]
+merge_repo; merge --verify true --verify "echo nope; exit 3"; outcome "verify: a failing --verify stops the merge" 2 verify-failed '.command == "echo nope; exit 3" and .output == "nope\n"'
+merge_repo; git clone -q "$T/origin.git" "$T/w9"; (cd "$T/w9" && jq '.VERIFY_CMD="exit 1"' .ph-orch.json > .p && mv .p .ph-orch.json && git commit -qam strict && git push -q); merge
+outcome "verify: uses VERIFY_CMD from the fetched base" 2 verify-failed '.command == "exit 1"'
+merge_repo; policy '.VERIFY_CMD="[ -e helper ] || git rev-parse -q --verify MERGE_HEAD"'; echo x > helper; merge
+check "verify: main can't pass on an untracked file in the checkout" "$RC $O" is 1 '.outcome == "main-verify-failed"'
+merge_repo; policy '.WORKTREE_SETUP="MODE=ci touch ready # notes" | .VERIFY_CMD="[ -e ready ]"'; merge
+check "verify: setup runs as shell, for the candidate and for main" "$RC $O" is 0 '.outcome == "merged" and .evidence.setupSkipped == null'
+merge_repo; policy '.WORKTREE_SETUP="cat no-such-file"'; merge; outcome "verify: a failing setup is reported" 2 verify-failed '.step == "setup"'
+merge_repo; policy '.WORKTREE_SETUP="npm ci (once it exists)"'; merge
+check "verify: unparseable setup is reported even on success" "$RC $O" is 0 '.outcome == "merged" and (.evidence.setupSkipped | test("not valid shell"))'
 # main moves while the candidate is being verified
-merge_repo; main_moves b two; git clone -q "$T/origin.git" "$T/w9"
-jq --arg v "echo v >> '$FAKE/verified'; [ -e '$FAKE/once' ] || { touch '$FAKE/once'; cd '$T/w9' && echo three > b && git commit -qam three && git push -q; }" '.VERIFY_CMD=$v' .ph-orch.json > .p && mv .p .ph-orch.json
-run orch-merge 1 --sha "$SHA"
-check "merge: base that moves during verify is verified again" "$RC $O" is 0 ".evidence.verifiedAgainst == \"$(git -C "$T/w9" rev-parse HEAD)\""
-check "merge: two scratch runs and one on main" "" [ "$(wc -l < "$FAKE/verified")" = 3 ]
-# head moves between the gates and the merge
-merge_repo; printf '#!/bin/sh\ncd "%s" && echo z > a && git commit -qam z && git push -q\n' "$T/w1" > "$FAKE/on-merge"; chmod +x "$FAKE/on-merge"
-run orch-merge 1 --sha "$SHA"; check "merge: a push during the merge is head-moved, nothing merged" "$RC $O" is 2 '.outcome == "head-moved"'
-check "merge: main untouched after the race" "" [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$(git rev-parse HEAD)" ]
+merge_repo; git clone -q "$T/origin.git" "$T/w9"
+policy --arg v "echo v >> '$FAKE/verified'; [ -e '$FAKE/once' ] || { touch '$FAKE/once'; cd '$T/w9' && git pull -q && echo three > b && git commit -qam three && git push -q; }" '.VERIFY_CMD=$v'
+merge --verify "echo t >> '$FAKE/task'"
+check "verify: a base that moves is verified again" "$RC $O" is 0 ".evidence.verified[1].commit == \"$(git -C "$T/w9" rev-parse HEAD)\""
+check "verify: both commands on both attempts, then main" "" [ "$(verifies) $(wc -l < "$FAKE/task")" = "3 2" ]
 
-# integration base
-merge_repo; git push -q origin main:refs/heads/orch/0001-int; echo orch/0001-int > "$FAKE/base"; : > "$FAKE/checks"
-run orch-merge 1 --sha "$SHA"; check "base: wrong base refused" "$RC $O" is 2 '.outcome == "refused"'
-before="$(git rev-parse HEAD)"; run orch-merge 1 --sha "$SHA" --base orch/0001-int
-check "base: integration merge needs no CI and no local verify" "$RC $O" [ "$RC $(jq -r .outcome <<< "$O") $(git rev-parse HEAD) $(ls "$FAKE/verified" 2>/dev/null)" = "0 merged $before " ]
+fi
+
+if part races; then   # the PR changes under the script
+merge_repo; hook on-merge "cd '$T/w1' && echo z > a && git commit -qam z && git push -q"
+merge; check "race: a push during the merge is head-moved, nothing merged" "$RC $O" is 2 '.outcome == "head-moved"'
+check "race: main untouched" "" [ "$(git ls-remote origin refs/heads/main | cut -f1)" = "$(git rev-parse HEAD)" ]
+merge_repo orch/0001-t1-x; git push -q origin main:refs/heads/orch/0001-int; echo orch/0001-int > "$FAKE/base"; hook on-checks "echo main > '$FAKE/base'"
+merge --base orch/0001-int; check "race: a retargeted PR isn't merged" "$RC $O" [ "$RC $(merged_calls) $(jq -r .outcome <<< "$O")" = "2 0 refused" ]
+merge_repo; policy --arg v "echo '[{\"name\":\"t\",\"bucket\":\"fail\",\"link\":\"\",\"workflow\":\"CI\"}]' > '$FAKE/checks'" '.VERIFY_CMD=$v'; merge
+outcome "race: a check that turns red during verify stops the merge" 2 checks-failed '.failed[0].name == "t"'
+merge_repo; git push -q origin main:refs/heads/release; hook on-merge "echo release > '$FAKE/base'"; merge
+check "race: landing on another base is an error and cleans nothing" "$RC $O" is 1 '.outcome == "error" and (.error | test("into release")) and .evidence.mergeCommit and .removed == []'
+merge_repo; echo "{\"mergeCommit\":{\"oid\":\"$SHA\"}}" > "$FAKE/over"; merge
+check "race: a merge commit that isn't on the base is an error" "$RC $O" [ "$RC $(jq -r .outcome <<< "$O") $(ls -d "$T/w1")" = "1 error $T/w1" ]
+
+# --- integration base
+merge_repo orch/0001-t1-x; git push -q origin main:refs/heads/orch/0001-int; echo orch/0001-int > "$FAKE/base"; : > "$FAKE/checks"
+merge; check "base: a PR on another base refused" "$RC $O" is 2 '.outcome == "refused"'
+before="$(git rev-parse HEAD)"; merge --base orch/0001-int --verify "echo t >> '$FAKE/task'"
+check "base: a shard needs no CI and runs only its own verify" "$RC $O" [ "$RC $(jq -r .outcome <<< "$O") $(git rev-parse HEAD) $(verifies) $(wc -l < "$FAKE/task")" = "0 merged $before 0 1" ]
 check "base: shard cleaned, integration branch kept" "$O" [ "$(git ls-remote origin 'refs/heads/orch/*' | cut -f2) $(ls -d "$T/w1" 2>/dev/null)" = "refs/heads/orch/0001-int " ]
+merge_repo; git push -q origin main:refs/heads/release main:refs/heads/orch/0002-int; echo release > "$FAKE/base"; : > "$FAKE/checks"
+merge --base release; check "base: any other branch refused" "$RC $O" is 2 '.error | test("orch/NNNN-int")'
+echo orch/0002-int > "$FAKE/base"; merge --base orch/0002-int; check "base: another item's integration branch refused" "$RC $O" is 2 '.error | test("shard")'
+merge_repo orch/0001-t1-x; git push -q origin main:refs/heads/orch/0001-int; echo orch/0001-int > "$FAKE/base"; echo y > b; git commit -qam code
+merge --base orch/0001-int; check "base: unpushed main commits refused for a shard too" "$RC $O" is 2 '.error | test("unpushed")'
+
+fi
+
+if part report; then   # one JSON object, whatever happens
+merge_repo; policy '.VERIFY_CMD="head -c 300000 /dev/zero | tr \"\\0\" x; exit 1"'; merge
+outcome "report: a huge output line is cut to size" 2 verify-failed '.output | length > 1000 and length < 10000'
+merge_repo; policy --arg v "mv \"\$PWD\" '$T/w8'; exit 1" '.VERIFY_CMD=$v'; merge; outcome "report: a scratch folder that vanished leaves no registration" 2 verify-failed .step
+merge_repo; policy --arg v "rm -rf '$TMPDIR'/*; exit 1" '.VERIFY_CMD=$v'; merge
+check "report: losing the temp folder still reports the outcome" "$RC $O" [ "$RC $(jq -r .outcome <<< "$O") $(git worktree list | wc -l)" = "2 verify-failed 2" ]
+merge_repo; policy --arg v "touch '$FAKE/running'; sleep 30; touch '$FAKE/finished'" '.VERIFY_CMD=$v'
+"$KIT/scripts/orch-merge" 1 --sha "$SHA" > "$T/o1" 2>/dev/null & p1=$!
+for _ in $(seq 200); do [ -e "$FAKE/running" ] && break; sleep 0.05; done
+t0=$SECONDS; kill -TERM "$p1"; wait "$p1"; RC=$?; O="$(cat "$T/o1")"
+check "report: TERM during verify reports at once" "$RC $O" is 1 '.outcome == "error" and (.error | test("interrupted while running verify"))'
+check "report: and stops the command and the scratch worktree" "" eval '[ $((SECONDS - t0)) -lt 10 ] && no_scratch && ! pgrep -f "touch .$FAKE/running" >/dev/null'
 
 merge_repo; run orch-merge 1 --sha "${SHA:0:12}"; check "args: a short SHA is an error" "$RC $O" is 1 '.outcome == "error"'
+merge --verify ""; check "args: an empty --verify is an error" "$RC $O" is 1 '.outcome == "error"'
 run orch-merge https://y/pull/1 --sha "$SHA"; check "args: a PR of another repo is refused" "$RC $O" is 2 '.outcome == "refused"'
-echo d > docs/d.md; git add -A; git commit -qm docs; run orch-merge 1 --sha "$SHA"
+echo d > docs/d.md; git add -A; git commit -qm docs; merge
 check "args: refused while main has unpushed commits" "$RC $O" is 2 '.error | test("unpushed")'
-cd "$T/w1" || exit 1; run orch-merge 1 --sha "$SHA"; check "args: refused in a linked worktree" "$RC $O" is 2 '.outcome == "refused"'
+cd "$T/w1" || exit 1; merge; check "args: refused in a linked worktree" "$RC $O" is 2 '.outcome == "refused"'
 
-echo "---"; echo "$pass passed, $fail failed"
+fi
+
+echo "TOTAL $pass $fail"
 [ "$fail" -eq 0 ]

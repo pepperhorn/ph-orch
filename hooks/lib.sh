@@ -247,9 +247,10 @@ ph_remote_main() {
 
 # ph_bad_unpushed → non-lead paths touched by local commits on MAIN that the remote doesn't have.
 # Reads what git actually recorded, so it needs no parsing of the shell command that made them.
+# -c also lists files a merge commit changed relative to every parent.
 ph_bad_unpushed() {
   local ref; ref="$(ph_remote_main)"; [ -n "$ref" ] || return 0
-  git -C "$PH_ROOT" -c core.quotepath=off log --no-renames --name-only --format= "$ref..HEAD" 2>/dev/null | ph_code_only
+  git -C "$PH_ROOT" -c core.quotepath=off log -c --no-renames --name-only --format= "$ref..HEAD" 2>/dev/null | ph_code_only
 }
 
 # ph_dirty_code → tracked non-lead paths with uncommitted changes (worktree or index)
@@ -282,3 +283,42 @@ ph_list() {
   [ "$n" -gt 3 ] && s="$s (+$((n - 3)) more)"
   printf '%s' "$s"
 }
+
+# --- lead scripts (orch-ledger, orch-merge) ---
+# Each prints exactly one JSON object, whatever happens. The script defines fail <message>, which reports an error,
+# and may define cli_cleanup. PH_STEP says what it is doing, for messages about an interruption.
+PH_TMP="" PH_REPORTED="" PH_CHILD="" PH_STEP=starting
+
+ph_cli_start() {
+  trap ph_cli_end EXIT
+  trap ph_cli_signal INT TERM HUP
+  PH_TMP="$(mktemp -d)" && PH_TMP="$(realpath "$PH_TMP")" || fail "can't create a temp folder"
+}
+
+# ph_cli_report <outcome> <exit code> <jq args…>: print the object the jq program builds, then exit.
+# If it can't be built, a plain object with the outcome still goes out.
+ph_cli_report() {
+  local outcome="$1" code="$2" out; shift 2
+  trap '' INT TERM HUP
+  if out="$(jq -cn "$@" 2>/dev/null)" && [ -n "$out" ]; then printf '%s\n' "$out"
+  else printf '{"outcome":"%s","error":"the full report could not be built"}\n' "$outcome"; fi
+  PH_REPORTED=1
+  exit "$code"
+}
+
+ph_cli_signal() {
+  [ -z "$PH_CHILD" ] || kill -TERM -- "-$PH_CHILD" 2>/dev/null
+  fail "interrupted while $PH_STEP"
+}
+
+ph_cli_end() {
+  local rc=$?
+  trap '' INT TERM HUP
+  [ -n "$PH_REPORTED" ] || { rc=1; printf '{"outcome":"error","error":"stopped unexpectedly while %s"}\n' "$PH_STEP"; }
+  if declare -F cli_cleanup >/dev/null; then cli_cleanup; fi
+  [ -z "$PH_TMP" ] || rm -rf "$PH_TMP"
+  exit "$rc"
+}
+
+# ph_said <file> → the end of a command's output, short enough to pass as an argument
+ph_said() { tail -c 2000 "$1" 2>/dev/null | tr -d '\000'; }
