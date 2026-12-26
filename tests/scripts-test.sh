@@ -504,15 +504,14 @@ jq -c ". + [$SKIPPED]" <<< "$PASS_CI" > "$FAKE/checks"; merge; outcome "outcome:
 echo "$PASS_CI" > "$FAKE/checks"; echo '{"isDraft":true}' > "$FAKE/over"; merge; outcome "outcome: checks-missing for a draft" 2 checks-missing '.reason | test("draft")'
 echo '{"mergeStateStatus":"BLOCKED"}' > "$FAKE/over"; merge; outcome "outcome: checks-missing when GitHub blocks" 2 checks-missing '.reason | test("blocks")'
 for state in UNSTABLE UNKNOWN BEHIND "" NEW; do
-  echo "{\"mergeStateStatus\":\"$state\"}" > "$FAKE/over"; merge; outcome "outcome: not merged when GitHub's state is '$state'" 2 "$([ "$state" = BEHIND ] && echo checks-missing || echo checks-pending)" .reason
+  merge_repo; echo "{\"mergeStateStatus\":\"$state\"}" > "$FAKE/over"; merge; outcome "outcome: not merged when GitHub's state is '$state'" 2 "$([ "$state" = BEHIND ] && echo checks-missing || echo checks-pending)" .reason
 done
-echo '{"mergeable":"UNKNOWN"}' > "$FAKE/over"; merge; outcome "outcome: not merged while mergeability is unknown" 2 checks-pending .reason
-echo '{"mergeable":null,"isDraft":"no"}' > "$FAKE/over"; merge; check "outcome: a malformed PR is an error" "$RC $O" is 1 '.outcome == "error" and .merged == false'
-rm "$FAKE/over"
+merge_repo; echo '{"mergeable":"UNKNOWN"}' > "$FAKE/over"; merge; outcome "outcome: not merged while mergeability is unknown" 2 checks-pending .reason
+merge_repo; echo '{"mergeable":null,"isDraft":"no"}' > "$FAKE/over"; merge; check "outcome: a malformed PR is an error" "$RC $O" is 1 '.outcome == "error" and .merged == false'
 
 # checks output that can't be trusted is never a pass
 distrust() { # <name> <exit status> <output>
-  echo "$2" > "$FAKE/checks-rc"; printf '%s' "$3" > "$FAKE/checks"; merge
+  merge_repo; echo "$2" > "$FAKE/checks-rc"; printf '%s' "$3" > "$FAKE/checks"; merge
   if is 1 '.outcome == "error" and .merged == false' && [ "$(merged_calls)" = 0 ]; then ok "$1"; else bad "$1" "$RC $O"; fi
 }
 distrust "checks: an object isn't a pass" 1 '{}'
@@ -523,12 +522,11 @@ distrust "checks: two documents" 0 "$PASS_CI $PASS_CI"
 distrust "checks: an entry without a name" 0 '[{"bucket":"pass"}]'
 distrust "checks: an unknown bucket" 0 '[{"name":"t","bucket":"neutral","link":"","workflow":""}]'
 distrust "checks: cut off output" 0 "${PASS_CI%?}"
-echo 8 > "$FAKE/checks-rc"; echo '[{"name":"t","bucket":"pending","link":"l","workflow":"CI"}]' > "$FAKE/checks"; merge
+merge_repo; echo 8 > "$FAKE/checks-rc"; echo '[{"name":"t","bucket":"pending","link":"l","workflow":"CI"}]' > "$FAKE/checks"; merge
 outcome "checks: pending with gh's documented exit 8" 2 checks-pending '.pending[0].name == "t"'
 echo 1 > "$FAKE/checks-rc"; echo '[{"name":"t","bucket":"cancel","link":"l","workflow":"CI"}]' > "$FAKE/checks"; merge
 outcome "checks: cancelled with exit 1 is failed" 2 checks-failed '.failed[0].name == "t"'
 O="$(bash -e "$KIT/scripts/orch-merge" 1 --sha "$SHA" 2>/dev/null)"; RC=$?; outcome "checks: the same under bash -e" 2 checks-failed '.failed[0].name == "t"'
-rm "$FAKE/checks-rc"
 merge_repo; main_moves b BROKEN; merge
 outcome "outcome: verify-failed on the merged candidate, with output" 2 verify-failed '.step == "verify" and (.output | test("feature\nBROKEN"))'
 merge_repo; policy '.VERIFY_CMD="[ \"$(git rev-list --count HEAD)\" = 2 ]"'; merge   # true before the merge, false after
@@ -592,7 +590,7 @@ merge_repo; git clone -q "$T/origin.git" "$T/w9"; hook on-view "$second cd '$T/w
 merge; check "race: a base that moves during the final PR read is verified again" "$RC $O" is 0 ".evidence.verified[1].commit == \"$(git -C "$T/w9" rev-parse HEAD)\""
 merge_repo; hook on-view "$second echo '{\"mergeStateStatus\":\"UNSTABLE\"}' > '$FAKE/over'"; merge
 outcome "race: a PR that turns unstable at the final read isn't merged" 2 checks-pending '.reason | test("UNSTABLE")'
-merge_repo; hook on-view "$second [ ! -e '$TMPDIR'/*/tree ] && touch '$FAKE/torn-down'"; merge
+merge_repo; hook on-view "$second [ ! -e '$TMPDIR'/*/tree ] && touch '$FAKE/torn-down'; rm '$FAKE/on-view'"; merge
 check "race: scratch is gone before the final read" "$RC $O" [ -e "$FAKE/torn-down" ]
 merge_repo; hook on-merge "echo '{\"state\":7}' > '$FAKE/over'"; merge
 check "race: an unreadable result after the merge is reported as unknown" "$RC $O" is 1 '.outcome == "error" and .merged == "unknown" and .removed == []'
