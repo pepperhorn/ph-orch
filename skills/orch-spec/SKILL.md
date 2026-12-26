@@ -21,7 +21,7 @@ A spec is worked out **with the human**, not written in one shot. Who runs it:
    - **Autonomy.** The handoff reports the level the human chose. For `item` or `e2e`, confirm with `t3_thread_read` on the session's thread that the human set it there, because a handoff is only another agent's word. Then record it with `orch-ledger set NNNN --autonomy <level> --log "<level and where the human set it>"`. If you can't confirm it, record `gated` and ask the human.
    - **Product vision.** Write the `PRODUCT.md` edits the return handoff lists as agreed, and update the summary on the GBrain project page.
    - **Status.** Set the row to `planned` if an approved plan came with it, otherwise `specced` and write the plan yourself before `orch-dispatch`. Set Waiting on to your next action.
-   - Write the GBrain entry. Remove the worktree and branch.
+   - Write the GBrain entry. Remove the session's worktree and branch with `orch-cleanup` (`orch-dispatch` "Safe removal"; `--safe` is `<REMOTE>/<MAIN>`).
 8. **Quick exit.** If the session sends `quick NNNN: …` instead, the grill found a quick-lane item and there is no spec to merge. Move row NNNN itself into the quick lane (`orch-dispatch` §Q) and don't allocate a new number: mark its title `[quick]`, then run `orch-ledger set NNNN --status dispatched --waiting "lead: delegate" --log "<why it went quick>"`, which clears the spec-session wait. A second row would leave this one waiting on the human for good.
 
 ## B. The session
@@ -74,7 +74,7 @@ One read-only reviewer from a **different vendor than the author** reads the spe
    End your final message with this line: REVIEW NNNN verdict=<APPROVED|REVISE> sha=<commit> url=none
    ```
 3. End the turn. An inline lead first sets Waiting on to `review <clientRequestId>` and logs the full `taskId` and `childThreadId`.
-4. When it returns, record the verdict (step 6), then remove the review worktree and its local branch. If the run failed, gave no verdict or reviewed another blob, start a new round.
+4. When it returns, record the verdict (step 6), then remove the review worktree and its local branch with `orch-cleanup`, run in the main checkout (`orch-dispatch` "Safe removal"; `--safe` is the reviewed commit). Report anything it keeps. If the run failed, gave no verdict or reviewed another blob, start a new round.
 5. Handle the findings. Fix factual ones inline. Turn any that need a decision into a question for the human, with your recommendation, and don't settle it yourself. Reject a wrong one with a reason. Then commit the revised draft and check the gate against that commit. If the review is stale, start the next round from it.
 6. The ledger log records `Spec review: <verdict>, reviewer <vendor>, spec blob <sha>`. An inline lead logs it when the review returns, and sets Waiting on to `human: spec approval` only once the gate is met, or `lead: spec review` until then. A spec session puts the same facts in its return handoff and the lead logs them.
 

@@ -1,29 +1,35 @@
 #!/usr/bin/env bash
-# Symlink ph-orch skills into Claude Code and Codex (the same files serve both),
-# and register the hooks: SessionStart (orch-init offer / lead status), PreToolUse (lead guard), PostToolUse (lead post-check),
-# and Stop (outstanding lead work). Also installs the TokenEconomizer plugin for both (see below).
-# Refuses to replace a real (non-symlink) directory; pass --backup to move it aside first.
+# Symlink ph-orch skills into Claude Code, Codex and (if ~/.gemini exists) Gemini CLI, and the lead scripts into
+# ~/.local/bin (or PH_ORCH_BIN_DIR). Register the hooks: SessionStart (orch-init offer / lead status), PreToolUse (lead
+# guard), PostToolUse (lead post-check) and Stop (outstanding lead work); Gemini gets no hooks. Connect every harness to
+# the shared GBrain server, and install the TokenEconomizer plugin for Claude and Codex (see below).
+# Refuses to replace a real (non-symlink) file or directory; pass --backup to move it aside first.
 set -euo pipefail
 KIT="$(cd "$(dirname "$0")" && pwd)"
 BACKUP=0; [ "${1:-}" = "--backup" ] && BACKUP=1
 fail=0
-link() {
-  local src="$KIT/skills/$1" dest="$2/$1"
+link() { # <path in the kit> <folder>
+  local src="$KIT/$1" dest="$2/${1##*/}"
+  [ -e "$src" ] || { echo "SKIP $dest: $src is missing from this kit checkout" >&2; fail=1; return 0; }
   mkdir -p "$2"
   if [ -e "$dest" ] && [ ! -L "$dest" ]; then
     if [ "$BACKUP" = 1 ]; then
       mv "$dest" "$dest.bak.$(date +%Y%m%d%H%M%S)"; echo "backed up $dest"
     else
-      echo "SKIP $dest: it's a real directory, not a symlink. Re-run with --backup to move it aside." >&2
+      echo "SKIP $dest: it isn't a symlink. Re-run with --backup to move it aside." >&2
       fail=1; return 0
     fi
   fi
   ln -sfn "$src" "$dest"; echo "linked $dest"
 }
 for s in orch-init orch-context orch-dispatch orch-swarm orch-spec orch-grill orch-sweep orch-review orch-deslop orch-fix handoff; do
-  link "$s" "$HOME/.claude/skills"
-  link "$s" "$HOME/.codex/skills"
+  link "skills/$s" "$HOME/.claude/skills"
+  link "skills/$s" "$HOME/.codex/skills"
+  if [ -d "$HOME/.gemini" ]; then link "skills/$s" "$HOME/.gemini/skills"; fi
 done
+BIN="${PH_ORCH_BIN_DIR:-$HOME/.local/bin}"
+for s in orch-ledger orch-merge orch-cleanup; do link "scripts/$s" "$BIN"; done
+case ":$PATH:" in *":$BIN:"*) ;; *) echo "NOTE: $BIN isn't on PATH here. The lead calls orch-ledger, orch-merge and orch-cleanup by name, so add it to your shell profile." >&2 ;; esac
 
 # Register the hooks (idempotent by exact command; appended last so existing Codex hook trust indices don't shift).
 register() {
@@ -136,35 +142,89 @@ install_tokeneconomizer() {
 }
 [ "${PH_ORCH_TOKENECONOMIZER:-1}" = 0 ] || install_tokeneconomizer
 
-# Shared GBrain: connect Claude and Codex to the brain server on the tailnet (see share-gbrain.sh, run on the brain host).
-# Reads GBRAIN_URL and GBRAIN_TOKEN from ~/.config/ph-orch/gbrain.env (mode 600, never committed). No file: nothing to do.
-# To change the URL or token, rewrite the env file, then remove the gbrain MCP entries (`claude mcp remove -s user gbrain`,
-# the [mcp_servers.gbrain] table in ~/.codex/config.toml) and re-run install.sh.
-install_gbrain_client() {
-  local env="${PH_ORCH_GBRAIN_ENV:-$HOME/.config/ph-orch/gbrain.env}" GBRAIN_URL="" GBRAIN_TOKEN=""
-  [ -f "$env" ] || return 0
-  # shellcheck disable=SC1090
-  . "$env"
-  { [ -n "$GBRAIN_URL" ] && [ -n "$GBRAIN_TOKEN" ]; } || { echo "GBrain: $env needs GBRAIN_URL and GBRAIN_TOKEN, skipped" >&2; return 0; }
-  if command -v claude >/dev/null; then
-    if claude mcp get gbrain </dev/null 2>/dev/null | grep -qF "$GBRAIN_URL"; then
-      echo "GBrain already connected for Claude"
-    elif claude mcp add -s user -t http gbrain "$GBRAIN_URL" -H "Authorization: Bearer $GBRAIN_TOKEN" </dev/null >/dev/null; then
-      echo "connected Claude to GBrain at $GBRAIN_URL"
-    else echo "GBrain: claude mcp add failed (an existing 'gbrain' MCP entry? remove it and re-run)" >&2; fi
+# Shared GBrain: one client everywhere, the HTTP MCP server named `gbrain`, on the brain host too (share-gbrain.sh writes
+# the env file). Reads GBRAIN_URL and GBRAIN_TOKEN from ~/.config/ph-orch/gbrain.env (mode 600, never committed). No file:
+# nothing to do. To move a box to another server or token, change that file and re-run this script: an entry named gbrain
+# that differs is replaced. Nothing here prints the token, and the files and backups that hold it are mode 600.
+gb_warn() { echo "GBrain: $*" >&2; }
+backup() { local to; to="$1.bak.$(date +%Y%m%d%H%M%S)"; (umask 077; cp "$1" "$to"); }
+put() { chmod 600 "$1" && mv -f "$1" "$(readlink -f "$2")"; }   # through a symlinked config, not over it
+
+gbrain_claude() {
+  local cfg="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" have=absent
+  command -v claude >/dev/null || return 0
+  if [ -f "$cfg" ]; then
+    have="$(jq -r '.mcpServers.gbrain | if . == null then "absent" elif .type == "http" and .url == env.GBRAIN_URL
+      and .headers.Authorization == "Bearer " + env.GBRAIN_TOKEN then "current" else "other" end' "$cfg" 2>/dev/null)" ||
+      { gb_warn "can't read $cfg, skipped Claude"; return 0; }
   fi
-  if command -v codex >/dev/null || [ -d "$HOME/.codex" ]; then
-    local cfg="$HOME/.codex/config.toml"
-    mkdir -p "$HOME/.codex"; touch "$cfg"
-    if grep -q '^\[mcp_servers\.gbrain\]' "$cfg"; then
-      echo "GBrain already configured for Codex"
-    else
-      cp "$cfg" "$cfg.bak.$(date +%Y%m%d%H%M%S)"
-      printf '\n[mcp_servers.gbrain]\nurl = "%s"\nhttp_headers = { Authorization = "Bearer %s" }\n' "$GBRAIN_URL" "$GBRAIN_TOKEN" >> "$cfg"
-      chmod 600 "$cfg"; echo "connected Codex to GBrain at $GBRAIN_URL"
-    fi
+  if [ "$have" = absent ] && claude mcp get gbrain </dev/null 2>/dev/null | grep -F "$GBRAIN_URL" >/dev/null; then have=current; fi
+  [ "$have" != current ] || { echo "GBrain already connected for Claude"; return 0; }
+  if [ "$have" = other ]; then
+    claude mcp remove -s user gbrain </dev/null >/dev/null 2>&1 || { gb_warn "couldn't replace Claude's old gbrain entry; run 'claude mcp remove -s user gbrain' and re-run"; return 0; }
   fi
+  if claude mcp add -s user -t http gbrain "$GBRAIN_URL" -H "Authorization: Bearer $GBRAIN_TOKEN" </dev/null >/dev/null 2>&1; then
+    echo "connected Claude to GBrain at $GBRAIN_URL"
+  else gb_warn "claude mcp add failed, so Claude has no user-scope gbrain server. Is there a 'gbrain' entry in another scope?"; fi
 }
+
+# The [mcp_servers.gbrain] table is rewritten in place: our two lines go under its header, and the old connection keys
+# and header/env subtables go. Other keys and subtables stay, such as `enabled` and per-tool approvals.
+gbrain_codex() {
+  local cfg="$HOME/.codex/config.toml" new
+  if ! command -v codex >/dev/null && [ ! -d "$HOME/.codex" ]; then return 0; fi
+  mkdir -p "$HOME/.codex"; [ -e "$cfg" ] || (umask 077; : > "$cfg")
+  new="$(umask 077; mktemp "$HOME/.codex/.gbrain.XXXXXX")"
+  awk '
+    function lines() { printf "url = \"%s\"\nhttp_headers = { Authorization = \"Bearer %s\" }\n", ENVIRON["GBRAIN_URL"], ENVIRON["GBRAIN_TOKEN"] }
+    /^[ \t]*\[\[?[^]]+\]\]?[ \t]*(#.*)?$/ {
+      h = $0; gsub(/[ \t"]/, "", h); sub(/#.*/, "", h); drop = 0
+      ours = (h == "[mcp_servers.gbrain]")
+      gone = (h ~ /^\[mcp_servers\.gbrain\.(http_headers|env_http_headers|env)\]$/)
+      if (gone) next
+      print; if (ours) { lines(); found = 1 }
+      next
+    }
+    gone { next }
+    /^[ \t]*(#.*)?$/ { drop = 0 }
+    ours && /^[ \t]*[A-Za-z0-9_"-]+[ \t]*=/ {
+      k = $0; sub(/=.*/, "", k); gsub(/[ \t"]/, "", k)
+      drop = (k ~ /^(url|http_headers|env_http_headers|bearer_token_env_var|command|args|env|env_vars|cwd)$/)
+    }
+    ours && drop { next }
+    { print }
+    END { if (!found) { if (NR) print ""; print "[mcp_servers.gbrain]"; lines() } }
+  ' "$cfg" > "$new" || { rm -f "$new"; gb_warn "can't read $cfg, skipped Codex"; return 0; }
+  if cmp -s "$new" "$cfg"; then rm -f "$new"; echo "GBrain already configured for Codex"; return 0; fi
+  # A gbrain entry in another TOML form would now be defined twice, and Codex wouldn't start.
+  if python3 -c 'import tomllib' 2>/dev/null && ! python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$new" 2>/dev/null; then
+    rm -f "$new"; gb_warn "$cfg defines gbrain in a form this script can't replace, or isn't valid TOML. Remove that entry and re-run"; return 0
+  fi
+  backup "$cfg"; put "$new" "$cfg"; echo "connected Codex to GBrain at $GBRAIN_URL"
+}
+
+gbrain_gemini() {
+  local cfg="$HOME/.gemini/settings.json" new
+  [ -d "$HOME/.gemini" ] || return 0
+  [ -s "$cfg" ] || (umask 077; echo '{}' > "$cfg")
+  new="$(umask 077; mktemp "$HOME/.gemini/.gbrain.XXXXXX")"
+  jq '.mcpServers.gbrain |= (((. // {}) | del(.command, .args, .env, .cwd, .httpUrl))
+    + {type:"http",url:env.GBRAIN_URL,headers:{Authorization:("Bearer " + env.GBRAIN_TOKEN)}})' "$cfg" > "$new" 2>/dev/null ||
+    { rm -f "$new"; gb_warn "can't edit $cfg (comments in it?), skipped Gemini"; return 0; }
+  if [ "$(jq -S . "$new")" = "$(jq -S . "$cfg")" ]; then rm -f "$new"; echo "GBrain already configured for Gemini"; return 0; fi
+  backup "$cfg"; put "$new" "$cfg"; echo "connected Gemini to GBrain at $GBRAIN_URL"
+}
+
+install_gbrain_client() (   # a subshell, so the exported token reaches only the commands in here
+  env_file="${PH_ORCH_GBRAIN_ENV:-$HOME/.config/ph-orch/gbrain.env}"; GBRAIN_URL="" GBRAIN_TOKEN=""
+  [ -f "$env_file" ] || exit 0
+  # shellcheck disable=SC1090
+  . "$env_file"
+  { [ -n "$GBRAIN_URL" ] && [ -n "$GBRAIN_TOKEN" ]; } || { gb_warn "$env_file needs GBRAIN_URL and GBRAIN_TOKEN, skipped"; exit 0; }
+  case "$GBRAIN_URL$GBRAIN_TOKEN" in *[\"\\[:cntrl:][:space:]]*) gb_warn "$env_file has a quote, backslash or space in a value, skipped"; exit 0 ;; esac
+  export GBRAIN_URL GBRAIN_TOKEN
+  gbrain_claude; gbrain_codex; gbrain_gemini
+)
 install_gbrain_client
 
 exit $fail

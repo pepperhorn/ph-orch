@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SessionStart hook (Claude Code + Codex). Never fails the session.
-# - Configured repo, main checkout: tell the lead harness to read LEAD.md, and nudge it to sweep outstanding items.
-#   On a new thread, offer an orch-init upgrade when kitVersion differs from VERSION.
+# - Configured repo, main checkout: tell the lead harness to read LEAD.md, and nudge it to sweep outstanding items,
+#   closed rows that still owe a GBrain write-back included.
+#   On a new thread, have the agent run the orch-init upgrade, without asking, when kitVersion is older than VERSION.
 # - Unconfigured git repo: tell the agent to offer orch-init (startup only).
 #   Opt a repo out with `.ph-orch.skip` at the root (committed) or `.git/ph-orch-skip` (local only).
 input="$(cat 2>/dev/null || true)"
@@ -21,19 +22,25 @@ if [ -e "$root/.ph-orch.json" ]; then
   . "$KIT/hooks/lib.sh" 2>/dev/null || exit 0
   PH_INPUT="$input"
   ph_lead_context || exit 0
-  # New thread: offer an orch-init upgrade when the repo was set up with an older kit (once per kit version if declined).
+  # New thread, and the repo was set up with an older kit: upgrade it (skipped for a version named in the skip file).
   upgrade=""
   kitv="$(cat "$KIT/VERSION" 2>/dev/null)"; repov="$(jq -r '.kitVersion // "unknown"' "$root/.ph-orch.json" 2>/dev/null)"
-  if [ "$source" = "startup" ] && [ -n "$kitv" ] && [ "$repov" != "$kitv" ] \
-     && ! grep -qx "$kitv" "$common/ph-orch-upgrade-skip" 2>/dev/null; then
-    upgrade="ph-orch: this repo was set up with kit ${repov}, and the installed kit is ${kitv}. Before starting other work, ask the user once whether to run the orch-init skill to upgrade it. If they say no or not now, carry on. If they say skip this version, append ${kitv} as a line to \`$common/ph-orch-upgrade-skip\` (local, not committed) so it isn't offered again until the next kit version."
+  if [ "$source" = "startup" ] && [ -n "$kitv" ] && [ "$repov" != "$kitv" ]; then
+    if [[ "$repov" == v[0-9]* ]] && [ "$(printf '%s\n' "$repov" "$kitv" | sort -V | tail -n 1)" = "$repov" ]; then
+      # Another machine upgraded the repo first. Upgrading from here would take it back to the older kit.
+      upgrade="ph-orch: this repo was set up with kit ${repov}, but this machine still has ${kitv}. Run \`$KIT/update.sh\` and start a new session. Don't run orch-init from this kit."
+    elif ! grep -qx "$kitv" "$common/ph-orch-upgrade-skip" 2>/dev/null; then
+      upgrade="ph-orch: this repo was set up with kit ${repov}, and the installed kit is ${kitv}. Before starting other work, run the orch-init skill to upgrade it. Don't ask whether to: do it, and say so in one line. The skill asks before the steps that need the user's OK. If the user wants to stay on ${repov}, append ${kitv} as a line to \`$common/ph-orch-upgrade-skip\` (local, not committed)."
+    fi
   fi
-  items="" prs="" lead=""
+  items="" prs="" lead="" owed=""
   if ph_lead_harness_matches; then
     doc="$(ph_docs)/LEAD.md"
     [ -f "$root/$doc" ] && lead="ph-orch lead: read \`$doc\` before acting as lead in this checkout."   # absent until orch-init upgrades the repo
     items="$(ph_ledger_needs_lead)"
     prs="$(ph_untracked_prs | cut -f1)"
+    # Keys whose newest GBrain note in the Log is pending, the same rule as orch-sweep's "Owed write-backs"
+    owed="$(awk '/^## /{on = tolower($2) == "log"} on && /GBrain:/ {sub(/^[-*] /, ""); sub(/,$/, "", $2); if (!seen[$2]++ && /GBrain: *pending/) print $2}' "$root/$(ph_ledger)" 2>/dev/null)"
   fi
   parts=()
   if [ -n "$items" ]; then
@@ -41,6 +48,9 @@ if [ -e "$root/.ph-orch.json" ]; then
   fi
   if [ -n "$prs" ]; then
     parts+=("$(printf '%s\n' "$prs" | grep -c .) open PR(s) not in the ledger ($(printf '%s\n' "$prs" | paste -sd',' | sed 's/,/, /g'))")
+  fi
+  if [ -n "$owed" ]; then
+    parts+=("$(printf '%s\n' "$owed" | grep -c .) closed row(s) owe a GBrain write-back ($(printf '%s\n' "$owed" | paste -sd',' | sed 's/,/, /g'))")
   fi
   sweep=""
   [ "${#parts[@]}" -gt 0 ] && sweep="ph-orch lead: $(printf '%s; ' "${parts[@]}" | sed 's/; $//'). Run the orch-sweep skill before other work unless the user's request says otherwise."

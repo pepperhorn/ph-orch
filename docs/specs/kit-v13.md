@@ -1,6 +1,6 @@
 # Kit v13 — leaner context, longer autonomous runs, review committee, unified GBrain
 
-- **Status:** approved
+- **Status:** approved, built. C4, D6, G1 and G4 were corrected on 2026-12-26 to match what was built; the plan's amendments record the other contract changes
 - **Author:** lead (Claude) · **Date:** 2026-12-23
 - **Base:** kit v12 (`c9daf14`)
 - **Ships as:** branch `kit-v13`, PR on `pepperhorn/ph-orch`
@@ -75,7 +75,7 @@ Two scripts live in `scripts/` and are symlinked onto the lead's PATH by `instal
 | `standard` | everything else | today's `orch-review` |
 | `high` | tasks marked `Risk: high`, T0 and interfaces tasks, the final swarm PR | different-vendor `arch` reviewer, as today |
 
-**C4. Diff before claims.** `orch-review` reads the spec, plan task and dispatch handoff first, audits the diff, and only then reads the return handoff's proof.
+**C4. Diff before claims.** `orch-review` reads the spec, plan task and dispatch handoff first, audits the diff, and only then reads the return handoff's proof. A PR review's verdict token is `approve` or `changes-requested`, in the posted `Verdict:` line and the `REVIEW` line alike.
 
 **C5. Spec review.** Before the human approves a spec, the author sends it to one read-only reviewer from a different vendor. It is required when the item touches a plan-review risk class (schema or migrations, auth or secrets, payments, public APIs, concurrency, data deletion) or will run at autonomy `item` or `e2e`, and optional otherwise. The reviewer checks for contradictions, untestable criteria, missing edge cases and requirements two implementers could read differently, and returns `Verdict: APPROVED | REVISE`. The author fixes factual findings inline and turns findings that need a decision into questions for the human. The verdict, reviewer vendor and spec blob SHA go in the ledger log. A spec edit after review that changes acceptance criteria, scope or a contract needs a fresh review.
 
@@ -116,8 +116,9 @@ It also stops on a third review round without approval, and when verify fails on
 **D5. Tell the human at once.** Setting Waiting on to `human: …` notifies through `orch-ledger` (B1). A question to the human carries a recommendation, and for reversible choices a stated default the lead will take if work would otherwise stall.
 
 **D6. Delete worktrees as soon as they are done.** Disk use stays low because no finished worktree waits for the item to close.
-- **Implementer worktrees** go when the task's PR merges. On `merged`, `orch-merge` removes every worktree whose HEAD is the merged head or an ancestor of it on the task's branches (`orch/K-<slug>` and any `-rN` replacement), deletes those local branches, and deletes the remote branch. It uses `git worktree remove --force` and `git branch -D` only after confirming the worktree's HEAD is contained in the reviewed SHA, because a squash merge leaves the branch unmerged in git's eyes. A worktree with commits beyond the reviewed SHA is left in place and reported.
-- **Reviewer and plan-review worktrees** go when the review returns, since each round is a fresh session. The lead removes the worktree after recording the verdict.
+- **Implementer worktrees** go when the task's PR merges. On `merged`, `orch-merge` removes every worktree whose HEAD is the merged head or an ancestor of it on the task's branches (`orch/K-<slug>` and any `-rN` replacement), deletes those local branches and the `t3/…` branch the worktree started on, and deletes the PR's remote branch once it has confirmed the merge and the reviewed SHA contains the remote tip. That proof is needed because a squash merge leaves the branch unmerged in git's eyes. A worktree with commits beyond the reviewed SHA, or with uncommitted or hidden changes, is left in place and reported.
+- **Reviewer and plan-review worktrees** go when the review returns, since each round is a fresh session. The lead removes the worktree after recording the verdict, with `orch-cleanup`.
+- **Other remote branches.** `orch-cleanup` deletes a remote branch only when its work is in the main branch. The remote branch of a closed, unmerged PR, or one left behind after a squash or rebase merge, is the human's to delete: `orch-sweep` lists them. GitHub's "Automatically delete head branches" setting keeps the remote tidy.
 - **Scratch worktrees** from `orch-merge` are removed before it exits, on every outcome.
 - **Spec-session worktrees** go when the lead merges the spec branch, as today.
 - `orch-sweep` removes any `orch/` or review worktree whose PR is merged or closed and whose row is Done, and reports what it freed.
@@ -144,13 +145,13 @@ It also stops on a third review round without approval, and when verify fails on
 
 ### G. Swarm
 
-**G1. Integration branch.** A swarm item gets `orch/NNNN-int`, created from the main branch at dispatch. T0 and every shard open their PRs against it. The lead merges them with `orch-merge --base orch/NNNN-int`. A shard merge needs an approving review for the current head and the shard's Verify passing; it skips the scratch re-verify against the base. The integration task runs the item verify on the integration branch after each wave. One final PR takes the integration branch to the main branch with a `high` tier review, one CI run, and a merge under the item's autonomy level.
+**G1. Integration branch.** A swarm item gets `orch/NNNN-int`, created from the main branch at dispatch. T0 and every shard open their PRs against it. The lead merges them with `orch-merge --base orch/NNNN-int`. A shard merge needs an approving review for the current head and the shard's Verify passing on the merged candidate; it skips `VERIFY_CMD` and required check names, though a reported check that is pending or failed still stops it. Accepting the swarm, or autonomy `e2e`, authorises these merges. The lead runs each wave's Verify list, which the plan names, on the integration branch: a wave passes only when every shard in it is merged and its whole list passes, and only then does the next wave start. The integration task runs last, writes the end-to-end tests and runs the full item verify. One final PR takes the integration branch to the main branch with a `high` tier review, one CI run, and a merge under the item's autonomy level.
 
 **G2. T0 does more.** T0 installs every dependency the shards need, since only it owns manifests and lockfiles, and ships contract tests or stubs that each shard's Verify runs.
 
 **G3. Limits and order.** `SWARM_MAX` counts running implementers only and defaults to 4. Reviewers are not counted. Approved shards in the same wave merge in the order they are approved; plan order applies only across dependencies.
 
-**G4. Shard reviews.** Shards use `light` or `standard` by their `Risk`. T0 and the final PR use `high`.
+**G4. Shard reviews.** A shard marked `Risk: high` gets the `high` tier, and other shards `light` or `standard`. T0, later interfaces tasks and the final PR use `high`.
 
 **G5. When to swarm.** The lead recommends a swarm only when all hold: six or more tasks ready at once with disjoint Owns; T0 can be written with confidence; each shard is large enough to outweigh its fixed overhead; verify runs in a few minutes; wall-clock time matters for the item. It is a poor fit for coupled logic, uncertain design, refactors through shared files, ordered migrations, or a total under about 1,500 changed lines. The lead invokes it unasked only at autonomy `e2e`.
 

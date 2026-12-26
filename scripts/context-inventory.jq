@@ -1,6 +1,7 @@
 include "context-rules";
 
 ($project[0].context.profile // {}) as $saved
+| ([.[] | select(.kind == "mcp" and .id == "gbrain" and .enabled != false) | .harness] | unique) as $gbrain
 | group_by([.harness,.kind,.id])
 | map(
     . as $rows | add | .project = any($rows[]; .project == true)
@@ -12,7 +13,10 @@ include "context-rules";
       elif ($saved[.harness][.kind] // [] | index($item.id)) != null then "off"
       elif .enabled == false then "off (unmanaged)"
       else "unmanaged" end)
+    | .harness as $h | overlaps(.kind;.id;$gbrain | index($h) != null) as $why
+    | (if $why then .reason = $why else . end)
     | .recommendation = (if .protected or .project or .builtin then "keep"
+      elif $why then (if $why | startswith("keep") then "keep" else "off" end)
       elif .kind == "skills" and (.harness == "codex" or (.id|contains(":"))) then "advisory"
       elif ($guidance | ascii_downcase | contains($item.id|sub("^claude[.]ai "; "")|split("@")[0]|ascii_downcase)) then "keep"
       else "off" end)

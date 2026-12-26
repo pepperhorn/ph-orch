@@ -28,12 +28,16 @@
 - **Depends on:** T1
 - **Kind:** impl (default) | ui | arch | perf
 - **Risk:** low | high (required for swarm shards)
+- **Wave verify:** <integration task of a swarm only; the lead runs a wave's list once all its shards have merged>
+  - Wave 1: `<cmd>`, `<cmd>`
+  - Last wave: `<the full item Verify, minus the checks this task still has to write>`
 
 ## Self-review (author, before plan review or dispatch)
 <!-- Check each item, then delete this section if you like.
 - [ ] Every spec acceptance criterion maps to at least one task's Acceptance.
 - [ ] No "TBD", "similar to T2" or "add error handling" placeholders: each task says what to build.
 - [ ] Each task names its exact Owns paths, and parallel tasks don't overlap.
+- [ ] A swarm's integration task has a **Wave verify** list for every wave, and no list needs work from a later wave.
 - [ ] Names (types, functions, env vars, collections) are the same in every task that uses them.
 - [ ] Nothing outside the spec's scope crept in. Existing code is reused where it already does the job. -->
 
