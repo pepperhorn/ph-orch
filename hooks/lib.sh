@@ -331,10 +331,12 @@ ph_cli_end() {
 # failed inspection never reads as an empty answer. Look with this, or check the status of a redirect to a file.
 ph_look() {
   GOT=""
-  "$@" >"$PH_TMP/look" 2>"$PH_TMP/err" || return
+  "$@" >"$PH_TMP/look" 2>"$PH_TMP/err" || return $?   # in a trap handler, a bare return gives the status from before the trap
   GOT="$(<"$PH_TMP/look")"
 }
 ph_look_quiet() { ph_look "$@" && [ ! -s "$PH_TMP/err" ]; }   # the same for one that only warns about what it couldn't read
+# ph_look_raw → GOT, the output of the last look with every byte of it; 1 if it holds a NUL, which bash can't
+ph_look_raw() { GOT=""; [ -r "$PH_TMP/look" ] && ! IFS= read -r -d '' GOT < "$PH_TMP/look"; }
 ph_is_oid() { [[ "$1" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; }
 ph_look_oid() { ph_look "$@" && ph_is_oid "$GOT"; }   # the same for a command that must print one object id
 
@@ -391,13 +393,22 @@ ph_cli_tracking() {
   return 1
 }
 
+# _ph_cli_one_row <ref>: judge the output of the ls-remote that was just looked at. 0 and GOT, the commit, if it is
+# exactly one line, "<commit><tab><ref>"; 3 if it is empty to the byte, so there is no such ref; 1 for anything else
+_ph_cli_one_row() {
+  local raw
+  ph_look_raw || return 1
+  raw="$GOT" GOT="${GOT%%$'\t'*}"
+  [ -n "$raw" ] || return 3
+  ph_is_oid "$GOT" && [ "$raw" = "$GOT"$'\t'"$1"$'\n' ]
+}
+
 # ph_cli_live <branch> → GOT, its tip on the remote right now; or 1 and WHY
 ph_cli_live() {
   local ref="refs/heads/$1"
   WHY="can't read $1 on $REMOTE"
   ph_look git ls-remote "$REMOTE" "$ref" || { WHY+=": $(ph_said "$PH_TMP/err")"; return 1; }
-  [[ "$GOT" != *$'\n'* && "$GOT" == *$'\t'"$ref" ]] && ph_is_oid "${GOT%%$'\t'*}" || return 1
-  GOT="${GOT%%$'\t'*}"
+  _ph_cli_one_row "$ref" || return 1
 }
 
 # ph_cli_fetch <branch> → GOT, its live tip, with the commit available here; or 1 and WHY. The answer never comes from
@@ -591,7 +602,7 @@ ph_cli_went() {
       if [ -e "${PH_GOING[1]}" ] || [ -e "${PH_GOING[2]}" ]; then WHY="was removed only in part"; return 2; fi
       return 0 ;;
     branch) _ph_cli_tip "refs/heads/${PH_GOING[1]}"; rc=$? ;;
-    remote) _ph_cli_remote_tip "${PH_GOING[1]}"; rc=$? ;;
+    remote) ph_cli_remote_ref "refs/heads/${PH_GOING[1]}"; rc=$? ;;
   esac
   case $rc in 3) return 0 ;; 0) return 1 ;; *) WHY="can't tell whether it was removed"; return 2 ;; esac
 }
@@ -622,16 +633,14 @@ ph_cli_drop_branch() {
   git config --remove-section "branch.$1" 2>/dev/null || :   # it may have none
 }
 
-# _ph_cli_remote_tip <branch> → the same as _ph_cli_tip, for a branch on the remote. The answer has to be one line for
-# exactly that ref: a symbolic ref has a second one, and deleting it would delete the branch it points at.
-_ph_cli_remote_tip() {
-  local ref="refs/heads/$1"
+# ph_cli_remote_ref <ref> → the same as _ph_cli_tip, for a full ref name on the remote. A symbolic ref is given a second
+# line there, and counts as unreadable: deleting it would delete the branch it points at.
+ph_cli_remote_ref() {
   WHY="can't be inspected"
-  ph_look git -c protocol.version=2 ls-remote --symref "$REMOTE" "$ref" || { WHY+=": $(ph_said "$PH_TMP/err")"; return 1; }
-  [ -n "$GOT" ] || { WHY="doesn't exist"; return 3; }
+  ph_look git -c protocol.version=2 ls-remote --symref "$REMOTE" "$1" || { WHY+=": $(ph_said "$PH_TMP/err")"; return 1; }
   [[ "$GOT" != "ref: "* ]] || { WHY="is a symbolic ref on $REMOTE"; return 1; }
-  [[ "$GOT" != *$'\n'* && "$GOT" == *$'\t'"$ref" ]] && ph_is_oid "${GOT%%$'\t'*}" || return 1
-  GOT="${GOT%%$'\t'*}"
+  _ph_cli_one_row "$1"
+  case $? in 0) return 0 ;; 3) WHY="doesn't exist"; return 3 ;; *) return 1 ;; esac
 }
 
 # ph_cli_drop_remote_branch <name>: the same for a branch on the remote, where the lease makes the remote compare the
@@ -639,7 +648,7 @@ _ph_cli_remote_tip() {
 # and has no such branch) goes in the report's "absent", not in "kept": there is nothing to look at.
 ph_cli_drop_remote_branch() {
   local ref="refs/heads/$1" url tip said
-  _ph_cli_remote_tip "$1" || return
+  ph_cli_remote_ref "$ref" || return
   tip="$GOT"
   WHY="can't tell where $REMOTE pushes to"
   ph_look git remote get-url "$REMOTE" && [ -n "$GOT" ] || return 1

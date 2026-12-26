@@ -52,6 +52,7 @@ export FAULT="$T/fault"; mkdir -p "$T/faultbin" "$FAULT"
 cat > "$T/faultbin/git" <<'EOG'
 #!/bin/bash
 PATH="${PATH#*:}"; me="${0##*/}"
+case "$me $1" in "realpath /"*) exec "$me" "$@" ;; esac   # the scripts inspect with realpath -e; this one is for their temp folder
 exec 8>>"$FAULT/calls"; flock 8; echo "$me $*" | head -n 1 >&8; n="$(wc -l < "$FAULT/calls")"; exec 8>&-
 [ "$n" = "$FAULT_AT" ] || exec "$me" "$@"
 [ "$FAULT_MODE" = early ] || "$me" "$@" 2>/dev/null | { head -n 1; cat >/dev/null; }
@@ -848,6 +849,11 @@ clean_repo; interrupt "update-ref" 0 --safe origin/main --branch t3/review --rem
 check "clean: the same for a local branch" "$RC $O" eval 'is 1 ".removed == [\"refs/heads/t3/review\"] and .kept == []" && ! has t3/review && on_remote "$SP"'
 clean_repo; interrupt "push -q" 0 --safe origin/main --remote-branch "$SP"
 check "clean: and for a remote one" "$RC $O" eval 'is 1 ".removed == [\"origin/$SP\"] and .kept == []" && ! on_remote "$SP"'
+# the look after a removal is out of reach for the fault sweeps, which fail one call
+clean_repo; interrupt "update-ref" "97 ;; 'for-each-ref '*' refs/heads/t3/spec') [ ! -e '$FAKE/busy' ] || exit 97" --safe origin/main --branch t3/spec
+check "clean: if that look fails, a local branch is reported as unknown" "$RC $O" eval 'is 1 ".removed == [] and (.kept[0].reason | test(\"can.t tell whether it was removed\"))" && has t3/spec'
+clean_repo; interrupt "push -q" "97 ;; *ls-remote*' refs/heads/$SP') [ ! -e '$FAKE/busy' ] || exit 97" --safe origin/main --remote-branch "$SP"
+check "clean: and so is a remote one" "$RC $O" eval 'is 1 ".removed == [] and (.kept[0].reason | test(\"can.t tell whether it was removed\"))" && on_remote "$SP"'
 clean_repo; interrupt "ls-files -v" 0 --safe "$SHA" --worktree "$T/w2"
 check "clean: TERM before the removal reports nothing removed" "$RC $O" eval 'is 1 ".removed == [] and .kept == []" && [ -e "$T/w2" ]'
 # --safe has to stay reachable without what is removed
@@ -856,7 +862,17 @@ clean --safe "$own" --worktree "$T/w2" --branch t3/review; turned_down "clean: a
 clean --safe "$own" --worktree "$T/w2"; check "clean: another branch that reaches --safe is proof enough" "$RC $O" removed "[\"$T/w2\"]"
 start="$(world)"; clean --safe "$own" --branch t3/new; turned_down "clean: nor can a branch without its worktree" "only reachable through"
 git push -q origin "$own:refs/heads/t3/new"; git fetch -q; start="$(world)"; clean --safe "$own" --branch t3/new --remote-branch t3/new; turned_down "clean: nor can its own copy on the remote" "only reachable through"
-git push -q origin "$own:refs/pull/7/head"; clean --safe "$own" --branch t3/new --remote-branch t3/new; check "clean: the head of a PR is proof enough" "$RC $O" removed '["refs/heads/t3/new","origin/t3/new"]'
+own_repo() { clean_repo; own="$(later "$SHA")"; git branch t3/new "$own"; git push -q origin t3/new; git fetch -q; }   # t3/new and its copy on the remote are all that reach $own
+not_proof() { local name="$1"; shift; start="$(world)"; clean --safe "$own" --branch t3/new "$@"; turned_down "$name" "only reachable through"; }
+own_repo; not_proof "clean: nor can a tracking ref, though it would stay"
+own_repo; git config remote.origin.fetch '+refs/heads/*:refs/remotes/other/*'; git update-ref -d refs/remotes/origin/t3/new; git fetch -q
+not_proof "clean: nor can one that the refspec puts elsewhere, which goes with the push" --remote-branch t3/new
+own_repo; git symbolic-ref refs/heads/t3/alias refs/heads/t3/new; not_proof "clean: nor can a symbolic branch" --remote-branch t3/new
+own_repo; git -C "$T/origin.git" symbolic-ref refs/pull/7/head refs/heads/t3/new; not_proof "clean: nor can a symbolic PR head" --remote-branch t3/new
+own_repo; git tag kept t3/new; clean --safe "$own" --branch t3/new --remote-branch t3/new; check "clean: a tag is proof enough" "$RC $O" removed '["refs/heads/t3/new","origin/t3/new"]'
+own_repo; git push -q origin "$own:refs/pull/7/head"; start="$(world)"; hook cut 'cat; echo'; hook on-git 'case "$*" in *ls-remote*refs/pull/*) exit 96 ;; esac'; racy clean --safe "$own" --branch t3/new --remote-branch t3/new
+turned_down "clean: PR heads with a blank line after them aren't" "can.t read the PR heads"
+clean --safe "$own" --branch t3/new --remote-branch t3/new; check "clean: the head of a PR is proof enough" "$RC $O" removed '["refs/heads/t3/new","origin/t3/new"]'
 
 fi
 
@@ -930,6 +946,15 @@ clean_repo; git -C "$T/origin.git" symbolic-ref refs/heads/spec/old refs/heads/m
 git config protocol.version 0; keeps "keep: also with the old protocol, which doesn't tell" "symbolic ref on origin" clean --safe origin/main --remote-branch spec/old
 clean_repo; hook cut "tee '$FAKE/answer'; sed 's/^[0-9a-f]*/$(git rev-parse main)/' '$FAKE/answer'"; later="$(later main)"; git push -q origin "$later:refs/heads/$SP"; hook on-git "case \"\$*\" in *ls-remote*'refs/heads/$SP') exit 96 ;; esac"
 keeps "keep: a remote branch with two answers" "can.t be inspected" clean --safe origin/main --remote-branch "$SP"
+# only a row of exactly two fields and one newline says where the branch is, and only an empty answer that it is gone
+clean_repo
+for bad in "a third field|sed 's/\\t/\\trefs\\/heads\\/other\\t/'" "a blank line after it|cat; echo" "no newline|tr -d '\\n'" "nothing but a newline|cat >/dev/null; echo"; do
+  hook cut "${bad#*|}"; hook on-git "case \"\$*\" in *ls-remote*'refs/heads/$SP') exit 96 ;; esac"
+  keeps "keep: a remote branch, if the answer has ${bad%%|*}" "can.t be inspected" clean --safe origin/main --remote-branch "$SP"
+  check "keep: and it isn't taken for absent (${bad%%|*})" "$O" is 0 '.absent == []'
+  hook on-git "case \"\$*\" in *ls-remote*refs/heads/main) exit 96 ;; esac"; start="$(world)"; racy clean --safe origin/main --branch t3/spec
+  turned_down "keep: everything, if the answer for main has ${bad%%|*}" "can.t read main" 1
+done
 clean_repo; rm -rf "$T/second.git"; git clone -q --mirror "$T/origin.git" "$T/second.git"; git remote set-url --push origin "$T/second.git"
 keeps "keep: a remote branch, if pushes go to another repository" "doesn.t push to exactly" clean --safe origin/main --remote-branch "$SP"
 check "keep: and the other repository's branch is still there" "" git -C "$T/second.git" show-ref -q --verify "refs/heads/$SP"
@@ -1025,6 +1050,8 @@ clean_told() {
 }
 has_not() { ! has "$1"; }
 fault_repo() { clean_repo; later="$(later main)"; git push -q origin "$later:refs/heads/orch/ahead"; git fetch -q; }
+# These sweeps also fail the other tools the inspections use.
+case "$PART" in fault-clean*) for p in cat ls find realpath; do ln -s git "$T/faultbin/$p"; done ;; esac
 if part fault-clean; then
   fault_repo; clean_all() { spec --remote-branch orch/ahead; }
   sweep "fault: orch-cleanup removes nothing or reports what it removed" 1 1 clean_all '^git .*worktree remove ' clean_told stopped_clean
@@ -1032,6 +1059,12 @@ fi
 if part fault-clean-branch; then
   fault_repo; git -C "$T/w3" switch -q --detach; proof="$(git commit-tree -p main -m proof 'main^{tree}')"; git push -q origin "$proof:refs/pull/1/head"
   clean_refs() { clean --safe "$proof" --branch "$SP" --branch t3/spec --remote-branch "$SP" --remote-branch orch/ahead; }
+  # a bisect and a rebase elsewhere, of branches that are in no other record
+  echo t3/bisected > .git/worktrees/w1/BISECT_START; mkdir .git/worktrees/w2/rebase-merge; echo refs/heads/t3/rebased > .git/worktrees/w2/rebase-merge/head-name
+  printf 'refs/heads/t3/updated\n%s\n%s\n' "$SHA" "$SHA" > .git/worktrees/w2/rebase-merge/update-refs
+  snapshot; faulty 0 early clean_refs; reached=""
+  for b in rebased updated bisected; do reached+="$(sed -n "/^git update-ref /q;/^git check-ref-format refs\/heads\/t3\/$b\$/p" "$FAULT/calls" | wc -l) $(grep -c "^git check-ref-format refs/heads/t3/$b\$" "$FAULT/calls"), "; done
+  check "fault: the sweep reaches the rebase and bisect records before and after the first removal" "$reached" [ "$reached" = "1 2, 1 2, 1 2, " ]; restore
   sweep "fault: orch-cleanup does the same with branches alone" 1 1 clean_refs '^git update-ref ' clean_told stopped_clean
 fi
 

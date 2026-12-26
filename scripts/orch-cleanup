@@ -2,10 +2,11 @@
 # orch-cleanup --safe <sha>|<remote>/<main> [--worktree <path>] [--branch <name>]… [--remote-branch <name>]…
 # Removes what one finished piece of work left behind: a worktree, then local branches, then branches on the remote.
 # Each has to be fully contained in --safe or in the live remote main branch. --safe is a full commit id or exactly
-# <remote>/<main>, no other expression. A commit id that main doesn't contain also has to stay reachable: from another
-# branch, tag or remote-tracking ref here, or as the head of a PR on the remote. A worktree also has to be clean, with
-# nothing hidden from git status, and to have been on every --branch. If T3 renamed a branch while the worktree was on
-# it, the new name is followed. --force is never used.
+# <remote>/<main>, no other expression. A commit id that main doesn't contain also has to stay reachable: from a
+# branch or tag here that this call doesn't delete and that isn't symbolic, or as a refs/pull/<n>/head on the remote that
+# isn't symbolic. Remote-tracking refs never count, as deleting the branch can delete them too. A worktree also has to be
+# clean, with nothing hidden from git status, and to have been on every --branch. If T3 renamed a branch while the
+# worktree was on it, the new name is followed. --force is never used.
 #
 # It works through them in that order and stops at the first one it can't prove safe: that one and all after it are
 # kept. A branch that doesn't exist doesn't stop it: a local one is reported as kept, a remote one as absent. So use one call per leftover.
@@ -83,25 +84,31 @@ was_on_branches() {
   check_proof
 }
 
-# check_proof: refuse if --safe is only reachable through what this call removes, as nothing would keep the work then
+# check_proof: refuse unless the work in --safe stays reachable without what this call removes. The main branch, another
+# branch or a tag here, or the head of a PR on the remote will do.
 check_proof() {
-  local ref sym oid at name
+  local ref sym line prs=() row=$'^([0-9a-f]+)\t(refs/pull/[0-9]+/head)$'
   git merge-base --is-ancestor "${SAFE[0]}" "$MAIN_TIP" 2>/dev/null
   case $? in 0) return 0 ;; 1) ;; *) refuse "can't compare --safe with $REMOTE/$MAIN" ;; esac
-  ph_look_quiet git for-each-ref --contains "${SAFE[0]}" --format='%(refname) %(symref)' refs/heads refs/tags refs/remotes ||
+  ph_look_quiet git for-each-ref --contains "${SAFE[0]}" --format='%(refname) %(symref)' refs/heads refs/tags ||
     refuse "can't tell what else reaches --safe: $(ph_said "$PH_TMP/err")"
   while read -r ref sym; do
     [ -n "$ref" ] && [ -z "$sym" ] || continue
-    for name in ${BRANCHES[@]+"${BRANCHES[@]/#/refs/heads/}"} ${REMOTES[@]+"${REMOTES[@]/#/refs/remotes/$REMOTE/}"}; do
-      [ "$name" != "$ref" ] || continue 2
-    done
+    for line in ${BRANCHES[@]+"${BRANCHES[@]}"}; do [ "$ref" != "refs/heads/$line" ] || continue 2; done
     return 0
   done <<< "$GOT"
-  ph_look git ls-remote "$REMOTE" 'refs/pull/*/head' || refuse "can't read the PR heads on $REMOTE: $(ph_said "$PH_TMP/err")"
-  while IFS=$'\t' read -r oid at; do
-    if [ "$oid" = "${SAFE[0]}" ] && [[ "$at" =~ ^refs/pull/[0-9]+/head$ ]]; then return 0; fi
-  done <<< "$GOT"
-  refuse "--safe is only reachable through what this call would remove, so it doesn't show that the work is kept. For a PR, pass its head commit"
+  ph_look git -c protocol.version=2 ls-remote "$REMOTE" 'refs/pull/*/head' && ph_look_raw && [[ -z "$GOT" || "$GOT" == *$'\n' ]] ||
+    refuse "can't read the PR heads on $REMOTE: $(ph_said "$PH_TMP/err")"
+  if [ -n "$GOT" ]; then
+    while IFS= read -r line; do
+      [[ "$line" =~ $row ]] && ph_is_oid "${BASH_REMATCH[1]}" || refuse "can't read the PR heads on $REMOTE: unexpected output"
+      [[ "$line" != "${SAFE[0]}"* ]] || prs+=("${line#*$'\t'}")
+    done <<< "${GOT%$'\n'}"
+  fi
+  for ref in ${prs[@]+"${prs[@]}"}; do   # asked for by name, so that a symbolic one shows
+    if ph_cli_remote_ref "$ref" && [ "$GOT" = "${SAFE[0]}" ]; then return 0; fi
+  done
+  refuse "--safe is only reachable through what this call would remove, a remote-tracking ref or nothing, so it doesn't show that the work is kept. For a PR, pass its head commit"
 }
 
 # drop <name in the report> <command…>: run the command that removes it, unless something before it was kept
