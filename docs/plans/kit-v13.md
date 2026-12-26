@@ -145,3 +145,35 @@ Wave 1 (T1, T2, T5, T6) is merged into `kit-v13-int`. All v13 work lands there; 
 - Upgrade sets `REQUIRED_CHECKS` (`[]` where a repo has no CI, this repo included) and fixes `WORKTREE_SETUP` values that are not valid shell (six of seven repos checked); notes go after a `#`.
 
 **Accepted residuals in the scripts:** truncated-but-successful reads other than blobs and `ls-files`; clean/smudge filters; a worktree created in the instant before its branch is deleted; the window between the last PR re-read and GitHub's merge; hostile local checkouts. Not yet exercised for real: a GitHub merge, hosted CI, a Mybuddy notification.
+
+## Amendments after waves 2 and 3 (lead, 2026-12-27)
+
+T3, T4 and a new task T8 are merged into `kit-v13-int`. Only T7 remains.
+
+**T8 (added).** Safe removal moved out of skill prose into `scripts/orch-cleanup`, sharing code in `hooks/lib.sh` with `orch-merge`. Five review rounds had each found a defect in the hand-written helper, and one of them was also in `orch-merge`.
+
+**Contract changes since the first amendments:**
+- `orch-cleanup --safe <full commit OID | <remote>/<main>> [--worktree <path>] [--branch <name>]... [--remote-branch <name>]...`. One JSON object with `removed`, `kept` and `absent`. Only `orch/`, `spec/` and `t3/` branches can be named. It stops at the first thing it cannot prove safe, so the lead makes one call per leftover.
+- A tip is removable when the safe commit or the pinned main tip contains it. With `--remote-branch`, the safe commit must be in pinned main, else `refused`. With no remote branch there is no push, and an unmerged safe commit needs a non-symbolic branch, tag or remote-tracking ref the call leaves alone.
+- `orch-merge` deletes the task's remote branch after it confirms the merge by readback, when the reviewed SHA contains the remote tip (squash, rebase, merge and shard merges). `orch-cleanup` never deletes the remote branch of a closed unmerged PR or one left behind after a squash; `orch-sweep` lists those for the human.
+- Kit cleanups take one repository-wide lock (`ph-orch-cleanup.lock` in the git common dir). If it is busy `orch-cleanup` is `refused`; `orch-merge` reports `merged` with the reason in `kept`, and a re-run finishes cleanup.
+- A remote whose push URL differs from its fetch URL never has branches deleted.
+- Every `orch-ledger` and `orch-merge` call runs in the lead's main checkout.
+- Swarm: accepting a swarm authorises shard merges into `orch/NNNN-int` after review; the final PR keeps the full autonomy gate and `AUTO_MERGE` limits. The lead, not the integration task, runs each wave's Verify list; a wave is PASS only when every shard is merged and its full list passes. The lead may push `.ph-orch.json`, copied from main, to an existing integration branch to repair `WORKTREE_SETUP`; it is the only direct push the lead makes.
+- `REVIEW` verdict token: `approve` (canonical, as in `orch-review`); the lead accepts `approved` too.
+- After three open review rounds without approval, or sooner for a high-tier script change that keeps surfacing narrower cases, the lead states a threat model and offers the human a bounded final check: fixed scope, new findings filed as follow-ups.
+
+**T7 also owns, in addition to its listed files:** `hooks/session-start.sh`; `template/**` and `tests/template-test.sh`; `docs/specs/kit-v13.md`; and wording-only edits in `skills/orch-dispatch`, `orch-sweep`, `orch-swarm`, `orch-spec`, `orch-review` SKILL.md limited to the items below.
+
+**T7 work list carried from earlier tasks:**
+- Install `orch-ledger`, `orch-merge` and `orch-cleanup` onto PATH; add `orch-cleanup` to the "Scripts" line in `orch-dispatch`; name it in `orch-spec` and `LEAD.md`, which still describe removing reviewer worktrees by hand.
+- `hooks/session-start.sh`: stop asking before a kit upgrade (A5); list rows closed with `GBrain: pending` (F3).
+- Bump the `v12` marker lines in the template files with `VERSION`.
+- Upgrade step: set `REQUIRED_CHECKS` (`[]` where a repo has no CI, this repo included); fix `WORKTREE_SETUP` values that are not valid shell (notes go after a `#`); recommend GitHub's "Automatically delete head branches".
+- `LEAD.md §Autonomy`: one line for the shard-merge rule above. `LEAD.md` and `template/AGENTS.md`: the verdict token.
+- Plan template: a field for the per-wave Verify list of a swarm item.
+- `orch-dispatch`: line 174 says CI does not apply to a shard (reported checks still stop the merge); line 187 says to fix a broken `WORKTREE_SETUP` on main only. Trim the file where text repeats `LEAD.md` or a script's own behaviour (it grew from 22.9KB to about 31KB).
+- `orch-init` line 45 and `README.md` line 119: 4 running implementers, not 8 children. `orch-init` line 115: the `e2e` exception for unasked swarms.
+- Spec text to bring into line: G1 (lead runs wave checks), D6 line 119 (who deletes which remote branch), G4 (a `Risk: high` shard gets the `high` tier), C4 verdict token.
+
+**Accepted residuals in the scripts:** two `ls-files` calls returning the same truncated output; truncated-but-successful reads other than blobs and `ls-files`; a remote delete also removes the local ref the fetch mapping points at; the cleanup lock covers only kit scripts, not T3 or `git fetch --prune`; interrupted `orch-merge` cleanup does not report the removal in flight (a re-run finishes it); the window between the last PR re-read and GitHub's merge; hostile local checkouts. Not yet exercised for real: a GitHub merge, hosted CI, a Mybuddy notification, a swarm.
