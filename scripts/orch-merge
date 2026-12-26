@@ -253,7 +253,6 @@ cleanup_task() {
   ph_cli_drop_remote_branch "$BRANCH"
   case $? in
     0) note --arg b "$REMOTE/$BRANCH" '.evidence.branchesDeleted += [$b]' ;;
-    3) ;;   # already gone
     *) keep "$REMOTE/$BRANCH" "$WHY" ;;
   esac
 }

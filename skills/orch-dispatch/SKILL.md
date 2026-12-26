@@ -228,9 +228,9 @@ Never do a quick fix yourself in the main checkout, however small.
 ## Safe removal
 The one way to remove a review or spec worktree, or a leftover (`orch-sweep` §5). Identify a worktree by the path and branch the ledger log records, or by its own `orch/` or `spec/` branch, never by SHA. One call per worktree:
 ```bash
-orch-cleanup --safe <rev> [--worktree <path>] [--branch <name>]… [--remote-branch <name>]…
+orch-cleanup --safe <sha>|$REMOTE/$MAIN [--worktree <path>] [--branch <name>]… [--remote-branch <name>]…
 ```
-- `--safe` is the commit that must already contain the work. Work on the live `$REMOTE/$MAIN` is safe too.
+- `--safe` is the commit that must already contain the work: a full SHA, or exactly `$REMOTE/$MAIN`. Work on the live `$REMOTE/$MAIN` is safe too. A SHA has to stay reachable without what the call removes. For a review of an earlier round whose branch is gone, pass the PR's `headRefOid`.
 - With `--worktree`, name the logged starting branch as a `--branch`. The script checks that the worktree was on it, and follows a rename by T3.
 - It keeps anything in use, changed, hidden from git status, beyond `--safe` or unreadable, stops there, and keeps the rest of the call too. Exit 0 covers that: read `kept`, and report each entry with its reason.
 - If the worktree is already gone, leave out `--worktree`. `doesn't exist` for a branch needs no action.
