@@ -465,7 +465,7 @@ check "merge: gh only views, reads checks and merges" "$(cat "$FAKE/calls")" [ -
 check "merge: main fast-forwarded; candidate and main each verified" "$(git log --oneline)" [ "$(cat a) $(git rev-parse HEAD) $(verifies)" = "feature $(cat "$FAKE/merged") 2" ]
 check "merge: worktree and every task branch removed, t3/ included" "$O" [ "$(jq -r '.removed[]' <<< "$O") $(ls -d "$T/w1" 2>&1 | grep -c 'No such') [$(git branch --list 'orch/*' 't3/*')$(git ls-remote origin 'refs/heads/orch/*')]" = "$T/w1 1 []" ]
 check "merge: no scratch left" "$(git worktree list)" no_scratch
-merge; check "merge: rerun on a merged PR is harmless, and says that the remote branch is gone" "$RC $O" is 0 '.outcome == "merged" and .removed == [] and .kept == [{path:"origin/orch/0001-x",reason:"doesn'"'"'t exist"}]'
+merge; check "merge: rerun on a merged PR is harmless, and says that the remote branch is gone" "$RC $O" is 0 '.outcome == "merged" and .removed == [] and .kept == [] and .absent == ["origin/orch/0001-x"]'
 check "merge: rerun doesn't merge again" "" [ "$(merged_calls)" = 1 ]
 
 # --- cleanup
@@ -537,6 +537,12 @@ merge_repo; git push -q origin "$SHA:refs/heads/other"; hook on-merge "\$REALGIT
 check "cleanup: a remote branch that became symbolic is kept, and so is its target" "$O $(remote_refs)" eval 'is 0 "[.kept[] | select(.path == \"origin/$BR\") | .reason] == [\"is a symbolic ref on origin\"]" && [ -n "$(git ls-remote origin refs/heads/other)" ]'
 merge_repo; mkdir "$T/w1/private"; echo x > "$T/w1/private/only-copy"; chmod 000 "$T/w1/private"; merge; kept "cleanup: a folder that can't be read keeps the worktree" "inspected"; chmod 755 "$T/w1/private"
 merge_repo; git remote set-url --push origin "$T/nowhere.git"; merge; check "cleanup: a remote branch is kept if pushes go elsewhere" "$O" eval 'is 0 "any(.kept[]; .path == \"origin/$BR\" and (.reason | test(\"push\")))" && [ -n "$(git ls-remote origin "refs/heads/$BR")" ]'
+# GitHub may delete the merged branch itself
+merge_repo; hook on-view '[ ! -e "$FAKE/merged" ] || git -C "$FAKE/../origin.git" update-ref -d refs/heads/orch/0001-x'
+hook on-git 'case "$*" in *force-with-lease*) touch "$FAKE/pushed" ;; esac'; racy merge
+check "cleanup: a remote branch that is already gone is absent, not kept, and isn't pushed to" "$RC $O" eval 'is 0 ".removed == [\"$T/w1\"] and .kept == [] and .absent == [\"origin/$BR\"]" && [ ! -e "$FAKE/pushed" ]'
+merge_repo; hook on-git 'case "$*" in *"ls-remote --symref"*) exit 97 ;; esac'; racy merge
+check "cleanup: one that can't be read is kept, not absent" "$RC $O" is 0 ".absent == [] and (.kept | length == 1) and .kept[0].path == \"origin/$BR\" and (.kept[0].reason | test(\"inspected\"))"
 # a worktree git can't identify: listed with exit 0, but without the branch it is on, or not listed at all
 untold() { # <name> <reason>: merged, but every branch and worktree is still there
   chmod 644 .git/worktrees/w1/HEAD
@@ -820,9 +826,9 @@ clean --safe origin/main; turned_down "clean: nothing to remove is an error" "us
 clean --safe origin/main --force; turned_down "clean: there is no --force" "unknown argument" 1
 cd "$T/w1" || exit 1; clean --safe origin/main --branch t3/spec; cd "$R" || exit 1; turned_down "clean: refused in a linked worktree" "main checkout"
 hook on-git 'case "$*" in "fetch "*) exit 97 ;; esac'; racy clean --safe origin/main --branch t3/spec; turned_down "clean: a failed fetch removes nothing" "can.t fetch" 1
-mkdir -p "$T/nolib"; cp -r "$KIT/scripts" "$T/nolib/"; O="$("$T/nolib/scripts/orch-cleanup" 2>/dev/null)"; RC=$?; check "clean: without its library" "$RC $O" is 1 '.outcome == "error" and .removed == [] and .kept == [] and (.error | test("lib.sh"))'
+mkdir -p "$T/nolib"; cp -r "$KIT/scripts" "$T/nolib/"; O="$("$T/nolib/scripts/orch-cleanup" 2>/dev/null)"; RC=$?; check "clean: without its library" "$RC $O" is 1 '.outcome == "error" and .removed == [] and .kept == [] and .absent == [] and (.error | test("lib.sh"))'
 mkdir -p "$T/nojq"; for p in bash dirname readlink; do ln -sf "$(command -v "$p")" "$T/nojq/"; done
-O="$(PATH="$T/nojq" "$KIT/scripts/orch-cleanup" 2>/dev/null)"; RC=$?; check "clean: without jq installed" "$RC $O" is 1 '.outcome == "error" and .removed == [] and .kept == [] and (.error | test("jq"))'
+O="$(PATH="$T/nojq" "$KIT/scripts/orch-cleanup" 2>/dev/null)"; RC=$?; check "clean: without jq installed" "$RC $O" is 1 '.outcome == "error" and .removed == [] and .kept == [] and .absent == [] and (.error | test("jq"))'
 clean_repo; hook on-jq 'exit 97'; racy review; rm "$FAKE/on-jq"; check "clean: without jq it removes nothing" "$RC $O" is 2 '.removed == []'
 clean_repo; hook on-jq "[ -d '$T/w2' ] || exit 97"; racy review --remote-branch t3/none; rm "$FAKE/on-jq"
 check "clean: if jq fails after the first removal, what was removed is still told" "$RC $O" is 0 ".removed == [\"$T/w2\",\"refs/heads/t3/review\"]"
@@ -831,7 +837,7 @@ interrupt() { # <git command> <exit status of the hook> <orch-cleanup argumentsâ
   local cmd="$1" status="$2" pid; shift 2; rm -f "$FAKE/busy"
   hook on-git "case \"\$*\" in *'$cmd'*) touch '$FAKE/busy'; sleep 1; exit $status ;; esac"
   (PATH="$T/gitbin:$PATH" exec "$KIT/scripts/orch-cleanup" "$@" > "$T/o1" 2>/dev/null) & pid=$!
-  for _ in $(seq 200); do [ -e "$FAKE/busy" ] && break; sleep 0.05; done
+  while [ ! -e "$FAKE/busy" ] && kill -0 "$pid" 2>/dev/null; do sleep 0.05; done   # however slow the machine is
   kill -TERM "$pid"; wait "$pid"; RC=$?; O="$(cat "$T/o1")"; rm -f "$FAKE/on-git"
 }
 clean_repo; interrupt "worktree remove" 0 --safe "$SHA" --worktree "$T/w2" --branch t3/review
@@ -892,8 +898,10 @@ git -C "$T/w2" commit -q --allow-empty -m "t3/start to orch/x"; keeps "keep: a c
 mkdir "$T/w2/sub"; keeps "keep: a folder inside a worktree" "can.t be inspected" clean --safe "$SHA" --worktree "$T/w2/sub"
 keeps "keep: the main checkout" "isn.t a linked worktree" clean --safe "$SHA" --worktree "$R"
 keeps "keep: a path that isn't there" "no such folder" clean --safe "$SHA" --worktree "$T/nope" --branch t3/spec
-keeps "keep: a missing branch is reported" "doesn.t exist" clean --safe origin/main --branch t3/nope --remote-branch t3/nope
+hook on-git 'case "$*" in *force-with-lease*) touch "$FAKE/pushed" ;; esac'; keeps "keep: a missing local branch is reported" "doesn.t exist" clean --safe origin/main --branch t3/nope --remote-branch t3/nope
+check "keep: a missing remote one is absent, not kept, and isn't pushed to" "$O" eval 'is 0 "[.kept[].path] == [\"refs/heads/t3/nope\"] and .absent == [\"origin/t3/nope\"]" && [ ! -e "$FAKE/pushed" ]'
 hook on-git 'case "$*" in *ls-remote*refs/heads/spec*) exit 97 ;; esac'; keeps "keep: a remote branch that can't be read" "can.t be inspected" clean --safe origin/main --remote-branch "$SP"
+check "keep: and isn't taken for a missing one" "$O" is 0 '.absent == []'
 git branch t3/broken main; hook on-git 'case "$*" in "symbolic-ref -q refs/heads/t3/broken") echo garbage > .git/refs/heads/t3/broken ;; esac'; racy clean --safe origin/main --branch t3/broken
 check "keep: a broken ref isn't taken for a missing one" "$RC $O" is 0 '.removed == [] and (.kept[0].reason | test("can.t be inspected"))'; rm .git/refs/heads/t3/broken
 git symbolic-ref refs/heads/t3/alias refs/heads/t3/spec; keeps "keep: a symbolic ref" "symbolic ref" clean --safe origin/main --branch t3/alias

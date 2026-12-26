@@ -635,16 +635,17 @@ _ph_cli_remote_tip() {
 }
 
 # ph_cli_drop_remote_branch <name>: the same for a branch on the remote, where the lease makes the remote compare the
-# tip. It may be in use in a worktree, but not while there is one that can't be identified.
+# tip. It may be in use in a worktree, but not while there is one that can't be identified. 3 (the remote answered,
+# and has no such branch) goes in the report's "absent", not in "kept": there is nothing to look at.
 ph_cli_drop_remote_branch() {
   local ref="refs/heads/$1" url tip said
+  _ph_cli_remote_tip "$1" || return
+  tip="$GOT"
   WHY="can't tell where $REMOTE pushes to"
   ph_look git remote get-url "$REMOTE" && [ -n "$GOT" ] || return 1
   url="$GOT"
   ph_look git remote get-url --push --all "$REMOTE" || return 1
   [ "$GOT" = "$url" ] || { WHY="$REMOTE doesn't push to exactly the one repository it fetches from"; return 1; }
-  _ph_cli_remote_tip "$1" || return
-  tip="$GOT"
   ph_cli_worktrees && ph_cli_contained "$tip" && ph_cli_tracking "$1" || return 1
   PH_GOING=(remote "$1")
   if ! git push -q --no-follow-tags --force-with-lease="$ref:$tip" "$REMOTE" ":$ref" >/dev/null 2>"$PH_TMP/err"; then

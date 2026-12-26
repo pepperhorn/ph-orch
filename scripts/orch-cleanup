@@ -8,7 +8,7 @@
 # it, the new name is followed. --force is never used.
 #
 # It works through them in that order and stops at the first one it can't prove safe: that one and all after it are
-# kept. A branch that doesn't exist is reported as kept too, but doesn't stop it. So use one call per leftover.
+# kept. A branch that doesn't exist doesn't stop it: a local one is reported as kept, a remote one as absent. So use one call per leftover.
 # Only orch/, spec/ and t3/ branches can be named, so the main branch can't be deleted.
 #
 # Threat model: this protects against mistakes, races with other agents and failed commands, not against a hostile
@@ -17,13 +17,14 @@
 # the same wrong answer; and a starting branch renamed from elsewhere after the worktree left it, whose old name was
 # reused. In that last case the reused branch can go: it is contained in --safe and not in use, so only a name is lost.
 #
-# Prints one JSON object: outcome ("done", "refused" or "error"), safe, removed (names) and kept ({path, reason}).
+# Prints one JSON object: outcome ("done", "refused" or "error"), safe, removed (names), kept ({path, reason}) and
+# absent (names of remote branches that were already gone).
 # Exit: 0 done, also when things were kept; 2 refused, 1 error. An error can come after something was removed.
 set +e -uo pipefail   # every status is checked where it matters, also under bash -e
-. "$(dirname "$(readlink -f "$0")")/../hooks/lib.sh" || { echo '{"outcome":"error","removed":[],"kept":[],"error":"hooks/lib.sh could not be loaded"}'; exit 1; }
-command -v jq >/dev/null 2>&1 || { echo '{"outcome":"error","removed":[],"kept":[],"error":"jq is not installed"}'; exit 1; }
+. "$(dirname "$(readlink -f "$0")")/../hooks/lib.sh" || { echo '{"outcome":"error","removed":[],"kept":[],"absent":[],"error":"hooks/lib.sh could not be loaded"}'; exit 1; }
+command -v jq >/dev/null 2>&1 || { echo '{"outcome":"error","removed":[],"kept":[],"absent":[],"error":"jq is not installed"}'; exit 1; }
 
-REV="" WORKTREE="" BRANCHES=() REMOTES=() REMOVED=() KEPT=() STOP="" ITEM=""
+REV="" WORKTREE="" BRANCHES=() REMOTES=() REMOVED=() KEPT=() ABSENT=() STOP="" ITEM=""
 
 # What was removed and kept is held as JSON text, so it can be reported even if jq stops working halfway.
 json() { # <text> → a JSON string
@@ -34,7 +35,7 @@ json() { # <text> → a JSON string
   fi
   printf '"%s"' "$s"
 }
-cli_known() { local IFS=,; printf ',"removed":[%s],"kept":[%s]' "${REMOVED[*]-}" "${KEPT[*]-}"; }
+cli_known() { local IFS=,; printf ',"removed":[%s],"kept":[%s],"absent":[%s]' "${REMOVED[*]-}" "${KEPT[*]-}" "${ABSENT[*]-}"; }
 report() { # <outcome> <exit code> [error]
   local known; known="$(cli_known)"
   ph_cli_report "$1" "$2" --arg o "$1" --arg s "${SAFE[0]-}" --arg e "${3-}" --argjson k "{${known#,}}" \
@@ -111,7 +112,7 @@ drop() {
   "$@"; rc=$?
   case $rc in
     0) gone "$name" ;;
-    3) keep "$name" "$WHY" ;;
+    3) if [ "$1" = ph_cli_drop_remote_branch ]; then ABSENT+=("$(json "$name")"); else keep "$name" "$WHY"; fi ;;
     *) keep "$name" "$WHY"; STOP="not attempted, because $name was kept" ;;
   esac
   ph_cli_unlock

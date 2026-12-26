@@ -17,7 +17,8 @@
 # say so. Accepted: a worktree added on a branch in the instant before that branch is deleted, and anything that
 # changes between the final read and GitHub's own merge.
 #
-# Prints one JSON object: outcome, pr, sha, policy, merged (true, false or "unknown"), evidence, removed, kept.
+# Prints one JSON object: outcome, pr, sha, policy, merged (true, false or "unknown"), evidence, removed, kept and
+# absent (a remote branch that was already gone).
 # Exit: 0 merged; 2 not merged, or refused; 1 error, or merged but the main branch fails verify.
 set +e -uo pipefail   # every status is checked where it matters, also under bash -e
 . "$(dirname "$(readlink -f "$0")")/../hooks/lib.sh" || { echo '{"outcome":"error","error":"hooks/lib.sh could not be loaded"}'; exit 1; }
@@ -253,13 +254,14 @@ cleanup_task() {
   ph_cli_drop_remote_branch "$BRANCH"
   case $? in
     0) note --arg b "$REMOTE/$BRANCH" '.evidence.branchesDeleted += [$b]' ;;
+    3) note --arg b "$REMOTE/$BRANCH" '.absent += [$b]' ;;
     *) keep "$REMOTE/$BRANCH" "$WHY" ;;
   esac
 }
 
 # --- arguments
 ph_cli_start
-echo '{"evidence":{},"removed":[],"kept":[]}' > "$PH_TMP/state"
+echo '{"evidence":{},"removed":[],"kept":[],"absent":[]}' > "$PH_TMP/state"
 while [ $# -gt 0 ]; do
   case "$1" in
     --sha|--base|--verify)

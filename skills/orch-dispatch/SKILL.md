@@ -233,7 +233,7 @@ orch-cleanup --safe <sha>|$REMOTE/$MAIN [--worktree <path>] [--branch <name>]…
 - `--safe` is the commit that must already contain the work: a full SHA, or exactly `$REMOTE/$MAIN`. Work on the live `$REMOTE/$MAIN` is safe too. A SHA has to stay reachable without what the call removes. For a review of an earlier round whose branch is gone, pass the PR's `headRefOid`.
 - With `--worktree`, name the logged starting branch as a `--branch`. The script checks that the worktree was on it, and follows a rename by T3.
 - It keeps anything in use, changed, hidden from git status, beyond `--safe` or unreadable, stops there, and keeps the rest of the call too. Exit 0 covers that: read `kept`, and report each entry with its reason.
-- If the worktree is already gone, leave out `--worktree`. `doesn't exist` for a branch needs no action.
+- If the worktree is already gone, leave out `--worktree`. `doesn't exist` for a local branch, and anything in `absent` (remote branches already gone), needs no action.
 - `refused`: nothing changed. `error`: `removed` lists what went first.
 
 Never add `--force` or `rm` a worktree, or delete by hand what the script kept. Keep anything you can't identify.
