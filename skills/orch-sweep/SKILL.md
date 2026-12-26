@@ -57,12 +57,12 @@ Read-only. Do not edit files. Survey this repo and report at most 8 findings, ra
 Skip anything listed in the ledger's Suggestions table, including declined rows: <paste the table>.
 Final message: a markdown table | Kind | Suggestion | Evidence | Effort S/M/L | Value |.
 ```
-When it returns, add its findings to the Suggestions table (`Source: scan YYYY-MM-DD`) and update `Last health scan:` by hand in one commit, remove the scan's logged worktree and branch (`orch-dispatch` "Safe removal", `SAFE` is `$REMOTE/$MAIN`), and route any that fit the quick lane to step 3. The rest wait for the human.
+When it returns, add its findings to the Suggestions table (`Source: scan YYYY-MM-DD`) and update `Last health scan:` by hand in one commit, remove the scan's logged worktree and branch (`orch-dispatch` "Safe removal", `--safe` is `$REMOTE/$MAIN`), and route any that fit the quick lane to step 3. The rest wait for the human.
 
 ## 5. Leftover worktrees and branches
-`orch-merge` and the reviewer cleanup normally leave none. Find what they missed with `git worktree list` and `git for-each-ref --format='%(refname:short)' refs/heads/orch refs/heads/spec refs/heads/t3`. Look up each branch's PR with `gh pr list --head <branch> --state all --json number,state,headRefOid,baseRefName`. Something is a leftover only if no open PR uses it, no Active row or running thread needs it, and one of these holds. `SAFE` is the commit that must already contain its work:
+`orch-merge` and the reviewer cleanup normally leave none. Find what they missed with `git worktree list` and `git for-each-ref --format='%(refname:short)' refs/heads/orch refs/heads/spec refs/heads/t3`. Look up each branch's PR with `gh pr list --head <branch> --state all --json number,state,headRefOid,baseRefName`. Something is a leftover only if no open PR uses it, no Active row or running thread needs it, and one of these holds. `--safe` is the commit that must already contain its work:
 
-| Leftover | `SAFE` |
+| Leftover | `--safe` |
 |---|---|
 | `orch/K-<slug>`, any `-rN`, or a `t3/…` branch, whose PR is merged or closed and whose row, if it has one, is in Done | the PR's `headRefOid`, after `git fetch -q $REMOTE refs/pull/<n>/head` |
 | `spec/NNNN-<slug>` whose spec is merged, or whose row left through the quick lane | `$REMOTE/$MAIN` |
@@ -70,7 +70,7 @@ When it returns, add its findings to the Suggestions table (`Source: scan YYYY-M
 
 Leave everything else alone, above all a `t3/…` branch you can't tie to a PR or a logged review or scan: it may be another thread's work.
 
-For a **merged** `orch/` PR into the main branch, run `orch-merge <n> --sha <headRefOid>` again. It skips the merge, verifies `$MAIN` and cleans up under its own rules. For the rest, use `orch-dispatch` "Safe removal". Report what was removed, the space it freed (`du -sh` before removing), and each kept path with the reason.
+For a **merged** `orch/` PR into the main branch, run `orch-merge <n> --sha <headRefOid>` again. It skips the merge, verifies `$MAIN` and cleans up under its own rules. For the rest, run `orch-cleanup` once per leftover (`orch-dispatch` "Safe removal"). Report what was removed, the space it freed (`du -sh` before removing), and each kept path with the reason.
 
 ## 6. Batch, commit, report
 - Dispatch everything from 1-4 in **this one turn** (all `delegate_task` calls before waiting on any).

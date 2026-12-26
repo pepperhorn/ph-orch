@@ -23,7 +23,7 @@ set +e -uo pipefail   # every status is checked where it matters, also under bas
 . "$(dirname "$(readlink -f "$0")")/../hooks/lib.sh" || { echo '{"outcome":"error","error":"hooks/lib.sh could not be loaded"}'; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo '{"outcome":"error","error":"jq is not installed"}'; exit 1; }
 
-PR="" SHA="" BASE="" URL="" STATE="" POLICY="" MERGED=false MERGED_AS="" LOST="" TREE="" VERIFIES=() LOCKS=()
+PR="" SHA="" BASE="" URL="" STATE="" POLICY="" MERGED=false MERGED_AS="" LOST="" TREE="" VERIFIES=()
 
 # The parts of the report that grow are kept in a file: they can be too big for an argument. What was merged stays in
 # MERGED and MERGED_AS, so a failed note can't lose it.
@@ -59,19 +59,7 @@ drop_tree() { # the scratch worktree and its registration, even if a command mov
   }
   TREE=""
 }
-unlock() { [ "${#LOCKS[@]}" -eq 0 ] || rm -f "${LOCKS[@]}"; LOCKS=(); }
-cli_cleanup() { unlock; [ -z "${PH_ROOT:-}" ] || { cd "$PH_ROOT" && drop_tree; }; }
-
-# contained <commit>: is it part of the reviewed SHA? If not, or if git can't tell, 1 and WHY
-contained() {
-  git merge-base --is-ancestor "$1" "$SHA" 2>/dev/null
-  case $? in
-    0) return 0 ;;
-    1) WHY="has commits beyond the reviewed SHA ($1)" ;;
-    *) WHY="can't be compared with the reviewed SHA ($1)" ;;
-  esac
-  return 1
-}
+cli_cleanup() { ph_cli_unlock; [ -z "${PH_ROOT:-}" ] || { cd "$PH_ROOT" && drop_tree; }; }
 
 # view: read the PR → URL, STATE, DRAFT, FORK, BRANCH, PR_HEAD, PR_BASE, MERGEABLE, MERGE_STATE, MERGED_AS; or 1
 view() {
@@ -216,108 +204,58 @@ gate() {
 }
 blocked() { note --arg r "$2" '.evidence.reason = $r'; report "$1" 2; }
 
-# --- cleanup. A squash merge leaves the branch unmerged in git's eyes, so everything is gated on contained().
+# --- cleanup. A squash merge leaves the branch unmerged in git's eyes, so everything has to be in the reviewed SHA.
 is_task_branch() { [ "$1" = "$BRANCH" ] || [[ "$1" == "$BRANCH"-r* && "${1#"$BRANCH"-r}" =~ ^[0-9]+$ ]]; }
 
-# drop_worktree <path>: remove it if it still holds a task branch with nothing unmerged or unsaved. Otherwise 1 and WHY.
-# Sets STARTED_ON to the t3/ branch it was on before the task branch.
-drop_worktree() {
-  local dir lock line from
-  local unread="can't be inspected"
-  WHY="$unread"
-  ph_look git -C "$1" rev-parse --absolute-git-dir && [[ "$GOT" == "$WORKTREES"/* ]] || return 1
-  dir="$GOT"
-  # While these exist, git can't stage, commit or switch there: what is inspected is what gets removed.
-  for lock in "$dir/index.lock" "$dir/HEAD.lock"; do
-    (set -C; : > "$lock") 2>/dev/null || { WHY="in use: ${lock##*/} exists"; return 1; }
-    LOCKS+=("$lock")
-  done
-  ph_look git -C "$1" symbolic-ref -q HEAD && is_task_branch "${GOT#refs/heads/}" || { WHY="no longer on a branch of this task"; return 1; }
-  ph_look_oid git -C "$1" rev-parse -q --verify HEAD || return 1
-  contained "$GOT" || return 1
-  WHY="$unread"
-  ph_look git -C "$1" status --porcelain --untracked-files=normal --ignore-submodules=none || return 1
-  [ -z "$GOT" ] || { WHY="has uncommitted or untracked files: ${GOT:0:300}"; return 1; }
-  ph_look_hidden "$1" || return 1
-  [ -z "$GOT" ] || { WHY="has files hidden from git status (assume-unchanged or skip-worktree): ${GOT:0:300}"; return 1; }
-  ph_look git -C "$1" reflog show --format=%gs HEAD || return 1
-  while IFS= read -r line; do   # newest first, so the last match is where it started
+# on_task_branch: the check for ph_cli_drop_worktree. Sets STARTED_ON to the t3/ branch the worktree was on before the
+# task branch.
+on_task_branch() {
+  local line from
+  is_task_branch "$WT_BRANCH" || { WHY="no longer on a branch of this task"; return 1; }
+  for line in "${WT_LOG[@]}"; do   # newest first, so the last match is where it started
     [[ "$line" == "checkout: moving from t3/"*" to "* ]] || continue
     from="${line#checkout: moving from }"
     if is_task_branch "${from#* to }"; then STARTED_ON="${from%% to *}"; fi
-  done <<< "$GOT"
-  # no --force: git checks for modified and untracked files again itself
-  WHY="$(git -c status.showUntrackedFiles=normal worktree remove "$1" 2>&1)" || { WHY="${WHY:-git worktree remove failed}"; return 1; }
-}
-
-in_use() { # is local branch $1 checked out, being rebased or being bisected in any worktree? Yes if that can't be read.
-  local f
-  ph_look git worktree list --porcelain || return 0
-  [[ $'\n'"$GOT"$'\n' != *$'\n'"branch refs/heads/$1"$'\n'* ]] || return 0
-  for f in "$PH_COMMON"/{,worktrees/*/}{rebase-{merge,apply}/head-name,BISECT_START}; do
-    [ -e "$f" ] || continue
-    ph_look cat "$f" || return 0
-    [ "${GOT#refs/heads/}" != "$1" ] || return 0
   done
-  return 1
 }
 
 drop_branch() { # <local branch>
-  local ref="refs/heads/$1" tip err
-  ph_look git for-each-ref --format='%(objectname)' "$ref" || { keep "$ref" "can't be inspected"; return; }
-  [ -n "$GOT" ] || return 0   # already gone
-  tip="$GOT"
-  git symbolic-ref -q "$ref" >/dev/null 2>&1
-  case $? in 0) keep "$ref" "is a symbolic ref"; return ;; 1) ;; *) keep "$ref" "can't be inspected"; return ;; esac
-  if ! ph_is_oid "$tip"; then keep "$ref" "can't be inspected"
-  elif in_use "$1"; then keep "$ref" "in use in a worktree"
-  elif ! contained "$tip"; then keep "$ref" "$WHY"
-  elif err="$(git update-ref --no-deref -d "$ref" "$tip" 2>&1)"; then
-    git config --remove-section "branch.$1" 2>/dev/null
-    note --arg b "$1" '.evidence.branchesDeleted += [$b]'
-  else keep "$ref" "$err"; fi
-}
-
-drop_remote_branch() {
-  local name="$REMOTE/$BRANCH" ref="refs/heads/$BRANCH" oid at tip="" err
-  ph_look git ls-remote "$REMOTE" "$ref" || { keep "$name" "can't be inspected: $(ph_said "$PH_TMP/err")"; return; }
-  while IFS=$'\t' read -r oid at; do [ "$at" != "$ref" ] || tip="$oid"; done <<< "$GOT"
-  [ -n "$GOT" ] || return 0   # already gone
-  if ! ph_is_oid "$tip"; then keep "$name" "can't be inspected"
-  elif ! contained "$tip" || ! ph_cli_tracking "$BRANCH"; then keep "$name" "$WHY"
-  elif err="$(git push -q --no-follow-tags --force-with-lease="$ref:$tip" "$REMOTE" ":$ref" 2>&1)"; then
-    note --arg b "$name" '.evidence.branchesDeleted += [$b]'
-  else keep "$name" "${err:-the push to delete it failed}"; fi
+  ph_cli_drop_branch "$1"
+  case $? in
+    0) note --arg b "$1" '.evidence.branchesDeleted += [$b]' ;;
+    3) ;;   # already gone
+    *) keep "refs/heads/$1" "$WHY" ;;
+  esac
 }
 
 cleanup_task() {
-  local line path="" b worktrees; local -A held=() started=()
+  local i b paths branches; local -A held=() started=()
   PH_STEP="cleaning up; the PR is merged"
+  SAFE=("$SHA") SAFE_NAME="the reviewed SHA"
   if [[ "$BRANCH" != orch/* ]] || [ "$FORK" != false ]; then keep "$BRANCH" "not one of this repo's orch/ branches"; return; fi
-  ph_look realpath "$PH_COMMON" || { keep "$BRANCH" "can't find the worktree folder"; return; }
-  WORKTREES="$GOT/worktrees"
-  ph_look git worktree list --porcelain || { keep "$BRANCH" "can't list the worktrees"; return; }
-  worktrees="$GOT"
-  while IFS= read -r line; do
-    case "$line" in
-      "worktree "*) path="${line#worktree }" ;;
-      "branch refs/heads/"*)
-        b="${line#branch refs/heads/}"; STARTED_ON=""
-        is_task_branch "$b" || continue
-        if drop_worktree "$path"; then
-          note --arg p "$path" '.removed += [$p]'
-          [ -z "$STARTED_ON" ] || started[$STARTED_ON]=1
-        else keep "$path" "$WHY"; held[$b]=1; fi
-        unlock ;;
-    esac
-  done <<< "$worktrees"
+  ph_cli_worktrees || { keep "$BRANCH" "$WHY"; return; }
+  paths=("${WT_PATHS[@]}") branches=("${WT_BRANCHES[@]}")
+  for i in "${!paths[@]}"; do
+    is_task_branch "${branches[$i]}" || continue
+    STARTED_ON=""
+    if ph_cli_drop_worktree "${paths[$i]}" on_task_branch; then
+      note --arg p "${paths[$i]}" '.removed += [$p]'
+      [ -z "$STARTED_ON" ] || started[$STARTED_ON]=1
+    else keep "${paths[$i]}" "$WHY"; held[${branches[$i]}]=1; fi
+    ph_cli_unlock
+  done
   if ph_look git for-each-ref --format='%(refname:lstrip=2)' refs/heads/orch; then
     while IFS= read -r b; do
       if is_task_branch "$b" && [ -z "${held[$b]+x}" ]; then drop_branch "$b"; fi
     done <<< "$GOT"
   else keep "refs/heads/$BRANCH" "can't list the local branches"; fi
   for b in ${started[@]+"${!started[@]}"}; do drop_branch "$b"; done
-  drop_remote_branch
+  ph_cli_drop_remote_branch "$BRANCH"
+  case $? in
+    0) note --arg b "$REMOTE/$BRANCH" '.evidence.branchesDeleted += [$b]' ;;
+    3) ;;   # already gone
+    *) keep "$REMOTE/$BRANCH" "$WHY" ;;
+  esac
 }
 
 # --- arguments

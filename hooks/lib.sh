@@ -285,7 +285,7 @@ ph_list() {
   printf '%s' "$s"
 }
 
-# --- lead scripts (orch-ledger, orch-merge) ---
+# --- lead scripts (orch-ledger, orch-merge, orch-cleanup) ---
 # Each prints exactly one JSON object, whatever happens. The script defines fail <message>, which reports an error,
 # and may define cli_cleanup, and cli_known, which prints what it has written so far as JSON members, each after a
 # comma, without needing jq. PH_STEP says what it is doing, for messages about an interruption.
@@ -327,7 +327,7 @@ ph_cli_end() {
 }
 
 # ph_look <command…> → its exit status, with what it printed in GOT and its errors in $PH_TMP/err.
-# The rule both scripts follow: a command that inspects something has its status checked before its output is used, so a
+# The rule these scripts follow: a command that inspects something has its status checked before its output is used, so a
 # failed inspection never reads as an empty answer. Look with this, or check the status of a redirect to a file.
 ph_look() {
   GOT=""
@@ -427,3 +427,180 @@ ph_cli_cfg() {
 
 # ph_said <file> → the end of a command's output, short enough to pass as an argument
 ph_said() { tail -c 2000 "$1" 2>/dev/null | tr -d '\000'; }
+
+# --- removing finished worktrees and branches (orch-merge, orch-cleanup) ---
+# Nothing is removed unless every fact it depends on was read and understood. The three ph_cli_drop_ functions return 0
+# if the thing is gone because of them, 3 if it didn't exist, and otherwise 1 with the reason in WHY.
+SAFE=() SAFE_NAME=""   # the script sets these: the commits that keep the work reachable, and how to call them
+PH_LOCKS=()
+
+# ph_cli_contained <commit>: is it part of a commit in SAFE? If not, or if git can't tell, 1 and WHY
+ph_cli_contained() {
+  local c
+  WHY="has commits beyond $SAFE_NAME ($1)"
+  for c in ${SAFE[@]+"${SAFE[@]}"}; do
+    git merge-base --is-ancestor "$1" "$c" 2>/dev/null
+    case $? in 0) return 0 ;; 1) ;; *) WHY="can't be compared with $SAFE_NAME ($1)"; return 1 ;; esac
+  done
+  return 1
+}
+
+# ph_cli_worktrees → WT_PATHS and, at the same index, WT_BRANCHES (empty if detached or bare). 1 and WHY unless every
+# registered worktree is listed and known to be on a branch, detached at a commit or bare: one that isn't could be on
+# any branch. Git lists a worktree whose HEAD it can't read with exit 0 and neither line, and leaves out one whose
+# registration it can't read.
+ph_cli_worktrees() {
+  local rec="" line dirs=() oid='([0-9a-f]{40}|[0-9a-f]{64})'
+  local known=$'^worktree ([^\n]+)\n(bare|HEAD '"$oid"$'\n(branch refs/heads/([^\n]+)|detached))\n((locked|prunable)[^\n]*\n)*$'
+  WT_PATHS=() WT_BRANCHES=()
+  WHY="can't list the worktrees"
+  ph_look git worktree list --porcelain || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [ -n "$line" ]; then rec+="$line"$'\n'; continue; fi
+    [[ "$rec" =~ $known ]] && [[ "${BASH_REMATCH[4]}" != detached || "${BASH_REMATCH[3]}" == *[1-9a-f]* ]] || break
+    WT_PATHS+=("${BASH_REMATCH[1]}"); WT_BRANCHES+=("${BASH_REMATCH[5]}"); rec=""
+  done < "$PH_TMP/look"
+  [ -z "$rec" ] || { WHY="can't tell what is checked out in ${rec%%$'\n'*}, so every branch counts as in use"; return 1; }
+  if [ -e "$PH_COMMON/worktrees" ]; then
+    ph_look find "$PH_COMMON/worktrees/" -mindepth 1 -maxdepth 1 || return 1
+    [ -z "$GOT" ] || mapfile -t dirs <<< "$GOT"
+  fi
+  [ "${#WT_PATHS[@]}" -eq $((${#dirs[@]} + 1)) ] ||
+    { WHY="git lists ${#WT_PATHS[@]} worktrees but ${#dirs[@]} are registered besides the main one, so every branch counts as in use"; return 1; }
+}
+
+# ph_cli_in_use <branch>: 0 and WHY if a worktree has it checked out or is rebasing or bisecting it, or if that can't be
+# read
+ph_cli_in_use() {
+  local b dir op
+  ph_cli_worktrees || return 0
+  WHY="in use in a worktree"
+  for b in "${WT_BRANCHES[@]}"; do [ "$b" != "$1" ] || return 0; done
+  for dir in "$PH_COMMON" "$PH_COMMON"/worktrees/*; do
+    for op in "$dir"/rebase-merge "$dir"/rebase-apply; do
+      [ -e "$op" ] || continue
+      WHY="can't tell what is being rebased in $dir"
+      ph_look ls -A "$op" || return 0
+      if [ ! -e "$op/head-name" ] && [ -e "$op/applying" ]; then continue; fi   # git am, which is on a listed branch
+      ph_look cat "$op/head-name" && [[ "$GOT" == refs/heads/?* || "$GOT" == "detached HEAD" ]] || return 0
+      if [ -e "$op/update-refs" ]; then b="$GOT"; ph_look cat "$op/update-refs" || return 0; GOT="$b"$'\n'"$GOT"; fi
+      WHY="in use in a worktree"
+      [[ $'\n'"$GOT"$'\n' != *$'\n'"refs/heads/$1"$'\n'* ]] || return 0
+    done
+    [ -e "$dir/BISECT_START" ] || continue
+    WHY="can't tell what is being bisected in $dir"
+    ph_look cat "$dir/BISECT_START" && [ -n "$GOT" ] || return 0
+    WHY="in use in a worktree"
+    [ "${GOT#refs/heads/}" != "$1" ] || return 0
+  done
+  return 1
+}
+
+# _ph_cli_head <dir> → GOT, "<commit> <branch>", with an empty branch if HEAD is detached
+_ph_cli_head() {
+  local oid
+  ph_look_oid git -C "$1" rev-parse -q --verify HEAD || return 1
+  oid="$GOT"
+  ph_look git -C "$1" symbolic-ref -q HEAD
+  case $? in 0) [[ "$GOT" == refs/heads/?* ]] || return 1 ;; 1) GOT="" ;; *) return 1 ;; esac
+  GOT="$oid ${GOT#refs/heads/}"
+}
+
+# ph_cli_drop_worktree <path> <check>: remove a linked worktree with nothing unsaved in it and its HEAD in SAFE. <check>
+# is the script's own test. It reads WT_BRANCH (empty if detached) and WT_LOG, HEAD's reflog messages, newest first, and
+# returns 1 with WHY to keep the worktree.
+# From inspection to removal it holds the locks git itself takes to stage, commit or switch there, so neither git nor
+# another run of these scripts can change what was inspected.
+ph_cli_drop_worktree() {
+  local path dir lock head i at="" unread="can't be inspected"
+  [ -e "$1" ] || { WHY="$unread: there is no such folder"; return 1; }
+  WHY="$unread"
+  ph_look realpath -e "$1" || return 1; path="$GOT"
+  ph_look git -C "$path" rev-parse --show-toplevel && [ "$GOT" = "$path" ] || return 1
+  ph_look realpath -e "$PH_COMMON" || return 1; dir="$GOT/worktrees"
+  ph_look git -C "$path" rev-parse --absolute-git-dir || return 1
+  [[ "$GOT" == "$dir"/* ]] || { WHY="isn't a linked worktree of this repo"; return 1; }
+  dir="$GOT"
+  for lock in "$dir/index.lock" "$dir/HEAD.lock"; do
+    (set -C; : > "$lock") 2>/dev/null || { WHY="in use: ${lock##*/} exists"; return 1; }
+    PH_LOCKS+=("$lock")
+  done
+  ph_cli_worktrees || return 1
+  WHY="$unread"
+  _ph_cli_head "$path" || return 1
+  head="$GOT" WT_BRANCH="${GOT#* }"
+  for i in "${!WT_PATHS[@]}"; do
+    [ "${WT_PATHS[$i]}" != "$path" ] || at="$i"
+    [[ "${WT_PATHS[$i]}" != "$path"/* ]] || { WHY="has another worktree inside it: ${WT_PATHS[$i]}"; return 1; }
+  done
+  [ -n "$at" ] && [ "${WT_BRANCHES[$at]}" = "$WT_BRANCH" ] || return 1
+  ph_look git -C "$path" reflog show --format=%gs HEAD || return 1
+  mapfile -t WT_LOG <<< "$GOT"
+  "$2" || return 1
+  for i in rebase-merge rebase-apply sequencer BISECT_START MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
+    [ ! -e "$dir/$i" ] || { WHY="is in the middle of a rebase, merge, bisect or similar ($i exists)"; return 1; }
+  done
+  ph_cli_contained "${head% *}" || return 1
+  WHY="$unread"
+  ph_look git -C "$path" status --porcelain --untracked-files=normal --ignore-submodules=none || return 1
+  [ -z "$GOT" ] || { WHY="has uncommitted or untracked files: ${GOT:0:300}"; return 1; }
+  ph_look_hidden "$path" || return 1
+  [ -z "$GOT" ] || { WHY="has files hidden from git status (assume-unchanged or skip-worktree): ${GOT:0:300}"; return 1; }
+  _ph_cli_head "$path" || return 1
+  [ "$GOT" = "$head" ] || { WHY="changed while it was inspected"; return 1; }
+  # no --force: git checks for modified and untracked files again itself
+  if ! git -c status.showUntrackedFiles=normal worktree remove "$path" >/dev/null 2>"$PH_TMP/err"; then
+    WHY="$(ph_said "$PH_TMP/err")"; WHY="${WHY:-git worktree remove failed}"
+    [ ! -e "$dir" ] || return 1
+    [ ! -e "$path" ] || { PH_LOCKS=(); WHY="was removed only in part: $WHY"; return 1; }
+  fi
+  PH_LOCKS=()   # they went with it
+}
+ph_cli_unlock() { [ "${#PH_LOCKS[@]}" -eq 0 ] || rm -f "${PH_LOCKS[@]}"; PH_LOCKS=(); }
+
+# _ph_cli_tip <ref> → 0 and GOT, the commit it points at; 3 if there is no such ref; 1 if that can't be read
+_ph_cli_tip() {
+  ph_look git for-each-ref --format='%(objectname)' "$1" && [ ! -s "$PH_TMP/err" ] || return 1   # it only warns about a broken ref
+  [ -n "$GOT" ] || return 3
+  ph_is_oid "$GOT"
+}
+
+# ph_cli_drop_branch <name>: delete a local branch that is in SAFE and not in use, at the tip that was inspected
+ph_cli_drop_branch() {
+  local ref="refs/heads/$1" tip
+  WHY="can't be inspected"
+  git symbolic-ref -q "$ref" >/dev/null 2>&1
+  case $? in 0) WHY="is a symbolic ref"; return 1 ;; 1) ;; *) return 1 ;; esac
+  _ph_cli_tip "$ref" || return
+  tip="$GOT"
+  ! ph_cli_in_use "$1" && ph_cli_contained "$tip" || return 1
+  if ! git update-ref --no-deref -d "$ref" "$tip" 2>"$PH_TMP/err"; then
+    WHY="$(ph_said "$PH_TMP/err")"; WHY="${WHY:-git update-ref failed}"
+    _ph_cli_tip "$ref"
+    [ $? -eq 3 ] || return 1   # 3: it failed only after deleting the branch
+  fi
+  git config --remove-section "branch.$1" 2>/dev/null || :   # it may have none
+}
+
+# _ph_cli_remote_tip <branch> → the same as _ph_cli_tip, for a branch on the remote
+_ph_cli_remote_tip() {
+  local ref="refs/heads/$1" oid at tip=""
+  ph_look git ls-remote "$REMOTE" "$ref" || return 1
+  [ -n "$GOT" ] || return 3
+  while IFS=$'\t' read -r oid at; do [ "$at" != "$ref" ] || tip="$oid"; done <<< "$GOT"
+  GOT="$tip"; ph_is_oid "$tip"
+}
+
+# ph_cli_drop_remote_branch <name>: the same for a branch on the remote, where the lease makes the remote compare the
+# tip. It may be in use in a worktree, but not while there is one that can't be identified.
+ph_cli_drop_remote_branch() {
+  local ref="refs/heads/$1" tip
+  _ph_cli_remote_tip "$1"
+  case $? in 0) tip="$GOT" ;; 3) return 3 ;; *) WHY="can't be inspected: $(ph_said "$PH_TMP/err")"; return 1 ;; esac
+  ph_cli_worktrees && ph_cli_contained "$tip" && ph_cli_tracking "$1" || return 1
+  if ! git push -q --no-follow-tags --force-with-lease="$ref:$tip" "$REMOTE" ":$ref" >/dev/null 2>"$PH_TMP/err"; then
+    WHY="$(ph_said "$PH_TMP/err")"; WHY="${WHY:-the push to delete it failed}"
+    _ph_cli_remote_tip "$1"
+    [ $? -eq 3 ] || return 1   # 3: it failed only after deleting the branch
+  fi
+}

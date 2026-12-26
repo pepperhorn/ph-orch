@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# orch-cleanup --safe <rev> [--worktree <path>] [--branch <name>]… [--remote-branch <name>]…
+# Removes what one finished piece of work left behind: a worktree, then local branches, then branches on the remote.
+# Each has to be fully contained in --safe or in the live remote main branch. A worktree also has to be clean, with
+# nothing hidden from git status, and to have been on every --branch. If T3 renamed a branch while the worktree was on
+# it, the new name is followed. --force is never used.
+#
+# It works through them in that order and stops at the first one it can't prove safe: that one and all after it are
+# kept. A branch that doesn't exist is reported as kept too, but doesn't stop it. So use one call per leftover.
+# Only orch/, spec/ and t3/ branches can be named, so the main branch can't be deleted.
+#
+# Threat model: this protects against mistakes, races with other agents and failed commands, not against a hostile
+# local checkout. Any inspection that fails or returns something malformed means: keep it, and say so. Accepted: a
+# worktree added on a branch in the instant before that branch is deleted.
+#
+# Prints one JSON object: outcome ("done", "refused" or "error"), safe, removed (names) and kept ({path, reason}).
+# Exit: 0 done, also when things were kept; 2 refused, 1 error. An error can come after something was removed.
+set +e -uo pipefail   # every status is checked where it matters, also under bash -e
+. "$(dirname "$(readlink -f "$0")")/../hooks/lib.sh" || { echo '{"outcome":"error","error":"hooks/lib.sh could not be loaded"}'; exit 1; }
+command -v jq >/dev/null 2>&1 || { echo '{"outcome":"error","error":"jq is not installed"}'; exit 1; }
+
+REV="" WORKTREE="" BRANCHES=() REMOTES=() REMOVED=() KEPT=() STOP=""
+
+# What was removed and kept is held as JSON text, so it can be reported even if jq stops working halfway.
+json() { # <text> → a JSON string
+  local LC_ALL=C s="$1" b='\' q='"'
+  s="${s//"$b"/"$b$b"}"; s="${s//"$q"/"$b$q"}"; printf '"%s"' "${s//[[:cntrl:]]/ }"
+}
+cli_known() { local IFS=,; printf ',"removed":[%s],"kept":[%s]' "${REMOVED[*]-}" "${KEPT[*]-}"; }
+report() { # <outcome> <exit code> [error]
+  local known; known="$(cli_known)"
+  ph_cli_report "$1" "$2" --arg o "$1" --arg s "${SAFE[0]-}" --arg e "${3-}" --argjson k "{${known#,}}" \
+    '{outcome:$o,safe:(if $s == "" then null else $s end)} + $k + (if $e == "" then {} else {error:$e} end)'
+}
+fail()   { report error 1 "$1"; }
+refuse() { report refused 2 "$1"; }
+cli_cleanup() { ph_cli_unlock; }
+keep() { KEPT+=("{\"path\":$(json "$1"),\"reason\":$(json "${2:0:500}")}"); }
+ours() { [[ "$1" =~ ^(orch|spec|t3)/. ]] && ph_look git check-ref-format "refs/heads/$1"; }
+
+# was_on_branches: the check for ph_cli_drop_worktree. HEAD's reflog has to show the worktree on each of BRANCHES, which
+# then get their current names.
+was_on_branches() {
+  local n i b seen line
+  for n in ${BRANCHES[@]+"${!BRANCHES[@]}"}; do
+    b="${BRANCHES[$n]}" seen=""
+    [ "$b" != "$WT_BRANCH" ] || seen=1
+    for ((i = ${#WT_LOG[@]} - 1; i >= 0; i--)); do   # oldest first, to follow renames in order
+      line="${WT_LOG[$i]}"
+      if [[ "$line" =~ ^checkout:\ moving\ from\ ([^ ]+)\ to\ ([^ ]+)$ ]]; then
+        if [ "${BASH_REMATCH[1]}" = "$b" ] || [ "${BASH_REMATCH[2]}" = "$b" ]; then seen=1; fi
+      elif [[ "$line" =~ ^Branch:\ renamed\ refs/heads/([^ ]+)\ to\ refs/heads/([^ ]+)$ ]]; then
+        if [ "${BASH_REMATCH[1]}" = "$b" ]; then b="${BASH_REMATCH[2]}"; fi
+        if [ "${BASH_REMATCH[2]}" = "$b" ]; then seen=1; fi
+      fi
+    done
+    [ -n "$seen" ] || { WHY="was never on $b"; return 1; }
+    ours "$b" || { WHY="its branch ${BRANCHES[$n]} is now $b, which isn't an orch/, spec/ or t3/ branch"; return 1; }
+    BRANCHES[$n]="$b"
+  done
+}
+
+# drop <name in the report> <command…>: run the command that removes it, unless something before it was kept
+drop() {
+  local name="$1" rc; shift
+  [ -z "$STOP" ] || { keep "$name" "$STOP"; return; }
+  PH_STEP="removing $name; check whether it is gone"
+  "$@"; rc=$?
+  case $rc in
+    0) REMOVED+=("$(json "$name")") ;;
+    3) keep "$name" "doesn't exist" ;;
+    *) keep "$name" "$WHY"; STOP="not attempted, because $name was kept" ;;
+  esac
+  ph_cli_unlock
+}
+
+# --- arguments
+ph_cli_start
+while [ $# -gt 0 ]; do
+  case "$1" in --safe|--worktree|--branch|--remote-branch) ;; *) fail "unknown argument: $1" ;; esac
+  [ $# -ge 2 ] || fail "$1 needs a value"
+  [[ "$2" =~ [^[:space:]] ]] || refuse "$1 is empty"
+  case "$1" in
+    --safe) [ -z "$REV" ] || fail "only one --safe"; REV="$2" ;;
+    --worktree) [ -z "$WORKTREE" ] || fail "only one --worktree"; WORKTREE="$2" ;;
+    --branch) BRANCHES+=("$2") ;;
+    --remote-branch) REMOTES+=("$2") ;;
+  esac
+  shift 2
+done
+[ -n "$REV" ] && [ -n "$WORKTREE${BRANCHES[*]-}${REMOTES[*]-}" ] ||
+  fail "usage: orch-cleanup --safe <rev> [--worktree <path>] [--branch <name>]… [--remote-branch <name>]…"
+case "$WORKTREE" in ""|/*) ;; *) WORKTREE="$PWD/$WORKTREE" ;; esac
+
+PH_STEP="checking the repo"
+ph_cli_checkout || refuse "$WHY"
+for b in ${BRANCHES[@]+"${BRANCHES[@]}"} ${REMOTES[@]+"${REMOTES[@]}"}; do
+  ours "$b" && [ "$b" != "$MAIN" ] || refuse "$b isn't an orch/, spec/ or t3/ branch"
+  case "$REV" in "$b"|"heads/$b"|"refs/heads/$b"|"$REMOTE/$b"|"remotes/$REMOTE/$b"|"refs/remotes/$REMOTE/$b")
+    refuse "--safe $REV is one of the branches to remove, so it doesn't show that the work is kept anywhere else" ;;
+  esac
+done
+ph_cli_tracking "$MAIN" || refuse "$WHY"
+ph_cli_fetch "$MAIN" || fail "$WHY"
+tip="$GOT"
+[[ "$REV" != -* ]] && ph_look_oid git rev-parse -q --verify "$REV^{commit}" || refuse "--safe $REV isn't a commit in this repo"
+SAFE=("$GOT") SAFE_NAME="$REV"
+[ "$GOT" = "$tip" ] || { SAFE+=("$tip"); SAFE_NAME+=" and $REMOTE/$MAIN"; }
+
+# --- the removals
+[ -z "$WORKTREE" ] || drop "$WORKTREE" ph_cli_drop_worktree "$WORKTREE" was_on_branches
+for b in ${BRANCHES[@]+"${BRANCHES[@]}"}; do drop "refs/heads/$b" ph_cli_drop_branch "$b"; done
+for b in ${REMOTES[@]+"${REMOTES[@]}"}; do drop "$REMOTE/$b" ph_cli_drop_remote_branch "$b"; done
+report "done" 0

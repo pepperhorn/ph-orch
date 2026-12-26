@@ -52,7 +52,7 @@ Require plan review for swarms and for any plan touching schema or migrations, a
    Give each finding a severity, evidence and a fix. Add Coverage and Limitations as in the `orch-review` skill §5, and the blob SHA you reviewed.
    End your final message with exactly this line: REVIEW NNNN verdict=<APPROVED|REVISE|BLOCKED> sha=<commit> url=none
    ```
-4. Set Waiting on to `review <clientRequestId>`, naming both seats, and log each seat's IDs, worktree path and starting branch (C). As they return, log each verdict with the reviewer's vendor, the author's vendor, the plan commit and blob SHA, and your disposition for each finding (see E). Then remove each seat's own worktree and branch ("Safe removal"; `SAFE` is the plan commit).
+4. Set Waiting on to `review <clientRequestId>`, naming both seats, and log each seat's IDs, worktree path and starting branch (C). As they return, log each verdict with the reviewer's vendor, the author's vendor, the plan commit and blob SHA, and your disposition for each finding (see E). Then remove each seat's own worktree and branch ("Safe removal"; `--safe` is the plan commit).
 5. **The gate**: every seat returned `APPROVED` for the current plan blob. `BLOCKED` and failed runs never count. After an edit to the plan, every seat reviews the new blob. If you rejected a seat's findings and the blob didn't change, only that seat needs a fresh round, with your dispositions. After 3 rounds without approval, take the unresolved findings to the human.
 6. Before B, check that `git rev-parse HEAD:<plan path>` is the approved blob and that `git diff HEAD -- <plan path>` is empty. A spec edit since the reviewed commit that changes acceptance criteria, scope, or a contract also needs a fresh plan review. Log other spec clarifications and keep the approval.
 
@@ -149,7 +149,7 @@ Record each launch with the call shown in D.
 
 **When it returns**, read the `REVIEW` line. `approve` and `approved` mean the same. A verdict counts only for the SHA you asked for, and the merge is gated on that SHA. Record it with the call below, then do the reviewer cleanup.
 
-**Reviewer cleanup.** Once a verdict is recorded, whatever it is, remove that child's logged worktree and starting branch ("Safe removal"; `SAFE` is the reviewed SHA). **Never remove the implementer's worktree here**: it stays through every fix round, and `orch-merge` removes it after the merge.
+**Reviewer cleanup.** Once a verdict is recorded, whatever it is, remove that child's logged worktree and starting branch ("Safe removal"; `--safe` is the reviewed SHA). **Never remove the implementer's worktree here**: it stays through every fix round, and `orch-merge` removes it after the merge.
 
 - **`approve`**: check `LEAD.md` §Autonomy and §Tripwires. If they let you merge, run `orch-ledger set <K> --status ready --waiting "lead: merge" --log "approved at <sha>"` and go to F in the same turn. Otherwise use `--waiting "human: approve merge of <PR url>"`, name the limit or tripwire, and ask.
 - **`changes-requested`**: decide on each finding before resuming the implementer. Write `accept` or `reject` with the reason in the resume message and the ledger log. If another round remains, resume the implementer as in D with the PR URL, the reviewed SHA and the dispositions. Ask it to address the accepted findings with the `orch-fix` skill ("Review findings"), which lets it push back with evidence.
@@ -211,7 +211,7 @@ Use it for one small concern that needs no spec: a bug fix, a typo, a failing te
    - **The item already has one** (for example its spec session sent `quick NNNN: …`): keep the row and its key. Don't allocate a new number. Mark its title `[quick]` by hand.
    - **No row**: add one with the next `NNNN`, title `[quick] <title>`, status `dispatched` and Waiting on `lead: delegate`.
 2. Write a short handoff from the template with type `quick`. Fill in only Goal, Files you own, Acceptance criteria, and Verify with (plus the header fields C's brief needs). Use the same **Verify with** guidance as in B. Commit and push it with the row edit.
-3. For a reused row, run `orch-ledger set NNNN --status dispatched --waiting "lead: delegate" --log "<why it went quick>"`. That clears the spec-session wait. Add `--autonomy gated` if the row had a higher level. Then remove the spec session's worktree and its `spec/NNNN-<slug>` branch, local and remote ("Safe removal"; `SAFE` is `$REMOTE/$MAIN`).
+3. For a reused row, run `orch-ledger set NNNN --status dispatched --waiting "lead: delegate" --log "<why it went quick>"`. That clears the spec-session wait. Add `--autonomy gated` if the row had a higher level. Then remove the spec session's worktree and its `spec/NNNN-<slug>` branch, local and remote ("Safe removal": `orch-cleanup --safe $REMOTE/$MAIN --worktree <path> --branch spec/NNNN-<slug> --remote-branch spec/NNNN-<slug>`).
 4. Delegate it exactly as in C (`clientRequestId: "NNNN-impl-r1"`). Batch it with any other ready work in the same turn.
 5. From there it's the normal path: D (draft PR) → E (review, `light` when `LEAD.md` allows it) → F (merge under `AUTO_MERGE`) → G with `none` if there's nothing worth remembering.
 
@@ -226,62 +226,17 @@ Never do a quick fix yourself in the main checkout, however small.
 5. Harvest suggestions: copy anything worth keeping from reviewers' `Suggestions (non-blocking)` sections and return handoffs' Follow-ups into the ledger's Suggestions table, skipping existing and declined ones. Close the report with up to 3 next steps (`LEAD.md` §Autonomy).
 
 ## Safe removal
-The one way to remove a review or spec worktree, or a leftover (`orch-sweep` §5). Identify a worktree by the path and branch the ledger log records, or by its own `orch/` or `spec/` branch, never by SHA. `SAFE` is the commit that must already contain the work; work on `$REMOTE/$MAIN` is safe too.
+The one way to remove a review or spec worktree, or a leftover (`orch-sweep` §5). Identify a worktree by the path and branch the ledger log records, or by its own `orch/` or `spec/` branch, never by SHA. One call per worktree:
 ```bash
-safe_remove() ( # <worktree path, or ""> <SAFE> <branch>…, or "" <SAFE> $REMOTE/<branch>; exits 0 and reports, whatever the shell options
-  p=${1-} safe=${2-} names=()
-  keep() { echo "kept $1: $2"; }; stop() { keep "$p" "$1"; exit 0; }
-  [ $# -ge 2 ] && [ -n "${REMOTE-}" ] && [ -n "${MAIN-}" ] && shift 2 || stop "needs a path, SAFE, REMOTE and MAIN"
-  held() { git merge-base --is-ancestor "$1" "$safe" || git merge-base --is-ancestor "$1" "$REMOTE/$MAIN"; } 2>/dev/null
-  used() { # checked out, or in a rebase or bisect? Yes if that can't be read
-    out=$(git worktree list --porcelain) && dir=$(git rev-parse --git-common-dir) || return 0
-    known=$'^worktree [^\n]+\n(bare|HEAD ([0-9a-f]{40}|[0-9a-f]{64})\n(branch refs/heads/([^\n]+)|detached))(\n(locked|prunable)[^\n]*)*$'
-    out+=$'\n\n'
-    while [ -n "$out" ]; do   # a record that isn't on a branch, detached at a commit or bare could hold any branch
-      rec=${out%%$'\n\n'*} out=${out#*$'\n\n'}
-      [[ $rec =~ $known ]] && [ "${BASH_REMATCH[4]}" != "$1" ] &&
-        [[ ${BASH_REMATCH[3]} != detached || ${BASH_REMATCH[2]} == *[1-9a-f]* ]] || return 0
-    done
-    for f in "$dir"/{,worktrees/*/}{rebase-*/head-name,BISECT_START}; do
-      [ -e "$f" ] || continue
-      out=$(cat "$f") && [ "${out#refs/heads/}" != "$1" ] || return 0
-    done
-    return 1
-  }
-  if [ -n "$p" ]; then
-    top=$(git -C "$p" rev-parse --show-toplevel) && real=$(realpath "$p") && [ "$top" = "$real" ] && head=$(git -C "$p" rev-parse --verify HEAD) &&
-      log=$(git -C "$p" reflog --format=%gs HEAD) && on=$(git -C "$p" branch --show-current) && flags=$(git -C "$p" ls-files -v) &&
-      dirty=$(git -C "$p" status --porcelain --untracked-files=normal --ignore-submodules=none) || stop "can't be inspected"
-    log=" ${log//$'\n'/ } $on "; log=${log//refs\/heads\//}
-    for b; do   # it must have been on each branch, which T3 may have renamed since launch
-      [[ "$log" == *" $b "* ]] || stop "was never on $b"
-      [[ "$log" != *" renamed $b to "* ]] || { b=${log#*" renamed $b to "}; b=${b%% *}; }
-      names+=("$b")
-    done
-    held "$head" || stop "has commits outside $safe"
-    [ -z "$dirty" ] || stop "has modified or untracked files"
-    [[ -n "$flags" && $'\n'$flags != *$'\n'[!H]* ]] || stop "has files hidden from git status"
-    err=$(git -c status.showUntrackedFiles=normal worktree remove "$p" 2>&1) || stop "$err"
-    echo "removed $p"
-  else names=("$@"); fi
-  for b in "${names[@]}"; do
-    ref=refs/heads/${b#"$REMOTE/"}   # delete only the tip that was checked: git refuses if it has moved
-    if [[ $b == "$REMOTE"/* ]]; then
-      git fetch -q "$REMOTE" "$ref" && tip=$(git rev-parse -q --verify FETCH_HEAD) || { keep "$b" "missing or can't be read"; continue; }
-      del=(push -q --no-follow-tags --force-with-lease="$ref:$tip" "$REMOTE" ":$ref")
-    else
-      tip=$(git rev-parse -q --verify "$ref") || { keep "$b" "missing or can't be read"; continue; }
-      ! used "$b" || { keep "$b" "in use in a worktree, or that can't be read"; continue; }
-      del=(update-ref --no-deref -d "$ref" "$tip")
-    fi
-    held "$tip" || { keep "$b" "has commits outside $safe"; continue; }
-    err=$(git "${del[@]}" 2>&1) || { keep "$b" "$err"; continue; }
-    echo "removed $b"
-    git config --remove-section "branch.$b" 2>/dev/null || :   # it may have none
-  done
-)
+orch-cleanup --safe <rev> [--worktree <path>] [--branch <name>]… [--remote-branch <name>]…
 ```
-Never add `--force` or `rm` a worktree. Report whatever it keeps, and keep anything you can't identify.
+- `--safe` is the commit that must already contain the work. Work on the live `$REMOTE/$MAIN` is safe too.
+- With `--worktree`, name the logged starting branch as a `--branch`. The script checks that the worktree was on it, and follows a rename by T3.
+- It keeps anything in use, changed, hidden from git status, beyond `--safe` or unreadable, stops there, and keeps the rest of the call too. Exit 0 covers that: read `kept`, and report each entry with its reason.
+- If the worktree is already gone, leave out `--worktree`. `doesn't exist` for a branch needs no action.
+- `refused`: nothing changed. `error`: `removed` lists what went first.
+
+Never add `--force` or `rm` a worktree, or delete by hand what the script kept. Keep anything you can't identify.
 
 ## Ledger discipline
 You are the only writer (`LEAD.md` §Ledger rules, which also lists the Waiting on values). Every status change is one `orch-ledger set`, with `--waiting` unless it closes the row.
