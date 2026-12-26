@@ -5,13 +5,13 @@ description: Lead-only playbook (Claude or Codex). Dispatch the planned tasks of
 
 # orch-dispatch
 
-**Precondition**: you are the lead, in the main checkout on the main branch, and `AGENTS.md` has a `ph-orch:begin` block (if it doesn't, run the `orch-init` skill first). Read `AGENTS.md`, `<DOCS>/LEAD.md`, `.ph-orch.json`, the ledger, and the spec and plan for NNNN. `LEAD.md` holds the routes, review tiers, autonomy levels and tripwires this skill applies.
+**Precondition**: you are the lead, in the main checkout on the main branch, and `AGENTS.md` has a `ph-orch:begin` block (if it doesn't, run the `orch-init` skill first). Read `AGENTS.md`, `<DOCS>/LEAD.md`, `.ph-orch.json`, the ledger, and the spec and plan for NNNN.
 
-**Hooks** guard you in the main checkout (`LEAD.md` §Routing). A block means act on what it lists. Don't argue with it or work around it.
+**Hooks** guard you in the main checkout (`LEAD.md` §Routing). A block means act on what it lists.
 
-**Scripts**: `orch-ledger` and `orch-merge` print one JSON object. Act on its `outcome` and read its `error` and `warning`. If they aren't on PATH, run the kit's `install.sh`. How to change the ledger is under "Ledger discipline" at the end.
+**Scripts**: `orch-ledger` and `orch-merge` print one JSON object. Act on its `outcome` and read its `error` and `warning`. If they aren't on PATH, run the kit's `install.sh`.
 
-**T3 tools** (`delegate_task`, `task_status`, `t3_thread_send`, `t3_thread_read`, `t3_thread_launch`, `link_pull_request`, `watch_pull_request`, `unwatch_pull_request`) come from the `t3-code` MCP server, possibly with a client prefix.
+**T3 tools** come from the `t3-code` MCP server, possibly with a client prefix.
 
 Naming used throughout:
 - **Task key** `K` = `NNNN` for a single-task item, or `NNNN-tN` when there are several tasks
@@ -28,13 +28,13 @@ MAIN=$(jq -r .MAIN_BRANCH .ph-orch.json); REMOTE=$(jq -r .REMOTE .ph-orch.json)
 
 ## A. Pre-flight
 1. The spec has status `approved` and no open questions. Each plan task declares **Owns**, **Acceptance**, **Verify**, and **Depends on**. Below autonomy `e2e`, the human has approved the plan.
-2. **Autonomy**: the ledger column holds the level. If it is empty but the spec header names `item` or `e2e`, confirm that the human set it (`LEAD.md` §Autonomy). For a spec session, read its thread with `t3_thread_read`. Then run `orch-ledger set <K> --autonomy <level> --log "<level and where the human set it>"`. Unconfirmed means `gated`.
+2. **Autonomy**: if the ledger column is empty but the spec header names a level, confirm that the human set it as `LEAD.md` §Autonomy says (for a spec session, read its thread with `t3_thread_read`). Then run `orch-ledger set <K> --autonomy <level> --log "<level and where the human set it>"`.
 3. Parallel tasks' **Owns** globs don't overlap. If they do, run those tasks one after another or fix the plan first.
 4. `git status` is clean except for the docs you're about to commit. Run `git pull --ff-only $REMOTE $MAIN`, then note `BASE=$(git rev-parse HEAD)`. That's the handoff's "Base commit".
-5. **GBrain**: search it once for the project and for related decisions and gotchas. Children don't call it, so put what matters, with page names, under "Known gotchas" in each handoff.
+5. **GBrain**: search it once (`LEAD.md` §GBrain) and put what matters, with page names, under "Known gotchas" in each handoff.
 6. If an unresolved assumption could invalidate the plan, test the smallest in-scope slice that could disprove it before dispatching dependent work. Record the result and adjust the plan if needed. If the check needs implementation, make it a scoped first task.
 7. For an important boundary between tasks, name one owner for an integrated check, when it can run, and the failure or recovery it must cover. Prefer the task that already depends on the other side. For stateful behavior, name the relevant transitions, expected end state, and what must always hold.
-8. If 6 or more tasks can run in parallel, check the criteria in `orch-swarm`. If they hold, start the swarm at `e2e`. At `gated` and `item`, suggest `/orch-swarm NNNN` in one line, set Waiting on to `human: swarm choice` and wait. Skip this if the human has already chosen.
+8. If 6 or more tasks can run in parallel, check the criteria in `orch-swarm`. If they hold, start or suggest the swarm as `LEAD.md` §Autonomy allows. A suggestion waits at `human: swarm choice`. Skip this if the human has already chosen.
 
 ### Plan review
 
@@ -52,7 +52,7 @@ Require plan review for swarms and for any plan touching schema or migrations, a
    Give each finding a severity, evidence and a fix. Add Coverage and Limitations as in the `orch-review` skill §5, and the blob SHA you reviewed.
    End your final message with exactly this line: REVIEW NNNN verdict=<APPROVED|REVISE|BLOCKED> sha=<commit> url=none
    ```
-4. Set Waiting on to `review <clientRequestId>`, naming both seats, and log each `taskId` and `childThreadId`. As they return, log each verdict with the reviewer's vendor, the author's vendor, the plan commit and blob SHA, and your disposition for each finding (see E). Then remove both review worktrees (E, "Reviewer cleanup").
+4. Set Waiting on to `review <clientRequestId>`, naming both seats, and log each seat's IDs, worktree path and starting branch (C). As they return, log each verdict with the reviewer's vendor, the author's vendor, the plan commit and blob SHA, and your disposition for each finding (see E). Then remove each seat's own worktree and branch ("Safe removal"; `SAFE` is the plan commit).
 5. **The gate**: every seat returned `APPROVED` for the current plan blob. `BLOCKED` and failed runs never count. After an edit to the plan, every seat reviews the new blob. If you rejected a seat's findings and the blob didn't change, only that seat needs a fresh round, with your dispositions. After 3 rounds without approval, take the unresolved findings to the human.
 6. Before B, check that `git rev-parse HEAD:<plan path>` is the approved blob and that `git diff HEAD -- <plan path>` is empty. A spec edit since the reviewed commit that changes acceptance criteria, scope, or a contract also needs a fresh plan review. Log other spec clarifications and keep the approval.
 
@@ -66,7 +66,7 @@ For a consequential fix or risky behavior change, name one must-not-break claim 
 Add any missing ledger row by hand (status `planned`, Waiting on `lead: delegate`, the item's Autonomy, branch and handoff filled in). **Commit and push** handoffs and rows together to `$MAIN`. Worktrees are created from the local commit, and uncommitted edits are not copied.
 
 ## C. Delegate (T3 orchestration v2)
-Choose each task's route from its `Kind` or explicit `Route` (`LEAD.md` §Routing). Resolve each selected row once per round and pass its model id to every task using it. If a model or option doesn't resolve, stop that task and tell the human. Make one `delegate_task` per task:
+Choose and resolve each task's route as in `LEAD.md` §Routing. Make one `delegate_task` per task:
 ```json
 {
   "title": "K <short>",
@@ -85,10 +85,10 @@ Branch: if `git branch --show-current` is not orch/K-<slug>, run `git switch -c 
 Bulletin: read it now and again before opening the PR, with `git fetch <REMOTE> && git show <REMOTE>/<MAIN>:<bulletin path>`. Missing means no notes yet.
 Fill in "Receiver ack" first, then implement only within "Files you own".
 For a bug fix, find the root cause and start from a failing test (`orch-fix` skill, "Debugging") before changing code.
-If something is unclear, follow AGENTS.md §7: settle what is reversible and in scope yourself and record it as `Assumed: <choice> — <why>`. If you need an answer but can keep working, send lead thread <lead thread id> one line with `t3_thread_send` and carry on with your default:
+If something is unclear, follow AGENTS.md §7 (assume and flag, or stop). To ask without stopping, send lead thread <lead thread id> one line with `t3_thread_send` and carry on with your default:
   QUESTION K: <question> | default: <what I will do> | blocks: <what waits on this>
 Once the candidate Verify with checks pass, run the self-check (`orch-review` skill §2, "Correctness and breakage") on your full diff, then the `orch-deslop` skill. Skills are in `~/.claude/skills/<name>/SKILL.md`, or the same path under `~/.codex/skills`. Apply the prose rules to the return handoff and PR body.
-Fill the template's Return section in …--<you>-to-lead.md: proof for each criterion at its tested SHA (including any must-not-break comparison and preview click-through the handoff asks for), `Self-check: <n> found and fixed`, and each `Assumed:` line. Report partial if required pre-merge proof is missing, or blocked if you cannot proceed. Commit the handoff, then
+Fill the template's Return section in …--<you>-to-lead.md: proof for each criterion, `Self-check: <n> found and fixed`, and each `Assumed: <choice> — <why>`. Missing pre-merge proof means partial. Commit the handoff, then
   git push -u <REMOTE> orch/K-<slug>
   gh pr create --draft --base <PR base> --head orch/K-<slug> --title "K: <title>" --body "<links to spec, plan, both handoffs; proof summary and outstanding checks>"
 Leave the PR in draft. The lead handles readiness and CI labels. Don't watch or poll the PR.
@@ -97,44 +97,44 @@ RESULT K outcome=<done|partial|blocked> pr=<url|none> head=<sha> handoff=<path> 
 ```
 If the call fails or its response is lost, check `task_status` or `t3_thread_list` before retrying, and retry with the **same** `clientRequestId`.
 
-Use `t3_thread_launch` (a top-level conversation) **only when the human explicitly asks** for a separate thread for a task. Then pass `workspaceStrategy: {type:"worktree", baseRef:"$MAIN", branch:"orch/K-<slug>", startFromOrigin:false}` and put the brief in `message`. The branch already exists there, which is why the brief's branch step is conditional.
+Use `t3_thread_launch` (a top-level conversation) **only when the human explicitly asks** for a separate thread for a task. Then pass `workspaceStrategy: {type:"worktree", baseRef:"$MAIN", branch:"orch/K-<slug>", startFromOrigin:false}` and put the brief in `message`.
 
-**Launch every ready task in this one turn**: one `delegate_task` call each, back to back, before you wait for anything. For a swarm, stay within `SWARM_MAX`. Then record each with one call:
+**Launch every ready task in this one turn**: one `delegate_task` call each, back to back, before you wait for anything. For a swarm, stay within `SWARM_MAX`. Then record each:
 ```bash
-orch-ledger set <K> --status dispatched --waiting "child <clientRequestId>" --log "<taskId>, thread <childThreadId>, <model id>, <vendor>"
+orch-ledger set <K> --status dispatched --waiting "child <clientRequestId>" --log "<taskId>, thread <childThreadId>, <model id>, <vendor>; worktree <path>, started on <t3/… branch>"
 ```
-Fix rounds need the thread id. Run the end-of-turn audit (H), then **end the turn.** Don't poll, because the completion notification wakes you.
+Fix rounds need the thread id, and cleanup needs the path and branch, for reviewers too. If the delegate result doesn't give them, `t3_worktree_list` with the child's `threadId` does, in its `current` entry. Run the end-of-turn audit (H), then **end the turn.** Don't poll, because the completion notification wakes you.
 
 **A `QUESTION` line** from a running child doesn't stop it: it is already working on its default. Reply with `t3_thread_send` to its `childThreadId` only when the default is wrong. The message queues until its turn ends. Take it to the human only if it is theirs to decide. If siblings need the answer, add it to the bulletin (`LEAD.md` §Ledger rules).
 
 ## D. On completion
-1. **Read the `RESULT` line first**: `outcome`, `pr`, `head`, `handoff`, `assumptions`. If it is missing or malformed, take the facts from the message and `git ls-remote $REMOTE orch/K-<slug>`, not from a guess. Then read the return handoff or acknowledgement **at that head** (`git show <head>:<handoff>`). Worktrees share local refs. Don't read by branch name, because a replacement child may have worked on a different local branch. If the handoff has something siblings need, add it to the bulletin.
+1. **Read the `RESULT` line first**: `outcome`, `pr`, `head`, `handoff`, `assumptions`. If it is missing or malformed, take the facts from the message and `git ls-remote $REMOTE orch/K-<slug>`, not from a guess. Then read the return handoff or acknowledgement **at that head** (`git show <head>:<handoff>`). Don't read by branch name, because a replacement child may use a different local branch. If the handoff has something siblings need, add it to the bulletin.
 2. **Act on the outcome.**
-   - **`blocked`** (there may be no PR yet): answer the questions yourself, or run `orch-ledger set <K> --status blocked --waiting "human: <question>"` and take them to the human. Write the answers in a handoff on `$MAIN`, then commit and push it. **Resume the same implementer** (see below) with: "Answers are in `git show <sha>:<path>`. Continue the original handoff."
+   - **`blocked`** (maybe no PR yet): answer the questions yourself, or run `orch-ledger set <K> --status blocked --waiting "human: <question>"` and ask. Write the answers in a handoff on `$MAIN`, then commit and push it. **Resume the same implementer** (see below) with: "Answers are in `git show <sha>:<path>`. Continue the original handoff."
    - **`done` or `partial` with a PR**: call **`link_pull_request`** with the PR URL and go straight to E in the same turn. Start the review, then record both steps in one call:
      ```bash
-     orch-ledger set <K> --status in-review --pr <url> --waiting "review <clientRequestId>" --log "<head sha>, <local branch>, <worktree path>, <assumptions> assumed; <tier> review <taskId>, thread <childThreadId>, <vendor>, <model id>"
+     orch-ledger set <K> --status in-review --pr <url> --waiting "review <clientRequestId>" --log "<head sha>, <local branch>, <assumptions> assumed; <tier> review <taskId>, thread <childThreadId>, <model id>, <vendor>; worktree <path>, started on <t3/… branch>"
      ```
    - **`done` or `partial` with `pr=none`**: resume the implementer to push and open the PR.
 
 ### Resuming an implementer (blocked answers and fix rounds)
-Send the follow-up to the implementer's own child thread: `t3_thread_send` to the `childThreadId` in the log. The implementer keeps its worktree, its branch, and its context. Then run `orch-ledger set <K> --status <status> --waiting "child <clientRequestId>" --log "<why, and any new task ID>"`, with status `dispatched` after a blocked answer and `changes-requested` for a fix round. This applies to **implementation** children only. Reviews always use a fresh `delegate_task` (see E).
+Send the follow-up with `t3_thread_send` to the `childThreadId` in the log. The implementer keeps its worktree, branch and context. Then run `orch-ledger set <K> --status <status> --waiting "child <clientRequestId>" --log "<why, and any new task ID>"`, with status `dispatched` after a blocked answer and `changes-requested` for a fix round. This applies to **implementation** children only. Reviews always use a fresh `delegate_task` (see E).
 
 If the child thread is gone, make a fresh `delegate_task` with `isolation:"worktree"` (replacement round `rN`). Work out its start point first:
 - If the branch was pushed (`git ls-remote $REMOTE orch/K-<slug>` is non-empty), start from `$REMOTE/orch/K-<slug>`.
 - Otherwise start from the last head SHA recorded in the ledger, which is the local `orch/K-<slug>`.
 
-Its brief says: `git fetch $REMOTE; git switch -c orch/K-<slug>-rN <start point>`. It then reads the answers or review with `git show <sha>:<path>` (include that SHA and path in the brief), works, and runs `git push $REMOTE HEAD:orch/K-<slug>` (which creates the remote branch and opens the draft PR if neither exists yet). It ends with the same `RESULT` line. You can't check out the original branch name, because the old worktree still has it. Log `orch/K-<slug>-rN` as the local branch. The remote and PR branch stays `orch/K-<slug>`.
+Its brief says: `git fetch $REMOTE; git switch -c orch/K-<slug>-rN <start point>`. It then reads the answers or review with `git show <sha>:<path>` (put both in the brief), works, runs `git push $REMOTE HEAD:orch/K-<slug>`, and opens the draft PR if there is none. It ends with the same `RESULT` line. Log `orch/K-<slug>-rN` as the local branch. The remote and PR branch stays `orch/K-<slug>`.
 
 ## E. Review rounds (on the PR)
-Pick the tier (`light`, `standard` or `high`) from `LEAD.md` §Review routing and tiers and log it. Each round is a **new** `delegate_task` in a fresh session:
-- `role:"review"`, `isolation:"worktree"`, `clientRequestId: "K-review-rN"`
-- a route from a different vendor than the implementer, resolved as in C. If only the same vendor is available, a `high` review is blocked, and any other follows the same-vendor rule in `LEAD.md`
+Pick the tier and the route from `LEAD.md` §Review routing and tiers, and log the tier. Each round is a **new** `delegate_task` in a fresh session: `role:"review"`, `isolation:"worktree"`, `clientRequestId: "K-review-rN"`. If no eligible reviewer resolves, the review is blocked: tell the human.
+
+`<head ref>` in the brief is the PR's real `headRefName`. If the PR comes from a fork (`isCrossRepository`) or that branch isn't on `$REMOTE`, it is `refs/pull/<n>/head`.
 
 Brief:
 ```
 You are the reviewer for K, round N. Tier: <light|standard|high>. Do not edit files, read the ledger or call GBrain.
-PR <url>, base branch <PR base>, head <full sha>. In this worktree: `git fetch <REMOTE> <MAIN> <PR base> orch/K-<slug> && git switch --detach <full sha>`, then check `git rev-parse HEAD` is that SHA. Diff against <REMOTE>/<PR base>.
+PR <url>, base branch <PR base>, head <full sha>. In this worktree: `git fetch <REMOTE> <MAIN> <PR base> <head ref> && git switch --detach <full sha>`, then check `git rev-parse HEAD` is that SHA. Diff against <REMOTE>/<PR base>.
 Read the `orch-review` skill (`~/.claude/skills/orch-review/SKILL.md`, or the same path under `~/.codex/skills`) and follow it at that tier.
 Review against <spec>, <plan task>, <dispatch handoff>, and the bulletin (`git show <REMOTE>/<MAIN>:<bulletin path>`; missing means no notes).
 Return handoff: <path>. Exclude it from the diff and open it only when the skill says so.
@@ -142,62 +142,64 @@ Previously reviewed SHA: <full sha, or none>. Unresolved findings: <findings wit
 Already resolved, don't raise again: <list, or none>.
 Review routing: <implementer and reviewer vendors, and any limitation to record>.
 Lead thread: <lead thread id>. Don't wait for answers: settle what is unclear yourself and note it under Limitations.
-End your final message with exactly this line. Use these verdict values in it, whatever the posted review's `Verdict:` line says:
-REVIEW K verdict=<approved|changes-requested|blocked> sha=<full sha> url=<review url|none>
+End your final message with exactly this line:
+REVIEW K verdict=<approve|changes-requested|BLOCKED> sha=<full sha> url=<review url|none>
 ```
-Record each launch with the call shown in D: status `in-review`, Waiting on `review <clientRequestId>`, and the IDs in the log.
+Record each launch with the call shown in D.
 
-**When it returns**, read the `REVIEW` line. Treat `approve` as `approved`. A verdict counts only for the SHA you asked for, and the merge is gated on that SHA. Record it with the call below for its verdict, then do the reviewer cleanup.
+**When it returns**, read the `REVIEW` line. `approve` and `approved` mean the same. A verdict counts only for the SHA you asked for, and the merge is gated on that SHA. Record it with the call below, then do the reviewer cleanup.
 
-**Reviewer cleanup.** Once a verdict is recorded, whatever it is, remove that review's worktree and local branch. In `git worktree list` it is the detached one at the reviewed SHA, or still on its `t3/…` branch if the review never got that far. `git -C <path> reflog --format=%gs HEAD` names the `t3/…` branch it started on. Then run `git worktree remove <path> && git branch -d <branch>`, without force. If git refuses, keep it and report the path. **Never remove the implementer's worktree here**: it stays through every fix round, and `orch-merge` removes it after the merge.
+**Reviewer cleanup.** Once a verdict is recorded, whatever it is, remove that child's logged worktree and starting branch ("Safe removal"; `SAFE` is the reviewed SHA). **Never remove the implementer's worktree here**: it stays through every fix round, and `orch-merge` removes it after the merge.
 
-- **`approved`**: check `LEAD.md` §Autonomy and §Tripwires. If they let you merge, run `orch-ledger set <K> --status ready --waiting "lead: merge" --log "approved at <sha>"` and go to F in the same turn. Otherwise use `--waiting "human: approve merge of <PR url>"`, name the limit or tripwire, and ask.
-- **`changes-requested`**: decide on each finding before resuming the implementer. Write `accept` or `reject` with the reason in the resume message and the ledger log. Taking every finding defeats the check as surely as ignoring them all. If another round remains, resume the implementer as in D with the PR URL, the reviewed SHA and the dispositions. Ask it to address the accepted findings with the `orch-fix` skill ("Review findings"), which lets it push back with evidence. Review its new head in a fresh round.
-- **`blocked`, usually with `url=none`**: nothing was reviewed, so it is neither an approval nor one of the 3 rounds. Read the reason above the line and fix it (an unpushed SHA, a wrong path in the brief, a route that can't run). Start a fresh review with the same previous SHA and findings. Do the same for a run that failed or ended without a verdict. If the same cause stops it twice, set Waiting on to `human: <cause>`.
-- **After 3 rounds without approval**, stop and set Waiting on to `human: review escalation`. For a technical deadlock, first get one read-only opinion on the extra review route, from a vendor not yet involved if there is one. Give the human both positions as A and B with evidence and the opinion. Omit model names and any hint about which position is yours. The human decides.
-- **Findings that keep getting narrower.** When a `high` review closes one class of problem and each round finds a smaller one, more open rounds won't converge. Write down the threat model: what the change must withstand, and what it accepts. Offer the human a bounded final check instead of a fourth open round: one fresh review that checks only the open findings and that threat model. Anything new it finds becomes a follow-up, not a blocker, unless it breaks the threat model.
+- **`approve`**: check `LEAD.md` §Autonomy and §Tripwires. If they let you merge, run `orch-ledger set <K> --status ready --waiting "lead: merge" --log "approved at <sha>"` and go to F in the same turn. Otherwise use `--waiting "human: approve merge of <PR url>"`, name the limit or tripwire, and ask.
+- **`changes-requested`**: decide on each finding before resuming the implementer. Write `accept` or `reject` with the reason in the resume message and the ledger log. If another round remains, resume the implementer as in D with the PR URL, the reviewed SHA and the dispositions. Ask it to address the accepted findings with the `orch-fix` skill ("Review findings"), which lets it push back with evidence.
+- **`BLOCKED`, usually with `url=none`**: nothing was reviewed, so it is neither an approval nor one of the 3 rounds. Read the reason above the line and fix it (an unpushed SHA, a wrong path in the brief, a route that can't run). Start a fresh review with the same previous SHA and findings. Do the same for a run that failed or ended without a verdict. If the same cause stops it twice, set Waiting on to `human: <cause>`.
+- **After 3 rounds without approval**, stop and set Waiting on to `human: review escalation`. For a technical deadlock, first get one read-only opinion on the extra review route, from a vendor not yet involved if there is one. Give the human both positions as A and B with evidence and the opinion, without model names or a hint about which is yours.
+- **Findings that keep getting narrower.** If each `high` round finds a smaller class of problem, write down the threat model: what the change must withstand, and what it accepts. Offer the human a bounded final check instead of a fourth open round: one fresh review of only the open findings and that threat model. Anything else it finds becomes a follow-up.
 
 ## F. Merge
-Merge in the plan's merge order, one `orch-merge` at a time. You need an `approved` verdict for the current head, and permission under `LEAD.md` §Autonomy (or a verified Mybuddy relay, `LEAD.md` §Mybuddy relays).
+Merge in the plan's merge order, one `orch-merge` at a time. You need an `approve` verdict for the current head, and permission under `LEAD.md` §Autonomy (or a verified Mybuddy relay, `LEAD.md` §Mybuddy relays).
 
 1. **Look before paying for CI**: `gh pr view <n> --json state,mergeable,headRefOid,isDraft,labels,baseRefName`. If an open PR's head isn't the reviewed SHA, or it conflicts, skip step 2 and act on `head-moved` or `conflict` in step 4. If it is already merged at the reviewed SHA, go to step 3, which finishes the job. If it merged at another SHA, nobody reviewed what landed: set Waiting on to `human: <what landed>`.
-2. **Start CI once per reviewed revision.** Only the lead changes readiness or CI labels. The CI policy is `REQUIRED_CHECKS` in `.ph-orch.json` on the main branch: a list names the checks that must pass, `[]` means the repo has no CI, and no key means at least one check must be reported and every one must pass. Inspect the workflow triggers. Before any action, check this SHA for runs covering the required candidate, including runs from a push (`synchronize`). Reuse passes, watch pending runs and take failures to `checks-failed` in step 4.
+2. **Start CI once per reviewed revision.** Only the lead changes readiness or CI labels. The CI policy is `REQUIRED_CHECKS` in `.ph-orch.json` on the main branch (`[]`: no CI; no key: at least one check must report, and all must pass). Inspect the workflow triggers. Before any action, check this SHA for runs covering the required candidate, including runs from a push (`synchronize`). Reuse passes, and take pending or failed runs to step 4.
    - **Draft without a CI label.** After review and merge permission, mark ready first (`gh pr ready <n>`). When both `ready_for_review` and `labeled` can start the same jobs, adding `run-ci` first pays for both. Confirm readiness and an unchanged head before the separate label step.
    - **Ready PR.** If the repo uses opt-in CI and hosted verification is needed, add `run-ci` once only when the label and qualifying run are both absent. Never toggle the label to retry. Keep automatic, manual and local-only workflows on their own triggers.
    - **Draft already labelled.** If readiness would repeat a passing run, record its SHA and link. Remove the lead's opt-in label before marking ready only when removal is safe and the repo accepts that evidence. Otherwise respect required checks. If CI has yet to run, let readiness trigger it with the existing label.
    - **No CI, or a swarm shard.** Mark the PR ready. The script doesn't merge a draft.
-   - **Pending checks.** Act on `checks-pending` in step 4.
-3. **Run the merge.** It tests the reviewed SHA merged into the current base, checks CI, merges only that SHA, verifies the main branch, and cleans up the implementer's worktrees and branches:
+3. **Run the merge**, which also verifies the main branch and cleans up the implementer's worktrees and branches:
    ```bash
    orch-merge <n> --sha <full reviewed sha> --verify "<command>"   # one --verify per candidate command in the handoff's Verify with
    ```
-   - It already runs `VERIFY_CMD` for a PR into the main branch. Leave out broken-case setup and manual checks. Add the plan's whole-item verification if it differs.
-   - `--base` is only for a swarm shard: `--base orch/NNNN-int`. At least one `--verify` is then required, and neither CI nor `VERIFY_CMD` applies.
-   - Verify can run three times before the merge and once after. If that could take more than a few minutes, first run `orch-ledger set <K> --waiting ci --log "orch-merge running"`, start the merge in the background and end the turn. **Don't push anything to its base while it runs, ledger updates included**: each push makes it verify again.
+   - `VERIFY_CMD` runs anyway. Leave out broken-case setup and manual checks. Add the plan's whole-item verification if it differs.
+   - A swarm shard adds `--base orch/NNNN-int`. It needs at least one `--verify`, and neither CI nor `VERIFY_CMD` applies.
+   - **Never end the turn with a merge in flight.** Verify can run four times, so if it is slow, start the command in the background with its output in a file and wait in short calls (`timeout 500 tail --pid=<pid> -f /dev/null`). Push nothing to its base meanwhile, ledger updates included: each push makes it verify again.
 4. **Act on the outcome.** Only `merged` closes the task. *Send back* means: resume the implementer (D, status `changes-requested`) with the evidence and "Use the `orch-fix` skill", and end the turn. Its new head goes through E before you return here.
 
    | `outcome` | Do this next |
    |---|---|
-   | `merged` | Go to step 5. |
+   | `merged` | Verify the item on main, then close (step 5). |
    | `head-moved` | This run merged nothing. `evidence.head` is the new head and your approval doesn't cover it. Go to E for a fresh round, with the old SHA as the previously reviewed one. |
    | `conflict` | Send back with the paths in `evidence.conflicts` (or `evidence.reason` when only GitHub sees it) and the PR base to merge in. |
    | `checks-pending` | If `evidence.pending` lists checks, set Waiting on to `ci`, call `watch_pull_request` unless already watching, and end the turn. On wake, go back to step 1 without triggering CI again. With only `evidence.reason`, GitHub reports `UNSTABLE` or hasn't worked out mergeability: run step 3 again. If it repeats, read the PR's checks and merge state for the cause. |
    | `checks-failed` | Send back with the names and links in `evidence.failed`. |
-   | `checks-missing` | Read `evidence.reason` and `evidence.missing`. A draft, or CI that never started: step 2. A branch GitHub wants updated: `gh pr update-branch <n>`, then E for the new head. A check that this repo never runs, or skips by design: the CI policy is wrong, so set Waiting on to `human: CI policy` with the `REQUIRED_CHECKS` value you recommend. A skipped or absent check is never a pass. |
+   | `checks-missing` | A draft, or CI that never started: step 2. A branch GitHub wants updated: `gh pr update-branch <n>`, then E for the new head. A check in `evidence.missing` that this repo never runs, or skips by design: the CI policy is wrong, so set Waiting on to `human: CI policy` with the `REQUIRED_CHECKS` value you recommend. A skipped or absent check is never a pass. |
+   | `checks-missing`, and `evidence.reason` says GitHub blocks the merge | Branch protection wants something `REQUIRED_CHECKS` doesn't name. Don't go back to step 2. Find it with `gh pr view <n> --json reviewDecision,mergeStateStatus,statusCheckRollup` and, if you can read them, the rules (`gh api repos/{owner}/{repo}/rules/branches/<base>` and `…/branches/<base>/protection`). A required check that is running: as `checks-pending`. A required review, a check nothing will report, or a rule you can't identify: set Waiting on to `human: <requirement and who can meet it>`. |
    | `verify-failed` | Send back with `evidence.command` and `evidence.output`. If `evidence.step` is `setup`, first check whether `WORKTREE_SETUP` itself is broken. That is yours to fix in `.ph-orch.json` on `$MAIN`; push it and run step 3 again. |
-   | `main-verify-failed` | **It is merged**, and the main branch fails (`evidence.step`, `evidence.output`). Merge nothing else. If the step is `fast-forward` or `policy`, fix your checkout or `.ph-orch.json`. Otherwise it is a tripwire: run `orch-ledger set <K> --status merged --waiting "human: <MAIN> fails verify after <PR url>"` and propose a fix item. Never push the fix to `$MAIN` directly. The worktrees stay. Once `$MAIN` passes, run step 3 again with the same arguments: it skips the merge and cleans up. |
-   | `refused` | This run merged nothing. `error` names a precondition: unpushed commits on `$MAIN`, a closed or retargeted PR, a missing `VERIFY_CMD` or `--verify`. Fix it and run step 3 again. Don't work around it. |
-   | `error` | Read `merged`. `false`: nothing merged, so fix what `error` names and run step 3 again. `true`: it is merged but not verified or cleaned up, so run step 3 again to finish. `"unknown"`: check the PR on the remote with step 1 before you repeat anything, then run step 3 again if it is still open or merged at the reviewed SHA. If `error` says it landed on another base or at another head, set Waiting on to `human: <what landed>`. |
+   | `main-verify-failed` | **It is merged**, and the main branch fails (`evidence.step`, `evidence.output`). Merge nothing else. If the step is `fast-forward` or `policy`, fix your checkout or `.ph-orch.json`. Otherwise it is a tripwire: run `orch-ledger set <K> --status merged --waiting "human: <MAIN> fails verify after <PR url>"` and propose a fix item. Once `$MAIN` passes, run step 3 again with the same arguments: it skips the merge and cleans up. |
+   | `refused` | This run merged nothing. `error` names a precondition: unpushed commits on `$MAIN`, a closed or retargeted PR, a missing `VERIFY_CMD` or `--verify`. Fix it and run step 3 again. |
+   | `error` | Read `merged`. `false`: fix what `error` names and run step 3 again. `true`: run step 3 again to finish verification and cleanup. `"unknown"`: go back to step 1, which reads the PR on the remote, before you repeat anything. If `error` says it landed on another base or at another head, set Waiting on to `human: <what landed>`. |
 
-5. **Close.** Call `unwatch_pull_request` if you watched the PR. Report every path in `kept` with its reason, and don't force its removal. Fix a `WORKTREE_SETUP` named in `evidence.setupSkipped`. Set the handoffs to `closed`, commit and push, write back to GBrain (G), then:
+5. **Verify the item on main, then close.** After a merge into `$MAIN`, `orch-merge` ran only `VERIFY_CMD` there. Run the plan's whole-item verification in your updated main checkout, unless it is the same command. If it fails, follow the `main-verify-failed` tripwire and don't close.
+
+   Then call `unwatch_pull_request` if you watched the PR, report every path in `kept` with its reason, and fix a `WORKTREE_SETUP` named in `evidence.setupSkipped`. Set the handoffs to `closed`, commit and push, write back to GBrain (G), and close. In `evidence.verified`, the last entry ran on `$MAIN` after the merge. Earlier entries, and all of a shard's, ran on the candidate.
    ```bash
-   orch-ledger set <K> --status closed --gbrain "<slugs>|none|pending" --log "<PR url> merged; verified on <MAIN>: <commands>; still pending: <rollout checks, or none>; kept: <paths, or none>"
+   orch-ledger set <K> --status closed --gbrain "<slugs>|none|pending" --log "<PR url> merged; candidate: <commands>; <MAIN>: <commands, item verification included>; still pending: <rollout checks, or none>; kept: <paths, or none>"
    ```
    If you can't finish this in the same turn, set `--status merged --waiting "lead: close"`.
 6. Dispatch every task that's now unblocked, in this turn (back to B). For a swarm, stay within `SWARM_MAX`.
 
 ## G. GBrain write-back (lead only)
-After the item is merged, or when an ADR is accepted, write what `LEAD.md` §GBrain lists. Include the gotchas worth promoting from the return handoffs' "For GBrain". Then close the row with the page slugs. For a task that isn't the item's last, `none` is right unless it taught something on its own.
+Write what `LEAD.md` §GBrain lists, then close the row with the page slugs. For a task that isn't the item's last, `none` is right unless it taught something on its own.
 
 If GBrain is unreachable, close with `--gbrain pending`. Once you can reach it, write the pages and run `orch-ledger set <K> --gbrain "<slugs>"`, which works on a closed row.
 
@@ -209,28 +211,54 @@ Use it for one small concern that needs no spec: a bug fix, a typo, a failing te
    - **The item already has one** (for example its spec session sent `quick NNNN: …`): keep the row and its key. Don't allocate a new number. Mark its title `[quick]` by hand.
    - **No row**: add one with the next `NNNN`, title `[quick] <title>`, status `dispatched` and Waiting on `lead: delegate`.
 2. Write a short handoff from the template with type `quick`. Fill in only Goal, Files you own, Acceptance criteria, and Verify with (plus the header fields C's brief needs). Use the same **Verify with** guidance as in B. Commit and push it with the row edit.
-3. For a reused row, run `orch-ledger set NNNN --status dispatched --waiting "lead: delegate" --log "<why it went quick>"`. That clears the spec-session wait. Add `--autonomy gated` if the row had a higher level. Then remove the spec session's worktree and its `spec/NNNN-<slug>` branch, local and remote. If the worktree has uncommitted files or the branch has commits that aren't on `$MAIN`, keep both and report them.
+3. For a reused row, run `orch-ledger set NNNN --status dispatched --waiting "lead: delegate" --log "<why it went quick>"`. That clears the spec-session wait. Add `--autonomy gated` if the row had a higher level. Then remove the spec session's worktree and its `spec/NNNN-<slug>` branch, local and remote ("Safe removal"; `SAFE` is `$REMOTE/$MAIN`).
 4. Delegate it exactly as in C (`clientRequestId: "NNNN-impl-r1"`). Batch it with any other ready work in the same turn.
 5. From there it's the normal path: D (draft PR) → E (review, `light` when `LEAD.md` allows it) → F (merge under `AUTO_MERGE`) → G with `none` if there's nothing worth remembering.
 
-Never do a quick fix yourself in the main checkout, however small. That's what the lane is for.
+Never do a quick fix yourself in the main checkout, however small.
 
 ## H. Before ending your turn or reporting
 
 1. Reread the human's latest request and the ledger.
-2. Every Active row must have a Waiting on that isn't `lead…`. If one is yours, do it now (dispatch, review, merge, close) instead of ending the turn.
+2. No Active row may wait on `lead…`. If one does, do it now (dispatch, review, merge, close).
 3. Everything the human asked for is either done, in a ledger row, or answered.
 4. Report with counts you just re-measured from the ledger and `gh pr list`: done this turn, in flight (and who it's waiting on), blocked or waiting on the human. List each `Assumed:` line from the return handoffs and each worktree or branch that was kept. Never say "done" while any row is waiting on you.
-5. A question to the human carries your recommendation, and for a reversible choice the default you'll take if work would otherwise stall.
-6. Harvest suggestions: copy anything worth keeping from reviewers' `Suggestions (non-blocking)` sections and return handoffs' Follow-ups into the ledger's Suggestions table, deduplicating against existing and declined rows. Close the report with up to 3 next steps (`LEAD.md` §Autonomy).
+5. Harvest suggestions: copy anything worth keeping from reviewers' `Suggestions (non-blocking)` sections and return handoffs' Follow-ups into the ledger's Suggestions table, skipping existing and declined ones. Close the report with up to 3 next steps (`LEAD.md` §Autonomy).
+
+## Safe removal
+The one way to remove a review or spec worktree, or a leftover (`orch-sweep` §5). Identify a worktree by the path and branch the ledger log records, or by its own `orch/` or `spec/` branch, never by SHA. `SAFE` is the commit that must already contain the work; work on `$REMOTE/$MAIN` is safe too.
+```bash
+safe_remove() ( # <worktree path, or ""> <SAFE> <branch>…
+  p=$1 safe=$2 names=(); shift 2
+  keep() { echo "kept $1: $2"; }; stop() { keep "$p" "$1"; exit 1; }
+  held() { git merge-base --is-ancestor "$1" "$safe" || git merge-base --is-ancestor "$1" "$REMOTE/$MAIN"; } 2>/dev/null
+  if [ -n "$p" ]; then
+    [ "$(git -C "$p" rev-parse --show-toplevel)" = "$(realpath "$p")" ] && head=$(git -C "$p" rev-parse --verify HEAD) &&
+      log=$(git -C "$p" reflog --format=%gs HEAD && git -C "$p" branch --show-current) && flags=$(git -C "$p" ls-files -v) &&
+      dirty=$(git -C "$p" status --porcelain --untracked-files=normal --ignore-submodules=none) || stop "can't be inspected"
+    log=" ${log//$'\n'/ } "; log=${log//refs\/heads\//}
+    for b; do   # it must have been on each branch, which T3 may have renamed since launch
+      [[ "$log" == *" $b "* ]] || stop "was never on $b"
+      [[ "$log" != *" renamed $b to "* ]] || { b=${log#*" renamed $b to "}; b=${b%% *}; }
+      names+=("$b")
+    done
+    held "$head" || stop "has commits outside $safe"
+    [ -z "$dirty" ] || stop "has modified or untracked files"
+    [ -n "$flags" ] && ! grep -qv '^H ' <<< "$flags" || stop "has files hidden from git status"
+    err=$(git -c status.showUntrackedFiles=normal worktree remove "$p" 2>&1) || stop "$err"
+    echo "removed $p"
+  else names=("$@"); fi
+  for b in "${names[@]}"; do
+    if ! held "refs/heads/$b"; then keep "$b" "missing, or has commits outside $safe"
+    elif err=$(git branch -D "$b" 2>&1); then echo "removed $b"; else keep "$b" "$err"; fi
+  done
+)
+```
+Never add `--force` or `rm` a worktree. Report whatever it keeps, and keep anything you can't identify. Delete a remote branch (`git push $REMOTE --delete <branch>`) only when its freshly fetched tip passes the same containment test.
 
 ## Ledger discipline
-You are the only writer (`LEAD.md` §Ledger rules). Every status change is one `orch-ledger set`, which updates the row and Log, commits and pushes:
-```bash
-orch-ledger set <K> [--status S] [--waiting W] [--autonomy gated|item|e2e] [--pr URL] [--log "note"] [--gbrain "<slugs>"|none|pending]
-```
-- **Waiting on** goes with every status change except `closed`: `child <clientRequestId>`, `review <clientRequestId>`, `ci`, `human: <why>`, or `lead: <next action>`.
-- `human: …` also notifies through Mybuddy where it's installed. If `notify` isn't `sent`, tell the human in the thread. That is enough.
+You are the only writer (`LEAD.md` §Ledger rules, which also lists the Waiting on values). Every status change is one `orch-ledger set`, with `--waiting` unless it closes the row.
+- After `--waiting "human: …"`, if `notify` isn't `sent`, tell the human in the thread. That is enough.
 - Edit by hand only what the script has no option for: a new row, a title or other cell, a suggestion. **Commit and push that before the next `orch-ledger` call**, which refuses while the ledger has uncommitted edits or `$MAIN` has unpushed commits.
 - `refused`: nothing changed. Fix what `error` names and repeat the call.
 - `error` with `pushed: false`: nothing changed, so repeat it once the cause is fixed. With `pushed: "unknown"`, look for `commit` on the remote first: `git fetch $REMOTE $MAIN && git merge-base --is-ancestor <commit> $REMOTE/$MAIN`. If it landed, don't repeat the update. With `pushed: true`, the update is done.
