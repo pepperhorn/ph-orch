@@ -235,7 +235,13 @@ safe_remove() ( # <worktree path, or ""> <SAFE> <branch>…, or "" <SAFE> $REMOT
   held() { git merge-base --is-ancestor "$1" "$safe" || git merge-base --is-ancestor "$1" "$REMOTE/$MAIN"; } 2>/dev/null
   used() { # checked out, or in a rebase or bisect? Yes if that can't be read
     out=$(git worktree list --porcelain) && dir=$(git rev-parse --git-common-dir) || return 0
-    [[ $'\n'$out$'\n' != *$'\n'"branch refs/heads/$1"$'\n'* ]] || return 0
+    known=$'^worktree [^\n]+\n(bare|HEAD ([0-9a-f]{40}|[0-9a-f]{64})\n(branch refs/heads/([^\n]+)|detached))(\n(locked|prunable)[^\n]*)*$'
+    out+=$'\n\n'
+    while [ -n "$out" ]; do   # a record that isn't on a branch, detached at a commit or bare could hold any branch
+      rec=${out%%$'\n\n'*} out=${out#*$'\n\n'}
+      [[ $rec =~ $known ]] && [ "${BASH_REMATCH[4]}" != "$1" ] &&
+        [[ ${BASH_REMATCH[3]} != detached || ${BASH_REMATCH[2]} == *[1-9a-f]* ]] || return 0
+    done
     for f in "$dir"/{,worktrees/*/}{rebase-*/head-name,BISECT_START}; do
       [ -e "$f" ] || continue
       out=$(cat "$f") && [ "${out#refs/heads/}" != "$1" ] || return 0
