@@ -27,7 +27,7 @@ MAIN=$(jq -r .MAIN_BRANCH .ph-orch.json); REMOTE=$(jq -r .REMOTE .ph-orch.json)
 
 ## A. Pre-flight
 1. The spec has status `approved` and no open questions. Each plan task declares **Owns**, **Acceptance**, **Verify**, and **Depends on**. Below autonomy `e2e`, the human has approved the plan.
-2. **Autonomy**: if the spec header names another level than the item row, confirm it as `LEAD.md` §Autonomy says. Then run `orch-ledger set NNNN --autonomy <level> --log "<level and where the human set it>"`.
+2. **Autonomy**: if the spec header names another level than the item row, and the ledger log doesn't show the human setting the row's level, confirm it as `LEAD.md` §Autonomy says. Then run `orch-ledger set NNNN --autonomy <level> --log "<level and where the human set it>"`.
 3. Parallel tasks' **Owns** globs don't overlap. If they do, run those tasks one after another or fix the plan first.
 4. `git status` is clean except for the docs you're about to commit. Run `git pull --ff-only $REMOTE $MAIN`, then note `BASE=$(git rev-parse HEAD)`. That's the handoff's "Base commit".
 5. **GBrain**: search it once (`LEAD.md` §GBrain) and put what matters, with page names, under "Known gotchas" in each handoff.
@@ -65,7 +65,7 @@ Copy each integrated check into its owner's **Verify with**. Include when it is 
 
 For a consequential fix or risky behavior change, name one must-not-break claim and the focused check that could disprove it. Use the same check on the broken base or a deliberately broken local fixture and on the candidate. List the broken-case setup separately from candidate commands. Name the expected failure and whether both results are required before merge. A setup failure or unrelated assertion does not count.
 
-**Rows.** An item of several tasks needs a row per task before anything addresses one. On the first dispatch, add them all by hand, a swarm's integration task included: status `planned`, the item's Autonomy, Waiting on `lead: delegate` for the ones you're launching and `deps: <blockers>` for the rest. A single-task item uses its item row.
+**Rows.** An item of several tasks needs a row per task before anything addresses one. On the first dispatch, and after a plan edit that adds a task, add every missing one by hand, a swarm's integration task included: status `planned`, the item's Autonomy, Waiting on `lead: delegate` for the ones you're launching and `deps: <blockers>` for the rest. A single-task item uses its item row. Whenever you write a task's dispatch handoff, also fill the **Branch** and **Latest handoff** cells of its row by hand, however old the row is: `orch-ledger` has no option for them.
 
 **Commit and push** handoffs and rows together to `$MAIN`. Worktrees are created from the local commit, and uncommitted edits are not copied. After adding task rows, run `orch-ledger set NNNN --status dispatched --waiting "deps: <task keys>"`.
 
@@ -126,7 +126,7 @@ Send the follow-up with `t3_thread_send` to the `childThreadId` in the log. The 
 
 If the child thread is gone, make a fresh `delegate_task` with `isolation:"worktree"` (replacement round `rN`). `<head>` is the PR's `headRefName` (`gh pr view <n> --json baseRefName,headRefName`), or the handoff's branch before there is a PR. Work out the start point first:
 - If the branch was pushed (`git ls-remote $REMOTE <head>` is non-empty), start from `$REMOTE/<head>`.
-- Otherwise start from the last head SHA recorded in the ledger.
+- Otherwise start from the last head SHA recorded in the ledger, which is the tip of the logged local branch.
 
 Its brief names the PR base and `<head>`, and says: `git fetch $REMOTE`, then `git switch -c <local> --no-track <start point>`. `<local>` is `<head>-rN`, or `orch/K-<slug>-rN` if `<head>` isn't an `orch/` branch. It then reads the answers or review with `git show <sha>:<path>` (put both in the brief), works, runs `git push $REMOTE HEAD:<head>`, and opens the draft PR if there is none. It ends with the same `RESULT` line. Log `<local>` as the local branch. The remote and PR branch stays `<head>`.
 
@@ -196,11 +196,13 @@ Merge in the plan's merge order, one `orch-merge` at a time. You need an `approv
 
 5. **Verify the item on main, then close.** Only for a PR into `$MAIN`, and the whole-item part only for the item's last one. On `$MAIN`, `orch-merge` ran only `VERIFY_CMD`. Run the plan's whole-item verification in your updated main checkout, unless it is the same command. If it fails, follow the `main-verify-failed` tripwire and don't close.
 
-   Then call `unwatch_pull_request` if you watched the PR, report every path in `kept` with its reason, and fix a `WORKTREE_SETUP` named in `evidence.setupSkipped`. Set the handoffs to `closed`, commit and push, write back to GBrain (G), and close. In `evidence.verified`, the last entry ran on `$MAIN` after the merge, and earlier ones on the candidate.
+   Then call `unwatch_pull_request` if you watched the PR, report every path in `kept` with its reason, and fix a `WORKTREE_SETUP` named in `evidence.setupSkipped`. Set the handoffs to `closed`, commit and push, write back to GBrain (G), and close. In `evidence.verified`, the last entry ran on `$MAIN` after the merge. Earlier entries, and all of a shard's, ran on the candidate.
+
+   **Close in this order**, so an interruption leaves a row that `orch-sweep` picks up. The final PR of a swarm (head `orch/NNNN-int`) closes with `orch-swarm` "Final PR" step 4 instead. For the last open task of several, first run `orch-ledger set NNNN --waiting "lead: close"` on the item row. Then close the task:
    ```bash
    orch-ledger set <K> --status closed --gbrain "<slugs>|none|pending" --log "<PR url> merged; candidate: <commands>; <MAIN>: <commands, item verification included>; still pending: <rollout checks, or none>; kept: <paths, or none>"
    ```
-   After the last task of several, close the item row `NNNN` too, with the item's slugs. If you can't finish this in the same turn, set `--status merged --waiting "lead: close"`.
+   After the last task, close `NNNN` the same way, with the item's slugs. If you can't finish this in the same turn, set `--status merged --waiting "lead: close"`.
 6. Dispatch every task that's now unblocked, in this turn (back to B). For a swarm, stay within `SWARM_MAX`.
 
 ## G. GBrain write-back (lead only)

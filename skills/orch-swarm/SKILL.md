@@ -108,7 +108,10 @@ A **wave** is the shards at one dependency level, including any fix or interface
    orch-merge <final PR> --sha <full reviewed sha> --base $MAIN --verify "<item Verify>"
    ```
    This is what removes the integration branch and its worktree. Never remove them before this PR has merged.
-4. After "F. Merge" has verified the item on `$MAIN`, set the handoffs to `closed`, and commit and push that. It waits until now because `$MAIN` doesn't have the shards' return handoffs before this merge. Then close every row of the item: the shards with `--gbrain none` unless one taught something on its own, and the integration row and the item row with the item's slugs (`orch-dispatch` "G. GBrain write-back (lead only)").
+4. After "F. Merge" has verified the item on `$MAIN`, set the handoffs to `closed`, and commit and push that. It waits until now because `$MAIN` doesn't have the shards' return handoffs before this merge. Write back to GBrain (`orch-dispatch` "G. GBrain write-back (lead only)"). Then close every row, in this order, also when `orch-sweep` recovers this merge or an interrupted close (skip rows already in Done):
+   1. `orch-ledger set NNNN --waiting "lead: close"` on the item row, so an interruption stays visible.
+   2. Each T0, shard and interfaces row: `orch-ledger set <K> --status closed --gbrain none`, or its slugs if it taught something on its own.
+   3. The integration row, then the item row `NNNN`, with the item's slugs.
 
 ## Track and report
 - One ledger row per task key, T0 and integration included, all added on the first dispatch (`orch-dispatch` "B. Write dispatch handoffs, commit, and push") and kept as in `orch-dispatch` "Ledger discipline". Two waits are specific to a swarm, besides `deps: final PR` above:

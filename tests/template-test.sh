@@ -349,6 +349,18 @@ for c in docs/LEDGER.md docs/a..b/LEDGER.md status/LEDGER.md docs2/wip/LEDGER.md
       holds "upgrade: refuses the ledger path $c, as orch-ledger does" "$o" ".needs == [\"LEDGER: $c isn't inside docs/\"]" ;;
   esac
 done
+# The documented move of a ledger into DOCS, under the real lead-guard: pushed while LEDGER still names the old path
+again; mkdir "$P/status"; git -C "$P" mv docs/wip/LEDGER.md status/LEDGER.md; cp "$KIT/template/docs/wip/LEDGER-archive.md" "$P/status/"; set_cfg '.LEDGER="status/LEDGER.md"'
+rm -rf "$T/lp.git"; git init -q --bare "$T/lp.git"; git -C "$P" remote add origin "$T/lp.git"; git -C "$P" push -q -u origin main 2>/dev/null
+guard_push() { jq -n --arg c "$P" '{cwd:$c,tool_name:"Bash",tool_input:{command:"git push origin main"}}' | (cd "$P" && bash "$KIT/hooks/lead-guard.sh") | jq -r '.hookSpecificOutput.permissionDecision // empty'; }
+git -C "$P" mv status/LEDGER.md status/LEDGER-archive.md docs/wip/; git -C "$P" commit -qm move; [ -z "$(guard_push)" ] && ok "upgrade: lead-guard lets the ledger move be pushed before LEDGER changes" || bad "upgrade: lead-guard lets the ledger move be pushed before LEDGER changes"
+cp "$P/.ph-orch.json" "$T/c.old"; jq '.LEDGER="docs/wip/LEDGER.md"' "$T/c.old" > "$P/.ph-orch.json"; [ "$(guard_push)" = deny ] && ok "upgrade: and denies it afterwards, so the order matters" || bad "upgrade: and denies it afterwards, so the order matters"
+git -C "$P" push -q origin main 2>/dev/null; o="$(up)"; save v13; [ -z "$(guard_push)" ] && git -C "$P" push -q origin main 2>/dev/null; w="$(cd "$P" && bash "$KIT/scripts/orch-ledger" set 0001 --log x)"
+seen "$o" '.outcome == "done"' && seen "$w" '.outcome == "updated"' && ok "upgrade: the moved ledger is upgraded, pushed and usable" || bad "upgrade: the moved ledger is upgraded, pushed and usable" "$o $w"
+# An interrupted close of a several-task item leaves the item row for the lead
+sed -i 's/^| 0002 | short | planned | |/| 0002 | short | dispatched | deps: 0002-t1 |/; /^| 0002 /a | 0002-t1 | x | ready | lead: merge | gated | | | | | | | | | |' "$P/docs/wip/LEDGER.md"; save rows; git -C "$P" push -q origin main 2>/dev/null
+(cd "$P"; for a in '0002 --waiting lead:\ close' '0002-t1 --status closed --gbrain none'; do eval "bash '$KIT/scripts/orch-ledger' set $a"; done) > "$T/closes"
+[ "$(jq -r .outcome "$T/closes" | sort | uniq -c | tr -s ' ')" = " 2 updated" ] && [[ "$(needs)" == *"0002 (dispatched): lead: close"* ]] && ok "ledger: an interrupted close still shows the item row" || bad "ledger: an interrupted close still shows the item row" "$(needs) $(cat "$T/closes")"
 again; mv "$P/AGENTS.md" "$P/rules.md"; ln -s rules.md "$P/AGENTS.md"; save; holds "upgrade: a linked AGENTS.md doesn't count as upgraded" "$(up)" '.needs | length == 1 and (.[0] | startswith("AGENTS.md: a link"))'
 again; jq '.SWARM_MAX=null' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"; save; holds "upgrade: SWARM_MAX null isn't 4" "$(up)"
 again; jq 'del(.SWARM_MAX)' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"; up >/dev/null; [ "$(jq .SWARM_MAX "$P/.ph-orch.json")" = 4 ] && ok "upgrade: SWARM_MAX defaults to 4" || bad "upgrade: SWARM_MAX defaults to 4"
@@ -659,6 +671,12 @@ o="$(grep -rnE '`\[\]` (if|where|when) (no|the repo has no|there)|ledger: needs-
   && ok "kit: nothing infers an empty REQUIRED_CHECKS or offers the ledger column" || bad "kit: nothing infers an empty REQUIRED_CHECKS or offers the ledger column" "$o"
 o="$(awk '/^```/{on=!on; next} on && /orch-ledger archive/' "$SK/orch-sweep/SKILL.md")"; [ -z "$o" ] && grep -qF "**Don't run it unasked**" "$SK/orch-sweep/SKILL.md" && ok "kit: the sweep recommends the archive and doesn't run it" || bad "kit: the sweep recommends the archive and doesn't run it" "$o"
 o="$(grep -nE '<MAIN>|<main>|orch/K-<slug>|K-<slug>`' "$SK/orch-fix/SKILL.md" "$SK/orch-deslop/SKILL.md")"; [ -z "$o" ] && ok "kit: fix and deslop assume no base and no branch name" || bad "kit: fix and deslop assume no base and no branch name" "$o"
+has "kit: orch-init pushes a ledger move before LEDGER changes" "$SK/orch-init/SKILL.md" '**push the move before you change `LEDGER`**'
+o="$(grep -n 'orch-ledger set NNNN --waiting "lead: close"' "$SK/orch-dispatch/SKILL.md" | cut -d: -f1)"; n="$(grep -n 'orch-ledger set <K> --status closed --gbrain' "$SK/orch-dispatch/SKILL.md" | head -1 | cut -d: -f1)"
+[ -n "$o" ] && [ "$o" -lt "${n:-0}" ] && ok "kit: dispatch marks the item row before the last task closes" || bad "kit: dispatch marks the item row before the last task closes" "$o $n"
+o="$(section "$SK/orch-swarm/SKILL.md" "Final PR" | grep -oE '^   [123]\. .{0,60}')"; [[ "$o" == *'1. `orch-ledger set NNNN --waiting "lead: close"`'*'2. Each T0, shard'*'3. The integration row, then'* ]] && ok "kit: swarm closes item mark, shards, then the item row" || bad "kit: swarm closes item mark, shards, then the item row" "$o"
+o="$(section "$SK/orch-sweep/SKILL.md" "1. Ledger rows that need you")"; [[ "$o" == *'`orch/NNNN-int`, it is a swarm'"'"'s final PR'*'"Final PR" step 4'*'**Interrupted closes.**'*'**All in Done, or none exist**'* ]] && ok "kit: sweep finishes a final swarm PR and an item row" || bad "kit: sweep finishes a final swarm PR and an item row"
+section "$SK/orch-dispatch/SKILL.md" "B. Write dispatch handoffs, commit, and push" > "$T/s"; has "kit: dispatch fills Branch and Latest handoff" "$T/s" 'fill the **Branch** and **Latest handoff** cells'
 for f in orch-fix orch-deslop; do has "kit: $f reads the PR's real base and head" "$SK/$f/SKILL.md" 'gh pr view <n> --json baseRefName,headRefName'; done
 section "$SK/orch-dispatch/SKILL.md" "A. Pre-flight" > "$T/preflight"; o="$(grep -n 'orch-ledger set <K>' "$T/preflight")"
 [ -z "$o" ] && grep -qF 'orch-ledger set NNNN --autonomy' "$T/preflight" && ok "kit: pre-flight sets the item row" || bad "kit: pre-flight sets the item row" "$o"

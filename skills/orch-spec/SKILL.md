@@ -6,7 +6,7 @@ description: Write a spec (and optionally its plan) in conversation with the hum
 # orch-spec
 
 A spec is worked out **with the human**, not written in one shot. Who runs it:
-- **The lead**, inline in the main checkout. This is the default. Read `<DOCS>/LEAD.md` first. If the item has no ledger row, add one by hand first (`proposed`, Waiting on `human: spec`). Change rows with `orch-ledger set`, which refuses while the local main branch has unpushed commits. So **push every commit you make on the main branch right away**, before the next `orch-ledger` call.
+- **The lead**, inline in the main checkout. This is the default. Read `<DOCS>/LEAD.md` first. If the item has no ledger row, add one by hand first (`proposed`, Waiting on `human: spec`). Change rows with `orch-ledger set`, which commits and pushes, and refuses while the local main branch has unpushed commits. So **push every commit you make on the main branch right away**, before the next `orch-ledger` call.
 - **A spec session**: a separate top-level thread on the `spec` route, opened by the lead (section A) or started by the human. It works in its **own worktree on branch `spec/NNNN-<slug>`** and never commits to the main branch. The lead is the only writer there. It never reads or edits the ledger, reviews or merges. The one thing it may dispatch is the spec review in section D.
 
 ## A. Opening a spec session (lead)

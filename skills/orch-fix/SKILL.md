@@ -7,7 +7,7 @@ description: Implementer fix-round playbook (Claude or Codex) for failing PR che
 
 You're in your own worktree. Before anything else, get the PR's real base and head: `gh pr view <n> --json baseRefName,headRefName`. They are `<base>` and `<head>` below. Before there is a PR, use the **PR base** and **Branch** in your handoff. Don't assume main or a branch name: a swarm shard's base is its integration branch, an adopted PR can have any head, and your local branch may be a `-rN` replacement. Run `git fetch <REMOTE> <base>`, and compare with `<REMOTE>/<base>`.
 
-Push with `git push <REMOTE> HEAD:<head>`. Touch only files you own. Never push to the base, never force-push, and never watch or poll checks.
+Push with `git push <REMOTE> HEAD:<head>`. Touch only files you own. Never push to main or to the PR's base, never force-push, and never watch or poll checks.
 
 **Ambiguity: assume and flag.** When something is unclear but the choice is reversible and inside your scope, pick the reading that best fits the spec, record `Assumed: <choice> — <why>` under "Decisions made" in the return handoff, and continue. The reviewer checks each one, so a wrong guess costs less than a stopped run. Stop and write `Blocked: …` in the return handoff for scope growth, a file you don't own, a contract change, anything irreversible, or a reading that contradicts the spec, and wherever a step below says to.
 
