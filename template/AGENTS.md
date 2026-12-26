@@ -19,7 +19,7 @@ Every agent working in this repo (Claude, Codex, or anything else) reads this fi
 
 Each folder's template is `_TEMPLATE.md`. `NNNN` is the work-item ID from the ledger, e.g. `0007`. The **task key** `K` is `NNNN` for a single-task item, or `NNNN-tN` for task N of a plan. Keys tie every doc, branch, PR, worktree and port together.
 
-Before starting, read every doc your brief and handoff link. If one doesn't exist, stop and say so. Only the lead reads the ledger.
+Before starting, read every doc your brief and handoff link (a reviewer opens the return handoff when `orch-review` says so). If one doesn't exist, stop and say so. Only the lead reads the ledger.
 
 **Bulletin.** Implementers read it when they start and again before opening the PR; reviewers read it when they start: `git fetch {{REMOTE}} && git show {{REMOTE}}/{{MAIN_BRANCH}}:{{DOCS}}/handoffs/NNNN-notes.md`. A missing bulletin means there are no notes yet.
 
@@ -63,12 +63,12 @@ Only the lead edits it. Everyone else reports status through their return handof
 
 ## 6. Definition of done (implementer)
 
-- [ ] Verification passes: `{{VERIFY_CMD}}`
+- [ ] Verification passes: `{{VERIFY_CMD}}` (a swarm shard: its handoff's **Verify with**)
 - [ ] The return handoff records evidence or the gap for each acceptance criterion. Missing pre-merge proof means `partial`, or `blocked` if you can't proceed
 - [ ] A named must-not-break check has its expected failure on the broken base or fixture and its pass on the candidate, or what couldn't be verified
 - [ ] Changed user journeys were exercised on the running preview, with actions and outcomes under **Proof of done**
 - [ ] Self-check run on the final diff, then `orch-deslop` on it and your prose, and verify re-run
-- [ ] Only files you own changed (`git diff --stat <PR base>...HEAD`)
+- [ ] Only files you own changed (`git diff --stat {{REMOTE}}/<PR base>...HEAD`)
 - [ ] Every non-obvious decision and assumption is under "Decisions made"
 - [ ] Return handoff committed, bulletin re-read, branch pushed, and draft PR opened. Its body links the handoffs and summarizes proof and outstanding checks
 

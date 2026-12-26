@@ -104,7 +104,7 @@ Give the verdict, the review URL, and the head SHA you reviewed. The lead parses
 
 `REVIEW <K> verdict=<approve|changes-requested|APPROVED|REVISE|BLOCKED> sha=<sha> url=<url|none>`
 
-`K` is the task key in your brief. A PR review uses `approve` or `changes-requested`, matching the posted `Verdict:` line. The uppercase values are for spec and plan reviews, except that `BLOCKED` with `url=none` also covers a PR you couldn't review at all, such as a SHA that won't check out. Give the reason above the line.
+`K` is the task key in your brief. A PR review uses `approve` or `changes-requested`, matching the posted `Verdict:` line. Spec and plan reviews use `APPROVED` or `REVISE`. `BLOCKED` (with `url=none`) is only for a review you couldn't do at all, such as a commit that won't check out. Give the reason above the line.
 
 ---
 Adapted from `thermo-nuclear-review` and `thermo-nuclear-code-quality-review` (c) 2026 Cursor, MIT, via [pstack-claude](https://github.com/michael-denyer/pstack-claude). See `licenses/` in the kit.

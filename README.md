@@ -16,12 +16,12 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
 ```bash
 ./update.sh            # update now
 ```
-- Only fast-forwards, and only when the checkout is on the default branch with no tracked local changes. A dev checkout on a branch, with edits, or with unpushed commits is left alone.
+- Only fast-forwards, and only when the checkout is on the default branch with no tracked local changes. A checkout on another branch or with edits is left alone. Unpushed commits on the default branch are never overwritten, but if `origin` has nothing newer, `install.sh` still runs on the checkout as it is, those commits included.
 - Each machine needs read access to the repo (`gh auth login` then `gh auth setup-git` for a private repo).
 - New hooks need trusting again in Codex on each machine.
 - Opt out on one machine with `.git/ph-orch-noupdate`; turn off the automatic run with `PH_ORCH_AUTOUPDATE=0`; change the interval with `PH_ORCH_UPDATE_INTERVAL` (seconds). Log: `~/.cache/ph-orch/update.log`.
 
-A repo set up with an older kit is upgraded on the lead's next new session: the SessionStart hook tells the lead to run `orch-init` without asking first. It asks only before changes to files you customised and to the ledger. With uncommitted changes in the checkout, or a kit file that git ignores, it stops and tells you.
+A repo set up with an older kit is upgraded on the lead's next new session: the SessionStart hook tells the lead to run `orch-init` without asking first. It asks before it changes files you customised or archives old ledger rows, and to confirm the CI checks a merge needs. The ledger gets an `Autonomy` column as part of the upgrade. With uncommitted changes in the checkout, or a kit file that git ignores, it stops and tells you.
 
 ### What's new
 **Kit v13**
@@ -74,7 +74,7 @@ Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-sp
 | `handoff` | anyone | Auto-triggers on "hand over" / "handoff to" / "park this" and writes a handoff doc |
 | `orch-review` | reviewer | The review rubric, by tier: correctness, breakage, security, devex and feature leaks, then maintainability. Audits before reading the PR discussion, calibrates severity, posts one `--comment` review with a `Verdict:` line |
 | `orch-deslop` | implementer | Before pushing: strips AI slop from the code diff and from the PR body, handoff and commit messages, then re-runs verify |
-| `orch-fix` | implementer | Fix rounds: failing PR checks and bugs (root cause first, failing test, one hypothesis at a time, stop after 3 failed fixes), review findings (verify, then fix or push back with evidence) and merge conflicts (merge main, regenerate lockfiles, verify) |
+| `orch-fix` | implementer | Fix rounds: failing PR checks and bugs (root cause first, failing test, one hypothesis at a time, stop after 3 failed fixes), review findings (verify, then fix or push back with evidence) and merge conflicts (merge the PR's base, regenerate lockfiles, verify) |
 
 `orch-review`, `orch-deslop` and `orch-fix` are adapted from [pstack-claude](https://github.com/michael-denyer/pstack-claude) (MIT). Upstream licenses are in [`licenses/`](licenses/).
 
@@ -83,7 +83,7 @@ Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-sp
 Plan review, blind opinions, and tie-breaks draw on [Council](https://github.com/chaseai-yt/council) (MIT).
 
 ## Lead scripts
-Each runs in the lead's main checkout and prints one JSON object. Exit `0` is done, `1` an error, `2` refused.
+Each runs in the lead's main checkout and prints one JSON object. Read its `outcome`: the exit code only groups them. `0` is done, `1` an error, after which part of the work may be done (with `orch-merge`, the PR may be merged already), and `2` a refusal, or for `orch-merge` any other outcome that didn't merge, such as a moved head, a conflict, or checks or verify that don't pass.
 
 | Script | What it does |
 |---|---|
@@ -149,6 +149,6 @@ Turn the guard hooks off for one repo with `.git/ph-orch-noguard`, or for one se
 - All agents share one GitHub account, which can't approve its own PR, so verdicts are posted as review comments.
 - GBrain: only the lead reads and writes it (a spec author may search it), and secrets never go in. The lead puts what a child needs in its handoff. Closing a row records what was written back, or that it's still owed.
 - Routing lives in `.ph-orch.json` and `LEAD.md`. `Kind` picks `impl`, `ui`, `arch`, or `perf`, and an explicit `Route` takes precedence. The lead resolves `latest:<family>` against `orchestrator_capabilities` and records the model id. Pinned ids and saved routing still work. Default review routes use Sonnet for OpenAI work and Sol for Anthropic work, both at high effort. Use `EXTRA_REVIEW_*` to add another vendor.
-- `REQUIRED_CHECKS` in `.ph-orch.json` lists the CI checks a merge needs. `[]` means the repo has no CI and local verify is the gate.
+- `REQUIRED_CHECKS` in `.ph-orch.json` lists the CI checks a merge needs. `[]` means you confirmed that the repo has no CI and local verify is the gate. Unset or `null` means at least one check must report and all must pass.
 - Swarms run on request or with your OK. The one exception is an item you set to `e2e`, where the lead may start one unasked if the criteria hold. `SWARM_MAX` caps running implementers at 4 by default; reviewers don't count.
 - Turn on GitHub's "Automatically delete head branches": the kit never deletes a remote branch it can't prove is merged.
