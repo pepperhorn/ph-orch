@@ -442,19 +442,16 @@ ph_said() { tail -c 2000 "$1" 2>/dev/null | tr -d '\000'; }
 # Nothing is removed unless every fact it depends on was read and understood. The three ph_cli_drop_ functions return 0
 # if the thing is gone because of them, 3 if it didn't exist, and otherwise 1, with the reason in WHY.
 SAFE=() SAFE_NAME=""   # the script sets these: the commits that keep the work reachable, and how to call them
-MAIN_TIP=""   # and this: the tip of the main branch, from ph_cli_fetch
 PH_LOCKS=()
 PH_GOING=()   # the removal under way: worktree <path> <its git folder>, branch <name> or remote <name>
 
-# ph_cli_contained <commit> [<name> <commit>…]: is it part of a commit in SAFE, or of one of those named here? If not, or
-# if git can't tell, 1 and WHY
+# ph_cli_contained <commit>: is it part of a commit in SAFE? If not, or if git can't tell, 1 and WHY
 ph_cli_contained() {
-  local c tip="$1" name="${2-$SAFE_NAME}"
-  if [ $# -gt 1 ]; then shift 2; else set -- ${SAFE[@]+"${SAFE[@]}"}; fi
-  WHY="has commits beyond $name ($tip)"
-  for c in "$@"; do
-    git merge-base --is-ancestor "$tip" "$c" 2>/dev/null
-    case $? in 0) return 0 ;; 1) ;; *) WHY="can't be compared with $name ($tip)"; return 1 ;; esac
+  local c
+  WHY="has commits beyond $SAFE_NAME ($1)"
+  for c in ${SAFE[@]+"${SAFE[@]}"}; do
+    git merge-base --is-ancestor "$1" "$c" 2>/dev/null
+    case $? in 0) return 0 ;; 1) ;; *) WHY="can't be compared with $SAFE_NAME ($1)"; return 1 ;; esac
   done
   return 1
 }
@@ -646,9 +643,10 @@ _ph_cli_remote_tip() {
 }
 
 # ph_cli_drop_remote_branch <name>: the same for a branch on the remote, where the lease makes the remote compare the
-# tip. SAFE doesn't count here: only a branch that MAIN_TIP contains is deleted, as the push can delete local refs too. It
-# may be in use in a worktree, but not while there is one that can't be identified. 3 (the remote answered, and has no
-# such branch) goes in the report's "absent", not in "kept": there is nothing to look at.
+# tip. The script has to know that SAFE is merged: nothing here checks what else keeps it. The branch may be in use in a
+# worktree, but not while there is one that can't be identified. 3 (the remote answered, and has no such branch) goes in
+# the report's "absent", not in "kept": there is nothing to look at. The push also deletes the local ref that the
+# remote's fetch mapping gives the branch, whatever that ref holds.
 ph_cli_drop_remote_branch() {
   local ref="refs/heads/$1" url tip said
   _ph_cli_remote_tip "$1" || return
@@ -658,7 +656,7 @@ ph_cli_drop_remote_branch() {
   url="$GOT"
   ph_look git remote get-url --push --all "$REMOTE" || return 1
   [ "$GOT" = "$url" ] || { WHY="$REMOTE doesn't push to exactly the one repository it fetches from"; return 1; }
-  ph_cli_worktrees && ph_cli_contained "$tip" "$REMOTE/$MAIN" "$MAIN_TIP" && ph_cli_tracking "$1" || return 1
+  ph_cli_worktrees && ph_cli_contained "$tip" && ph_cli_tracking "$1" || return 1
   PH_GOING=(remote "$1")
   if ! git push -q --no-follow-tags --force-with-lease="$ref:$tip" "$REMOTE" ":$ref" >/dev/null 2>"$PH_TMP/err"; then
     said="$(ph_said "$PH_TMP/err")"

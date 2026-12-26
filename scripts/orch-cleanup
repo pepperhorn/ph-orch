@@ -8,7 +8,8 @@
 #
 # If the main branch doesn't contain --safe (it isn't merged, or it was by a squash or rebase):
 # - No branch on the remote is deleted: a call with --remote-branch is refused. So the remote branch of a closed, unmerged
-#   PR is never deleted here. orch-sweep reports it for the human to delete.
+#   PR is never deleted here, nor one that orch-merge left behind after a squash. orch-sweep lists both for the human.
+#   GitHub's "Automatically delete head branches" setting keeps the remote tidy without this.
 # - A worktree or a local branch goes only if a ref that this call leaves alone still reaches --safe: a branch, a tag or
 #   a remote-tracking ref here, and not a symbolic one. Such a call doesn't push, so no ref can go as a side effect.
 #
@@ -22,6 +23,8 @@
 # worktree added on a branch in the instant before that branch is deleted; two separate reads that both succeed with
 # the same wrong answer; and a starting branch renamed from elsewhere after the worktree left it, whose old name was
 # reused. In that last case the reused branch can go: it is contained in --safe and not in use, so only a name is lost.
+# Also accepted: deleting a branch on the remote deletes the local ref that the remote's fetch mapping gives it. With an
+# unusual mapping that ref could hold commits of its own, and nothing here checks it.
 #
 # Prints one JSON object: outcome ("done", "refused" or "error"), safe, removed (names), kept ({path, reason}) and
 # absent (names of remote branches that were already gone).

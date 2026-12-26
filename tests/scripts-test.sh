@@ -425,8 +425,8 @@ case "$1 $2" in
     cat "$FAKE/checks"; exit "$(cat "$FAKE/checks-rc" 2>/dev/null || echo 0)" ;;
   "pr merge")
     [ "$(git -C "$O" rev-parse "refs/heads/$b")" = "${@: -1}" ] || { echo "head mismatch" >&2; exit 1; }
-    rm -rf "$FAKE/clone"; git clone -q -b "$base" "$O" "$FAKE/clone" && cd "$FAKE/clone" && if [ "$4" = --merge ]; then git merge -q --no-ff -m "merge $b" "origin/$b"; else git merge -q --squash "origin/$b" >/dev/null && git commit -qm "squash $b"; fi || exit 1
-    git push -q origin "$base"; git rev-parse HEAD > "$FAKE/merged"; echo "$head" > "$FAKE/merged-head" ;;
+    rm -rf "$FAKE/clone"; git clone -q -b "$base" "$O" "$FAKE/clone" && cd "$FAKE/clone" && case "$4" in --merge) git merge -q --no-ff -m "merge $b" "origin/$b" ;; --rebase) git rebase -q "$base" "origin/$b" ;; *) git merge -q --squash "origin/$b" >/dev/null && git commit -qm "squash $b" ;; esac || exit 1
+    git push -q origin "HEAD:$base"; git rev-parse HEAD > "$FAKE/merged"; echo "$head" > "$FAKE/merged-head" ;;
   *) exit 9 ;;
 esac
 EOG
@@ -460,18 +460,20 @@ on_remote() { [ -n "$(git ls-remote origin "refs/heads/$1")" ]; }
 merge() { run orch-merge 1 --sha "$SHA" "$@"; }
 
 if part cleanup; then
-merge_repo; hook on-git 'case "$*" in *force-with-lease*) touch "$FAKE/pushed" ;; esac'; racy merge
-check "merge: after a squash, the branch on the remote is kept and not pushed to" "$RC $O" eval 'is 0 "[.kept[] | select(.reason | test(\"beyond origin/main\")) | .path] == [\"origin/$BR\"] and .absent == [] and .evidence.branchesDeleted == [\"$BR\",\"t3/start\"]" && on_remote "$BR" && [ ! -e "$FAKE/pushed" ]'
-check "merge: pinned to the reviewed SHA, squash" "$(cat "$FAKE/calls")" grep -qx "pr merge 1 --squash --match-head-commit $SHA" "$FAKE/calls"
-METHOD=merge   # from here on, main contains the branch after the merge
 merge_repo; merge
 check "merge: merged" "$RC $O $(cat "$T/stderr")" is 0 '.outcome == "merged" and .pr == "https://x/pull/1" and .kept == []'
+check "merge: pinned to the reviewed SHA, squash" "$(cat "$FAKE/calls")" grep -qx "pr merge 1 --squash --match-head-commit $SHA" "$FAKE/calls"
 check "merge: gh only views, reads checks and merges" "$(cat "$FAKE/calls")" [ -z "$(grep -vE '^pr (view|checks|merge) ' "$FAKE/calls")" ]
 check "merge: main fast-forwarded; candidate and main each verified" "$(git log --oneline)" [ "$(cat a) $(git rev-parse HEAD) $(verifies)" = "feature $(cat "$FAKE/merged") 2" ]
 check "merge: worktree and every task branch removed, t3/ included" "$O" [ "$(jq -r '.removed[]' <<< "$O") $(ls -d "$T/w1" 2>&1 | grep -c 'No such') [$(git branch --list 'orch/*' 't3/*')$(git ls-remote origin 'refs/heads/orch/*')]" = "$T/w1 1 []" ]
 check "merge: no scratch left" "$(git worktree list)" no_scratch
 merge; check "merge: rerun on a merged PR is harmless, and says that the remote branch is gone" "$RC $O" is 0 '.outcome == "merged" and .removed == [] and .kept == [] and .absent == ["origin/orch/0001-x"]'
 check "merge: rerun doesn't merge again" "" [ "$(merged_calls)" = 1 ]
+# the confirmed merge of the reviewed SHA is proof enough to delete the branch on the remote, whether main contains it or not
+for method in squash rebase merge; do
+  METHOD=$method merge_repo; main_moves b two; merge; git merge-base --is-ancestor "$SHA" "$(cat "$FAKE/merged")"; in_main=$?
+  check "merge: with $method, the branch on the remote goes" "$RC $in_main $O" eval 'is 0 ".kept == [] and .absent == [] and (.evidence.branchesDeleted | index(\"origin/$BR\") != null)" && ! on_remote "$BR" && case "$method $in_main" in "squash 1"|"rebase 1"|"merge 0") ;; *) false ;; esac'
+done
 
 # --- cleanup
 merge_repo; git worktree add -q "$T/w2" -b "$BR-r2" "$SHA"; echo later > "$T/w2/a"; git -C "$T/w2" commit -qam later
@@ -573,7 +575,7 @@ merge_repo; alias_ref "$BR"; merge; check "refs: merge refused with a symbolic t
 merge_repo; alias_ref main; merge; check "refs: and for main" "$RC $O" untouched
 merge_repo orch/0001-t1-x; git push -q origin main:refs/heads/orch/0001-int; echo orch/0001-int > "$FAKE/base"; alias_ref orch/0001-int
 merge --base orch/0001-int --verify true; check "refs: and for an integration base" "$RC $O" untouched
-METHOD=merge; merge_repo; git remote set-head origin main; merge; check "refs: origin/HEAD is symbolic and fine" "$RC $O" is 0 '.outcome == "merged" and .kept == []'
+merge_repo; git remote set-head origin main; merge; check "refs: origin/HEAD is symbolic and fine" "$RC $O" is 0 '.outcome == "merged" and .kept == []'
 ledger_repo; alias_ref main; run orch-ledger set 0001 --log x; check "refs: ledger update refused with a symbolic tracking ref" "$RC $O" untouched
 ledger_repo; alias_ref main; run orch-ledger set 0404 --log x; check "refs: also when the update would be refused anyway" "$RC $O" untouched
 
@@ -714,7 +716,7 @@ git push -q origin "$(git commit-tree -p main -m int "$(jq '.REQUIRED_CHECKS=["c
 before="$(git rev-parse HEAD)"; merge --base orch/0001-int --verify "echo t >> '$FAKE/task'"
 check "base: a shard needs no CI and runs only its own verify" "$RC $O" [ "$RC $(jq -r .outcome <<< "$O") $(git rev-parse HEAD) $(verifies) $(wc -l < "$FAKE/task")" = "0 merged $before 0 1" ]
 check "base: says which policy applied and what ran" "$O" is 0 '.policy == "integration" and (.evidence | has("requiredChecks") | not) and (.evidence.verified | length == 1 and (.[0].commands | length == 1))'
-check "base: shard cleaned, but on the remote its branch is kept, as main doesn't contain it yet" "$O $(remote_refs)" eval 'is 0 "[.kept[] | select(.reason | test(\"beyond origin/main\")) | .path] == [\"origin/$BR\"] and .removed == [\"$T/w1\"]" && on_remote "$BR" && on_remote orch/0001-int'
+check "base: shard cleaned, also on the remote, integration branch kept" "$O $(remote_refs)" eval 'is 0 ".removed == [\"$T/w1\"] and .kept == [] and .absent == [] and (.evidence.branchesDeleted | index(\"origin/$BR\") != null)" && ! on_remote "$BR" && on_remote orch/0001-int'
 merge_repo; git push -q origin main:refs/heads/release main:refs/heads/orch/0002-int; echo release > "$FAKE/base"; : > "$FAKE/checks"
 merge --base release; check "base: any other branch refused" "$RC $O" is 2 '.error | test("orch/NNNN-int")'
 echo orch/0002-int > "$FAKE/base"; merge --base orch/0002-int --verify true; check "base: another item's integration branch refused" "$RC $O" is 2 '.error | test("shard")'
@@ -1029,7 +1031,7 @@ merge_told() {
 }
 for i in 1 2 3; do
   if part "fault-cleanup-$i"; then
-    METHOD=merge; merge_repo; echo hidden > "$T/w1/b"; git -C "$T/w1" update-index --assume-unchanged b
+    merge_repo; echo hidden > "$T/w1/b"; git -C "$T/w1" update-index --assume-unchanged b
     later="$(git commit-tree -p "$SHA" -m later "$SHA^{tree}")"; git branch "$BR-r2" "$later"
     git branch keep main; git symbolic-ref "refs/heads/$BR-r9" refs/heads/keep
     hook on-merge '[ -s "$FAKE/verified" ] || touch "$FAKE/unverified"'

@@ -70,7 +70,7 @@ When it returns, add its findings to the Suggestions table (`Source: scan YYYY-M
 
 Leave everything else alone, above all a `t3/…` branch you can't tie to a PR or a logged review or scan: it may be another thread's work.
 
-For a **merged** `orch/` PR into the main branch, run `orch-merge <n> --sha <headRefOid>` again. It skips the merge, verifies `$MAIN` and cleans up under its own rules. For the rest, run `orch-cleanup` once per leftover (`orch-dispatch` "Safe removal"). Pass `--remote-branch` only with `--safe $REMOTE/$MAIN`, never for unmerged work. List the remote branch of each closed, unmerged PR for the human to delete, with its PR. Report what was removed, the space it freed (`du -sh` before removing), and each kept path with the reason.
+For a **merged** `orch/` PR into the main branch, run `orch-merge <n> --sha <headRefOid>` again. It skips the merge, verifies `$MAIN` and cleans up under its own rules. For the rest, run `orch-cleanup` once per leftover (`orch-dispatch` "Safe removal"). Pass `--remote-branch` only with `--safe $REMOTE/$MAIN`, never for unmerged work. List for the human to delete, each with its PR: the remote branch of every closed, unmerged PR, and any left from a squash or rebase merge. If there are any, recommend turning on GitHub's "Automatically delete head branches". Report what was removed, the space it freed (`du -sh` before removing), and each kept path with the reason.
 
 ## 6. Batch, commit, report
 - Dispatch everything from 1-4 in **this one turn** (all `delegate_task` calls before waiting on any).
