@@ -1,0 +1,760 @@
+#!/usr/bin/env bash
+# The merge gate: may this PR go into the main branch without asking the human? The policy is docs/specs/kit-v14.md §C,
+# the names are docs/plans/kit-v14.md, "Shared names".
+#   orch-gate size <PR> --input <file>                       the size, with related PRs, and the reviews it needs
+#   orch-gate size --base <ref> --head <ref> --input <file>  the same before there is a PR
+#   orch-gate check <PR> --input <file>                      decide, and write the record
+#   orch-gate final <PR> --sha <sha>                         orch-merge only: decide again from the stored input, authorise
+#   orch-gate result <PR> --verify passed|failed|interrupted orch-merge only: add the main branch's verify result
+#
+# The record is one comment, which check and final replace. An authorisation and a verify result are events: comments of
+# their own that nothing edits, so a slow writer can't undo one. The stops are read from the events alone.
+# A review's line in the ledger log has round=<n> seat=<a|b> coverage=<full|delta>, and its thread, vendor, SHA and URL.
+#
+# Settings, ledger, spec and plan come from the fetched base tip, sizes from git, everything else from GitHub.
+# Threat model: this protects against mistakes, not against a hostile agent, as all agents share one account. What is
+# missing or can't be read is never a pass.
+#
+# Prints one JSON object. outcome: the decision (allowed, human, not-ready, stopped) with the record's fields, or sized,
+# recorded, no-record, refused, error. Exit: 0 allowed, sized, recorded or no-record; 2 any other decision, or refused;
+# 1 error.
+#
+# Reason codes. Nobody can lift the first two groups (decision not-ready).
+#   evidence:  evidence-unreadable, input-invalid, settings-unreadable, ledger-row, ledger-mismatch, spec-missing,
+#              spec-unapproved, plan-task, autonomy-mismatch, group-incomplete, group-mismatch, unrelated-invalid,
+#              implementer-missing, implementer-unlogged, review-missing, review-invalid, review-not-found,
+#              review-unlogged, review-unlisted, review-unparsed, recovery-invalid, finding-invalid, record-missing
+#   condition: review-stale, review-not-approved, review-coverage, reviewer-not-independent, reviews-needed,
+#              blocker-open, threads-unresolved, checks-failed, band-changed
+#   stopped:   main-verify-failed, main-verify-missing, reverts
+#   human:     config-invalid, settings-unconfirmed, auto-merge-off, stage-shadow, stage-first, size-limit, size-unknown,
+#              risk-high, rating-missing, reviewer-vendor, tests-not-relevant, tests-not-targeted, tests-lint-only,
+#              justification-missing, no-ci, verify-unconfirmed, scope-outside, protected-subsystem, protected-path,
+#              deploys-unknown, deploys, approval-invalid (listed with the others: a given approval doesn't count)
+#   pending:   checks-pending. Also listed with a human decision, for checks that are still outstanding
+# A finding in the record has id, class, module, file ("path:line"), text, state and closedBy (a review URL, or null).
+set +e -uo pipefail
+
+# The kit's own cap on every repo's AUTO_MERGE_STAGE: full, first or shadow. Merged with shadow here, every merge in every
+# repo goes to the human from each machine's next kit update on. Anything else means shadow. See README, "Turning it off".
+MAX_STAGE=full
+
+case "${MAX_STAGE:-}" in full|first) ;; *) MAX_STAGE=shadow ;; esac
+KIT="$(dirname "$(readlink -f "$0")")/.."
+. "$KIT/hooks/lib.sh" || { echo '{"outcome":"error","error":"hooks/lib.sh could not be loaded"}'; exit 1; }
+command -v jq >/dev/null 2>&1 || { echo '{"outcome":"error","error":"jq is not installed"}'; exit 1; }
+
+PR="" CMD="" INPUT="" SHA="" RESULT="" BASE_REF="" HEAD_REF="" TIP="" URL="" OWNER="" NAME="" BRANCH=""
+
+stop_with() { # <outcome> <exit code> <reason code> <detail>
+  ph_cli_report "$1" "$2" --arg o "$1" --arg pr "${URL:-$PR}" --arg sha "$SHA" --arg c "$3" --arg d "${4:0:2000}" \
+    '{outcome:$o,pr:$pr,sha:$sha,reasons:[{code:$c,detail:$d}],recorded:false,error:$d}'
+}
+fail()   { stop_with error 1 error "$1"; }
+refuse() { stop_with refused 2 refused "$1"; }
+unread() { stop_with not-ready 2 "${2:-evidence-unreadable}" "$1"; }   # nothing was decided, so nothing is recorded
+
+# --- shared jq
+# shellcheck disable=SC2016
+JQ='
+def marker: "<!-- ph-orch:gate v1 -->";
+def event_marker: "<!-- ph-orch:gate-event v1 -->";
+def lines: gsub("\r"; "") | split("\n");
+def text: type == "string" and test("[^[:space:]]");
+def count: type == "number" and . >= 0 and . == floor;
+def oid: type == "string" and test("^[0-9a-f]{40}$");
+def own($marker): .viewerDidAuthor and (.body | startswith($marker));
+def block: .body | gsub("\r"; "") | split("\n```json\n") | last | split("\n```") | first | (try fromjson catch null);
+def valid($n; $repo): type == "object" and .v == 1 and .repo == $repo and .pr == $n and (.sha | type == "string") and (.input | type == "object")
+  and (.decision | IN("allowed", "human", "not-ready", "stopped"));
+# the comments of PR $n → {records: how many, id, record: null if it cannot be read, events}. An event of ours that
+# cannot be read, or is for another PR or repo, is "unreadable"
+def gate($n; $repo): [.[] | select(own(marker))] as $records | {records:($records | length), id:null, record:null}
+  + (if ($records | length) == 1 then {id:$records[0].databaseId, record:($records[0] | block | if valid($n; $repo) then . else null end)} else {} end)
+  + {events:[.[] | select(own(event_marker)) | block | if type == "object" and .v == 1 and .repo == $repo and .pr == $n and (.sha | oid) and (.at | text)
+      and ((.event == "authorised" and (.by | IN("policy", "human"))) or (.event == "verify" and (.outcome | IN("passed", "failed", "interrupted")) and all(.mergeCommit, .commit; oid)))
+      then . else {event:"unreadable"} end]};
+def refs: [scan("(?:#|/pull/)([0-9]+)(?![0-9A-Za-z_])") | .[0] | tonumber];
+def reason($code; $detail): {code:$code, detail:($detail | tostring | .[:400])};
+
+# What is read from GitHub: as many items as it says there are, each with its own id and with every field that was asked
+# for. Anything else is an error, also a field or a state that is not known here.
+def fits($field): def date: type == "string" and (try (fromdateiso8601 | true) catch false);
+  if $field | IN("id", "url", "headRefName") then text
+  elif $field == "body" then type == "string"
+  elif $field | IN("viewerDidAuthor", "isResolved") then type == "boolean"
+  elif $field | IN("number", "databaseId") then count
+  elif $field == "state" then IN("OPEN", "MERGED", "APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED", "PENDING")
+  elif $field == "headRefOid" then oid
+  elif $field | IN("mergedAt", "submittedAt") then . == null or date
+  elif $field | IN("mergeCommit", "commit") then . == null or (type == "object" and (.oid | oid))
+  else false end;
+def items($total; $fields): if type == "array" and length == $total and all(.[]; type == "object") and (map(.id) | unique | length) == $total
+    and all(.[]; . as $item | all("id", ($fields | splits(" ")); . as $f | $item | has($f) and (.[$f] | fits($f))))
+  then . else error("a list from GitHub is incomplete or malformed") end;
+'
+
+# gql <file> <path to the connection> <fields, without their subfields> <query> [gh arguments]: every node of a paginated
+# connection, checked, or 1. The query takes $owner, $name and $endCursor.
+gql() {
+  local out="$1" path="$2" fields="$3" query="$4"; shift 4
+  gh api graphql --paginate --slurp -f query="$query" -f owner="$OWNER" -f name="$NAME" "$@" >"$PH_TMP/pages" 2>"$PH_TMP/err" || return 1
+  jq -ce --arg fields "$fields" "$JQ"'[.[] | if .errors then error("errors") else .data.repository'"$path"' end]
+    | if length > 0 and (map(.pageInfo.hasNextPage) == [range(1; length) | true] + [false]) and (map(.totalCount) | unique | length == 1)
+      then .[0].totalCount as $total | map(.nodes) | add | items($total; $fields) else error("a list from GitHub is cut short") end' "$PH_TMP/pages" > "$out" 2>"$PH_TMP/err"
+}
+PAGE='totalCount pageInfo{hasNextPage endCursor}'
+pr_gql() { # <file> <connection> <fields> [PR]
+  gql "$1" ".pullRequest.$2" "${3//'{oid}'/}" 'query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){'"$2(first:100,after:\$endCursor){$PAGE nodes{id $3}}}}}" -F number="${4:-$PR}"
+}
+COMMENT='databaseId body viewerDidAuthor'
+read_comments() { pr_gql "$1" comments "$COMMENT" "${2:-$PR}"; }
+
+read_pr() { # the PR, open and into the main branch, or stop
+  ph_cli_pr "$PR" || unread "can't read PR $PR: $(ph_said "$PH_TMP/err")"
+  [[ "$URL" =~ ^https?://[^/]+/([^/]+)/([^/]+)/pull/$PR$ ]] || unread "can't read the repo from $URL"
+  OWNER="${BASH_REMATCH[1]}" NAME="${BASH_REMATCH[2]}"
+  [ "$PR_BASE" = "$MAIN" ] || refuse "the PR targets $PR_BASE. The gate is only for merges into $MAIN"
+}
+
+# read_scan → scan.json: every open or merged PR into the main branch, with its gate record and events
+read_scan() {
+  local n fields='number state headRefName headRefOid mergedAt body mergeCommit'
+  gql "$PH_TMP/prs" .pullRequests "$fields" 'query($owner:String!,$name:String!,$base:String!,$endCursor:String){repository(owner:$owner,name:$name){pullRequests(first:50,after:$endCursor,states:[OPEN,MERGED],baseRefName:$base,orderBy:{field:CREATED_AT,direction:ASC}){'"$PAGE nodes{id $fields{oid} comments(first:100){totalCount nodes{id $COMMENT}}}}}}" -f base="$MAIN" || return 1
+  ph_look jq -r '.[] | select(.comments.totalCount > 100) | .number' "$PH_TMP/prs" || return 1
+  : > "$PH_TMP/more"
+  for n in $GOT; do
+    read_comments "$PH_TMP/long" "$n" && jq -c --argjson n "$n" '{n:$n,c:.}' "$PH_TMP/long" >> "$PH_TMP/more" || return 1
+  done
+  jq -ce --arg repo "$OWNER/$NAME" --arg fields "$COMMENT" --slurpfile more "$PH_TMP/more" "$JQ"'
+    ($more | map({key:(.n | tostring), value:.c}) | from_entries) as $long | map(.number as $n |
+      if (.state == "MERGED") != (.mergedAt != null) then error("#\($n) is \(.state), but its merge date says otherwise") else . end |
+      ($long[$n | tostring] // (.comments | .totalCount as $total | .nodes | items($total; $fields)) | gate($n; $repo)) as $gate |
+      {number, state, branch:.headRefName, head:.headRefOid, mergeCommit:.mergeCommit.oid, record:$gate.record, unreadable:($gate.records > 0 and $gate.record == null), events:$gate.events,
+       merged:(.mergedAt | if . then fromdateiso8601 else null end),
+       reverts:[.body | lines[] | capture("^Reverts: #(?<n>[0-9]+)\\s*$") | .n | tonumber]})
+    ' "$PH_TMP/prs" > "$PH_TMP/scan.json" 2>"$PH_TMP/err"
+}
+
+# --- the base branch
+at_base() { # <path> <file>: 0, 3 if there is no such file, 1 if it can't be read
+  ph_look git ls-tree "$TIP" -- "$1" || return 1
+  [ -n "$GOT" ] || return 3
+  [[ "$GOT" =~ ^100[0-7]+\ blob\ ([0-9a-f]+)$'\t' ]] && ph_look_blob "${BASH_REMATCH[1]}" "$2"
+}
+doc_at_base() { # <folder> <NNNN> <file>: the item's one document there
+  local found
+  ph_look git -c core.quotepath=off ls-tree --name-only "$TIP" -- "$DOCS/$1/" || return 1
+  found="$(grep -E "/$2-[^/]*\.md$" <<< "$GOT")" || { : > "$3"; return 0; }
+  [ "$(wc -l <<< "$found")" = 1 ] || { WHY="more than one file in $DOCS/$1 starts with $2-"; return 1; }
+  at_base "$found" "$3"
+}
+
+# settings_history → HISTORY, what is unconfirmed, or empty; 1 if that can't be told. It compares the settings before
+# and after each change since the first commit with kitVersion v14 or later. A loosening without a Human: line, or a
+# change that can't be compared, stays open until the settings are no looser than they were before that one.
+settings_history() {
+  local c started="" change i open=() before="$PH_TMP/before" after="$PH_TMP/after"
+  HISTORY="" WHY="hooks/gate-settings.sh is missing, so changes to the settings can't be checked"
+  [ -r "$KIT/hooks/gate-settings.sh" ] && . "$KIT/hooks/gate-settings.sh" && declare -F ph_settings_change >/dev/null || return 1
+  WHY="can't read the history of .ph-orch.json"
+  ph_look git rev-parse --is-shallow-repository && [ "$GOT" = false ] || return 1
+  ph_look git log --first-parent --reverse --format=%H "$TIP" -- .ph-orch.json || return 1
+  rm -f "$before" "$after"
+  for c in $GOT; do
+    [ ! -e "$after" ] || mv "$after" "$before" || return 1
+    TIP="$c" at_base .ph-orch.json "$after"
+    case $? in 0) ;; 3) rm -f "$after" ;; *) return 1 ;; esac
+    if [ -z "$started" ]; then
+      [ -e "$after" ] && jq -e '.kitVersion | strings | capture("^v?(?<n>[0-9]+)") | .n | tonumber >= 14' "$after" >/dev/null 2>&1 || continue
+      started=1
+    fi
+    for i in "${!open[@]}"; do   # its own "before" is in open-<commit>
+      change="$(ph_settings_change "$PH_TMP/open-${open[$i]}" "$after")" || change=""
+      case "$change" in stricter|same) unset "open[$i]" ;; esac
+    done
+    change="$(ph_settings_change "$before" "$after")" || change=""
+    case "$change" in
+      stricter|same) continue ;;
+      looser)
+        ph_look git log -1 --format=%B "$c" || return 1
+        ! grep -qE '^Human: ".*[^[:space:]"].*"[[:space:]]*$' <<< "$GOT" || continue ;;
+    esac
+    [ ! -e "$before" ] || cp "$before" "$PH_TMP/open-$c" || return 1
+    open+=("$c")
+  done
+  if [ -z "$started" ]; then HISTORY="no commit on $MAIN sets kitVersion to v14 or later, so its settings were never confirmed"
+  elif [ "${#open[@]}" -gt 0 ]; then HISTORY="loosened without a Human: line, or not comparable, and not undone since: $(printf '%.12s ' "${open[@]}")"; fi
+}
+
+read_base() { # → TIP, settings.json, base.json (ledger, spec, plan)
+  local key="$1" item="${1%%-*}"
+  ph_cli_tracking "$MAIN" && ph_cli_fetch "$MAIN" || unread "$WHY"
+  TIP="$GOT"
+  ph_cli_config "$TIP" || unread "$WHY"
+  cp "$PH_TMP/config" "$PH_TMP/base-config" && ph_gate_settings < "$PH_TMP/config" > "$PH_TMP/settings.json" || unread "can't read the gate settings on $MAIN"
+  PH_CFG="$PH_TMP/base-config" DOCS="$(PH_CFG="$PH_TMP/base-config" ph_docs)"
+  at_base "$(ph_ledger)" "$PH_TMP/ledger" || unread "can't read the ledger on $MAIN"
+  ph_ledger_table "$PH_TMP/ledger" > "$PH_TMP/rows" || unread "can't read the ledger's tables"
+  WHY="can't read the item's spec or plan on $MAIN"
+  doc_at_base specs "$item" "$PH_TMP/spec" && doc_at_base plans "$item" "$PH_TMP/plan" || unread "$WHY"
+  ph_look git ls-tree -r --name-only "$TIP" -- .github/workflows/ || unread "can't list the workflows on $MAIN"
+  jq -cn --arg key "$key" --arg ci "$GOT" --rawfile rows "$PH_TMP/rows" --rawfile ledger "$PH_TMP/ledger" --rawfile spec "$PH_TMP/spec" --rawfile plan "$PH_TMP/plan" "$JQ"'
+    def header($name): [lines[] | capture("^- \\*\\*" + $name + ":\\*\\*\\s*(?<v>.*)$"; "i").v][0] // "" | ascii_downcase;
+    {hasCi: ($ci | test("\\.ya?ml(\n|$)")),
+     rows: (reduce ($rows | split("\n")[] | select(. != "") | split("\u001f")) as $r ({head:[], out:[]};
+       if $r[2] == "head" then .head = ($r[3:] | map(ascii_downcase | if . == "id" then "k" else . end))
+       else .out += [[.head, $r[3:]] | transpose | map(select(.[0] != null) | {key:.[0], value:(.[1] // "")}) | from_entries + {section:$r[1]}] end) | .out),
+     log: (reduce ($ledger | lines | .[(index("## Log") // length):][]) as $l ([];
+       ($l | [capture("^([-*] )?[0-9]{4}-[0-9]{2}-[0-9]{2} +(?<k>[^ ,]+)").k][0]) as $k |
+       if $k then . + [{k:$k, text:$l}] elif . != [] and ($l | test("^\\s+\\S")) then .[-1].text += " " + $l else . end) | map(select(.k == $key) | .text)),
+     spec: (if ($spec | text) then {approved:($spec | header("status") | test("^approved\\b")), autonomy:($spec | header("autonomy") | [scan("^(?:gated|item|e2e)\\b")][0] // "gated")} else null end),
+     plan: (if ($plan | text) then reduce ($plan | lines[]) as $l ([];
+       ($l | [capture("^###+ +(?<t>T[0-9]+[a-z]?)\\b").t][0]) as $t | ($l | [capture("^\\s*- \\*\\*Stands alone:\\*\\*\\s*(?<v>.*)$").v][0]) as $a |
+       if $t then . + [{task:$t, alone:null, with:[]}]
+       elif $a and . != [] and .[-1].alone == null then
+         if ($a | test("^yes\\b"; "i")) then .[-1].alone = true
+         elif ($a | test("^no\\b"; "i")) then ([$a | scan("\\bT[0-9]+[a-z]?\\b")]) as $w | if $w == [] then . else .[-1] += {alone:false, with:$w} end
+         else . end
+       else . end) else null end)}' > "$PH_TMP/base.json" 2>"$PH_TMP/err" || unread "can't make sense of the ledger, spec or plan: $(ph_said "$PH_TMP/err")"
+}
+
+# --- sizes
+have() { # <commit> <ref on the remote>: make sure the commit is here
+  ph_is_oid "$1" || return 1
+  git cat-file -e "$1^{commit}" 2>/dev/null || { git fetch -q --no-tags --refmap= "$REMOTE" "$2" 2>"$PH_TMP/err"; git cat-file -e "$1^{commit}" 2>/dev/null; }
+}
+
+# measure <base commit> <head commit> <file>: {counted, excluded, files, protected, opaque}, from their merge base
+measure() {
+  local from d=(git -c core.quotepath=off diff --no-ext-diff --no-textconv --no-color --diff-algorithm=myers --ignore-submodules=none -z)
+  ph_look_oid git merge-base "$1" "$2" || return 1
+  from="$GOT"
+  "${d[@]}" --numstat -M50% -l0 "$from" "$2" -- > "$PH_TMP/renamed" 2>"$PH_TMP/err" &&
+    "${d[@]}" --numstat --no-renames "$from" "$2" -- > "$PH_TMP/plain" 2>"$PH_TMP/err" &&
+    "${d[@]}" --raw --no-renames "$from" "$2" -- > "$PH_TMP/raw" 2>"$PH_TMP/err" || return 1
+  # shellcheck disable=SC2016
+  jq -cen --rawfile renamed "$PH_TMP/renamed" --rawfile plain "$PH_TMP/plain" --rawfile raw "$PH_TMP/raw" --slurpfile set "$PH_TMP/settings.json" '
+    def fields: split("\u0000") | if last == "" then .[:-1] else error("cut short") end;
+    # git -z: "added<tab>deleted<tab>path", or an empty path and then the old and the new one
+    def numstat: if . == "" then [] else reduce fields[] as $t ({out:[], at:null};
+        if .at == null then ($t | capture("^(?<a>[0-9]+|-)\t(?<d>[0-9]+|-)\t(?<p>.*)$"; "s")) as $m
+          | {a:($m.a | tonumber? // 0), d:($m.d | tonumber? // 0), binary:($m.a == "-")} as $e
+          | if $m.p == "" then .at = $e else .out += [$e + {path:$m.p}] end
+        elif .at.old == null then .at.old = $t
+        else .out += [.at + {path:$t}] | .at = null end) | if .at == null then .out else error("cut short") end end;
+    def class: ascii_downcase | . as $p | (split("/") | last) as $f |
+      if ($p | test("\\.(md|markdown|rst|adoc)$")) or ($p | test("^docs/.*\\.(txt|mdx|svg)$")) or ($f | test("^(license|notice|authors|changelog)$")) then "docs"
+      elif ($f | test("^(package-lock\\.json|npm-shrinkwrap\\.json|yarn\\.lock|pnpm-lock\\.yaml|bun\\.lockb?|deno\\.lock|cargo\\.lock|poetry\\.lock|uv\\.lock|pdm\\.lock|pipfile\\.lock|composer\\.lock|gemfile\\.lock|go\\.sum|flake\\.lock|mix\\.lock|pubspec\\.lock|packages\\.lock\\.json|gradle\\.lockfile)$")) then "lockfiles"
+      elif ($p | test("(^|/)__snapshots__/|\\.snap$")) then "snapshots"
+      elif ($p | test("(^|/)(__generated__|generated)/|\\.min\\.(js|css)$|\\.(js|css)\\.map$|\\.(generated|gen)\\.[a-z0-9]+$|_pb2(_grpc)?\\.py$|\\.pb\\.go$")) then "generated"
+      elif ($p | test("(^|/)(tests?|__tests__|__mocks__|specs?|e2e|cypress)/|[._](test|spec)\\.[a-z0-9]+$")) or ($f | test("^(test_.*|conftest)\\.py$")) then "tests"
+      else "code" end;
+    def media: test("\\.(png|jpe?g|gif|webp|avif|ico|bmp|tiff?|pdf|woff2?|ttf|otf|eot|mp3|mp4|m4a|ogg|wav|flac|webm|mov|mid|midi|sf2)$"; "i");
+    # a path in kebab case, so that authMiddleware.ts is seen as auth
+    def words: gsub("(?<x>[a-z0-9])(?<y>[A-Z])"; "\(.x)-\(.y)") | ascii_downcase;
+    def protected_default: (ascii_downcase | test("^\\.github/|^\\.circleci/|^\\.buildkite/|(^|/)(\\.gitlab-ci\\.ya?ml|jenkinsfile|azure-pipelines[^/]*\\.ya?ml|bitbucket-pipelines\\.yml)$"
+          + "|(^|/)(migrations?|migrate|alembic|drizzle|prisma)/|\\.(sql|prisma)$|(^|/)schema\\.(rb|graphql)$"
+          + "|(^|/)\\.env|(^|/)\\.(npmrc|netrc|pypirc)$|\\.(pem|key|p12|pfx|jks|keystore)$|(^|/)[^/]*(secret|credential)"
+          + "|(^|/)([^/]*\\.)?(dockerfile|containerfile)[^/]*$|(^|/)\\.dockerignore$|(^|/)[^/]*compose[^/]*\\.ya?ml$|(^|/)(deploy|deployments?|infra|infrastructure|terraform|k8s|kubernetes|helm|ansible|nginx)/|\\.(tf|tfvars)$"
+          + "|(^|/)(vercel|netlify|fly|render|wrangler|railway|nixpacks|app|serverless)\\.(jsonc?|toml|ya?ml)$|(^|/)(procfile|caddyfile|deploy[^/]*)$"
+          + "|(^|/)(package\\.json|requirements[^/]*\\.(txt|in)|pyproject\\.toml|setup\\.(py|cfg)|pipfile|cargo\\.toml|go\\.(mod|work)|gemfile|[^/]*\\.gemspec|composer\\.json|pom\\.xml|build\\.gradle(\\.kts)?|[^/]*\\.(csproj|fsproj)|deno\\.jsonc?|pnpm-workspace\\.yaml|mix\\.exs|pubspec\\.yaml|package\\.swift|flake\\.nix|\\.gitmodules)$"
+          + "|(^|/)(\\.ph-orch\\.json|agents\\.md|lead\\.md)$"))
+      or class == "lockfiles"
+      or (words | test("(^|[/._-])(auth|oauth2?|authn|authz|authentication|authorization|login|permissions?|rbac|acl|passwords?|jwt|payments?|billing|checkout|stripe|paypal|invoices?|subscriptions?)([/._-]|$)"));
+    # PROTECTED_PATHS: * and ? stay inside a folder, ** crosses them, {a,b} and [ab] work, a folder covers what is in it,
+    # and a pattern without a slash matches at any depth
+    def glob: ltrimstr("./") | ltrimstr("/") | rtrimstr("/") | (if contains("/") then "^" else "^(.*/)?" end) as $start
+      | [match("\\*\\*/|\\*\\*|\\*|\\?|\\{[^{}/]*,[^{}/]*\\}|\\[[A-Za-z0-9_-]+\\]|[\\s\\S]"; "g").string |
+          if . == "**/" then "(.*/)?" elif . == "**" then ".*" elif . == "*" then "[^/]*" elif . == "?" then "[^/]"
+          elif length > 1 and startswith("{") then "(" + (.[1:-1] | split(",") | map(gsub("(?<c>[^A-Za-z0-9_])"; "\\\(.c)") | gsub("\\\\\\*"; "[^/]*")) | join("|")) + ")"
+          elif length > 1 then "(" + . + "|\\[" + .[1:-1] + "\\])"
+          else gsub("(?<c>[^A-Za-z0-9_])"; "\\\(.c)") end]
+      | $start + add + "(/.*)?$";
+    ($plain | numstat | INDEX(.path)) as $whole |
+    [$renamed | numstat[] | if .old and (.old | class) != (.path | class)   # moved to another kind: its old lines went, its new ones came
+       then ($whole[.old] | {path, d, a:0, binary}), ($whole[.path] | {path, a, d:0, binary}) else . end | . + {class:(.path | class)}] as $files |
+    [$raw | if . == "" then empty else fields | range(0; length; 2) as $i | {mode:.[$i], path:.[$i + 1]} end] as $touched |
+    ($set[0].parsed.PROTECTED_PATHS // [] | map(glob)) as $globs |
+    def lines_of($c): [$files[] | select(.class == $c) | .a + .d] | add // 0;
+    {counted: ([$files[] | if .class == "code" then .a + .d elif .class == "tests" then .d else 0 end] | add // 0),
+     excluded: {docs:lines_of("docs"), lockfiles:lines_of("lockfiles"), generated:lines_of("generated"), snapshots:lines_of("snapshots"),
+       testsAdded:([$files[] | select(.class == "tests") | .a] | add // 0)},
+     files: ([$touched[] | .path | select(class != "tests")] | unique),
+     opaque: [$files[] | select(.binary and .class == "code" and (.path | media | not)) | .path],
+     protected: ([$touched[] | .path as $p | if (.mode | test("^:160000 |^:[0-7]+ 160000 ")) then $p + " (submodule)"
+       elif ($p | protected_default) or any($globs[]; . as $g | $p | test($g; "is")) then $p else empty end] | unique)}' > "$3" 2>"$PH_TMP/err"
+}
+
+# related <own head> → related.json: {problems, limits, autonomy, group, parts}, where a part is
+# {pr, task, why, lines, files}, with lines null if they are unknown
+related() {
+  local n why from head merge
+  jq -cn --slurpfile in "$PH_TMP/input.json" --slurpfile base "$PH_TMP/base.json" --slurpfile scan "$PH_TMP/scan.json" --argjson pr "${PR:-null}" --arg branch "$BRANCH" "$JQ"'
+    def low: {gated:0, item:1, e2e:2} as $r | min_by($r[.]);
+    $in[0] as $in | $base[0] as $base | $scan[0] as $scan | ($in.key | split("-")) as [$item, $t] |
+    ($t // "" | if . == "" then null else "T" + .[1:] end) as $task |
+    [$base.rows[] | select(.k == $in.key)] as $rows | ($rows[0] // {}) as $row |
+    (if ($row.title // "" | startswith("[quick]")) then "quick" elif ($row.title // "" | startswith("[pr]")) then "adopted" else "planned" end) as $kind |
+    def level: ascii_downcase | if . == "" then "gated" elif IN("gated", "item", "e2e") then . else "gated" end;
+    (if $in.kind == "planned" then ([$row, ($base.rows[] | select(.k == $item))] | map(.autonomy // "" | level)) + [$base.spec.autonomy // "gated"] | low else "gated" end) as $autonomy |
+    ($base.plan // []) as $plan | ([$plan[].task] | length != (unique | length)) as $twice |
+    ($task == null and ($plan | length) > 1) as $whole |                       # an integration branch holds the whole item
+    (if $task then $task else ($plan[0].task // null) end) as $me |
+    # tasks that only work together: follow the lines in both directions
+    (if $in.kind != "planned" or $whole or $me == null then [] else
+      {seen:[$me], grew:true} | until(.grew | not; .seen as $s |
+        ([$plan[] | select(.task as $x | any($s[]; . == $x)) | .with[]] + [$plan[] | select(any(.with[]; . as $w | any($s[]; . == $w))) | .task] + $s | unique) as $next
+        | {seen:$next, grew:($next != ($s | unique))}) | .seen - [$me] end) as $group |
+    ([$in.group // [] | .[] | . + {task:(.task | sub("^[0-9]{4}-t"; "T"))}]) as $given |
+    def ledger_pr($x): [$base.rows[] | select(.k == $item + "-" + ($x | ascii_downcase)) | .pr // "" | refs[]] | first // null;
+    def branch_pr($x): ([$scan[] | select(.branch | startswith("orch/" + $item + "-" + ($x | ascii_downcase) + "-")) | .number] | last);
+    def quick($p): $p.unreadable or $p.record.input.kind == "quick" or any($base.rows[]; (.title // "" | startswith("[quick]")) and (.pr // "" | refs | index($p.number)));
+    {autonomy:$autonomy, kind:$kind, me:$me, group:$group, whole:$whole,
+     problems: [
+      (if ($rows | length) != 1 or $row.section != "active" then reason("ledger-row"; "\($in.key) needs exactly one row, in the Active table on the main branch") else
+        (if $kind != $in.kind then reason("ledger-mismatch"; "the input says \($in.kind), but the title of the ledger row says \($kind)") else empty end),
+        (if $pr != null and ($row.pr // "" | refs | index($pr) | not) then reason("ledger-mismatch"; "the ledger row of \($in.key) does not name PR #\($pr)") else empty end) end),
+      (if $pr != null and $in.splitFrom == $pr then reason("ledger-mismatch"; "#\($pr) can not be split from itself") else empty end),
+      (if ([$in.autonomy, $autonomy] | low) != $in.autonomy then reason("autonomy-mismatch"; "the input says \($in.autonomy), but the ledger and spec allow \($autonomy)") else empty end),
+      (if $in.kind != "planned" then empty else
+        (if $base.spec == null then reason("spec-missing"; "\($item) has no spec on the main branch") elif $base.spec.approved | not then reason("spec-unapproved"; "the spec of \($item) is not approved") else empty end),
+        (if $me == null or $twice or (any($plan[]; .task == $me) | not) then reason("plan-task"; "the plan of \($item) does not have exactly one task for \($in.key)") else empty end),
+        (if $whole and ($branch | . != "" and . != "orch/\($item)-int") then reason("plan-task"; "the plan of \($item) has several tasks, so its key needs the task, unless the PR is orch/\($item)-int") else empty end),
+        (($group - [$given[].task]) | if . == [] then empty else reason("group-incomplete"; "\($me) only works together with \(join(", ")), which the input leaves out") end),
+        (($given | group_by(.task)[] | select(length > 1) | reason("group-mismatch"; "\(.[0].task) is in the group twice")),
+         ([{pr:$pr, task:$me}, $given[]] | map(select(.pr != null)) | group_by(.pr)[] | select(length > 1) | reason("group-mismatch"; "\(map(.task) | join(" and ")) can not both be PR #\(.[0].pr)")),
+         ($given[] | ledger_pr(.task) as $row | ($row // branch_pr(.task)) as $known | if .pr == null then (if $known then reason("group-mismatch"; "\(.task) has PR #\($known), so an estimate does not do. The ledger and the input must name it") else empty end)
+           elif .pr != $row then reason("group-mismatch"; "the ledger row of \(.task) names \($row | if . then "PR #\(.)" else "no PR" end), but the input says #\(.pr)") else empty end)) end)],
+     limits: [if $in.kind != "planned" or $whole then empty
+       elif any($plan[]; .alone == null) or ($group - [$plan[].task]) != [] then reason("size-unknown"; "the plan does not say for every task whether it stands alone") else empty end],
+     parts: ([($given[] | {pr, task, why:"group", lines:(if .pr == null then .lines else null end)}),
+       (if $in.kind == "quick" then $scan[] | select(.merged != null and .merged > now - 7 * 86400 and .number != $pr and quick(.)) | {pr:.number, why:"quick", lines:null} else empty end),
+       (if $in.splitFrom == null then empty else
+         {pr:($in.splitFrom | if type == "number" then . else null end), branch:($in.splitFrom | if type == "string" then . else null end), why:"split", lines:null},
+         ($scan[] | select(.number != $pr and (.unreadable or .record.input.splitFrom == $in.splitFrom)) | {pr:.number, why:"part", lines:null}) end)]
+       | map(select(.pr == null or .pr != $pr)) | . as $all | [range(length) | . as $i | $all[$i] | select(.pr == null or (.pr as $p | [$all[:$i][] | select(.pr == $p and (.why == "split") == ($all[$i].why == "split"))] == []))]
+       | map(. as $p | . + ([$scan[] | select(.number == $p.pr) | if .state == "MERGED" and .mergeCommit == null then error("#\(.number) is merged, but GitHub gives no merge commit") else {head, mergeCommit} end][0] // {})))}' > "$PH_TMP/related.json" 2>"$PH_TMP/err" || return 1
+  : > "$PH_TMP/parts"
+  while IFS=$'\x1f' read -r n why head merge from; do
+    from="${from:-}"
+    if [ "$why" = split ] && [ -n "$from" ]; then
+      if ph_cli_live "$from" && head="$GOT" && have "$head" "refs/heads/$from"; then n=0; else echo null >> "$PH_TMP/parts"; continue; fi
+    elif [ -z "$n" ]; then echo null >> "$PH_TMP/parts"; continue
+    elif [ -z "$head" ] && [ "$why" = split ]; then   # closed without a merge, so not in the scan
+      ph_look gh pr view "$n" --json headRefOid -q .headRefOid && ph_is_oid "$GOT" && head="$GOT" || { echo null >> "$PH_TMP/parts"; continue; }
+    fi
+    # what the main branch was when it was merged, or is now
+    if have "$head" "refs/pull/$n/head" && { [ -z "$merge" ] || have "$merge" "refs/heads/$MAIN"; } && measure "${merge:-$TIP}${merge:+^1}" "$head" "$PH_TMP/part" 2>/dev/null; then
+      cat "$PH_TMP/part" >> "$PH_TMP/parts"
+    else echo null >> "$PH_TMP/parts"; fi
+  done < <(jq -r '.parts[] | [(.pr // "" | tostring), .why, .head // "", .mergeCommit // "", .branch // ""] | join("\u001f")' "$PH_TMP/related.json")
+  jq -ce --slurpfile size "$PH_TMP/parts" 'if (.parts | length) != ($size | length) then error("cut short") else . end
+    | .parts |= [to_entries[] | .value + (if .value.why == "group" and .value.pr == null then {} else ($size[.key] | {lines:(if . == null or .opaque != [] then null else .counted end), files}) end)]' \
+    "$PH_TMP/related.json" > "$PH_TMP/related.new" 2>"$PH_TMP/err" && mv "$PH_TMP/related.new" "$PH_TMP/related.json"
+}
+
+# shellcheck disable=SC2016
+JQ_SIZE='
+# the size with the PRs that belong to it. $unrelated: PRs that a reviewer excluded
+def sized($own; $rel; $unrelated):
+  [$rel.parts[] | select(.why != "quick" or .files == null or ((.files - (.files - $own.files)) != []))
+    | select(.why != "quick" or (.pr as $p | $unrelated | index($p) | not))] as $parts |
+  ([$parts[] | select(.why != "split")]) as $sum | ([$parts[] | select(.why == "split")][0]) as $split |
+  ($own.counted + ([$sum[].lines // 0] | add // 0)) as $known |
+  ([$known, $split.lines // 0] | max) as $least |
+  (if any($parts[]; .lines == null) or $own.opaque != [] then null else $least end) as $total |
+  {size: {counted:$own.counted, excluded:$own.excluded, related:[$parts[] | {pr, task, branch, lines, why} | with_entries(select(.value != null or .key == "lines"))], total:$total,
+     band:($total | if . == null then null elif . <= 250 then "0-250" elif . <= 500 then "251-500" elif . <= 1000 then "501-1000" else "1001+" end)},
+   reviewsNeeded:(if $least > 500 then 2 else 1 end)};
+'
+
+# --- the input file. For size, only what it needs
+check_input() { # <all|size>
+  local want="$1"
+  jq -ces 'if length == 1 and (.[0] | type == "object") then .[0] else error("not one object") end' "$INPUT" > "$PH_TMP/input.json" 2>/dev/null ||
+    unread "the input file isn't one JSON object" input-invalid
+  ph_look jq -r --arg want "$want" "$JQ"'
+    def entries: . == null or (type == "array" and all(.[]; type == "object"));
+    def prs: type == "number" and count and . > 0;
+    def sha: type == "string" and test("^[0-9a-f]{40}$");
+    [ (if .key | type == "string" and test("^[0-9]{4}(-t[0-9]+[a-z]?)?$") then empty else "key" end),
+      (if .kind | IN("planned", "quick", "adopted") then empty else "kind" end),
+      (if .autonomy | IN("gated", "item", "e2e") then empty else "autonomy" end),
+      (if .group | entries and all(.[]?; (.task | type == "string" and test("^([0-9]{4}-t|T)[0-9]+[a-z]?$")) and has("pr") and (.pr | . == null or prs) and (.lines | . == null or count)) then empty else "group" end),
+      (if .splitFrom | . == null or prs or (text and (test("[[:cntrl:]]") | not)) then empty else "splitFrom" end),
+      (if .unrelated | entries and all(.[]?; (.pr | prs) and (.url | text)) then empty else "unrelated" end),
+      (if $want == "size" then empty else
+        (if .implementer | . == null or type == "object" then empty else "implementer" end),
+        (if .reviews | entries and all(.[]?; (.round | prs) and (.seat | IN("a", "b")) and all(.thread, .url; text) and (.vendor | . == null or type == "string") and (.sha | sha) and (.coverage | IN("full", "delta")))
+            and ([.[]? | [.round, .seat]] | length == (unique | length)) and ([.[]?.url] | length == (unique | length)) then empty else "reviews" end),
+        (if .justification | . == null or type == "string" then empty else "justification" end),
+        (if .humanApproval | . == null or (type == "object" and all(.source, .quote; type == "string")) then empty else "humanApproval" end) end)
+    ] | join(", ")' "$PH_TMP/input.json" || unread "the input file can't be checked" input-invalid
+  [ -z "$GOT" ] || unread "missing or malformed in the input: $GOT" input-invalid
+  jq -c 'if .unrelated then .unrelated |= map({pr, url}) else . end' "$PH_TMP/input.json" > "$PH_TMP/input.new" && mv "$PH_TMP/input.new" "$PH_TMP/input.json" || fail "can't read the input"
+  ph_look jq -r .key "$PH_TMP/input.json" || fail "can't read the input"
+  KEY="$GOT"
+}
+
+# approval → approval.json: {given, valid, why, quote}. A marker counts only if buddy-verify confirms it for this thread
+approval() {
+  local source why="" quote=""
+  ph_look jq -r '.humanApproval.source // ""' "$PH_TMP/input.json" || return 1
+  source="$GOT"
+  if [ -n "$source" ] && [ "$source" != thread ]; then
+    if ! [[ "$source" =~ ^\[mybuddy\ \#[a-z0-9-]+\]$ ]]; then why="its source is neither thread nor a Mybuddy marker"
+    elif [ -z "${T3CODE_THREAD_ID:-}" ]; then why="T3CODE_THREAD_ID isn't set, so the marker can't be verified"
+    elif ! ph_look timeout 60 "$HOME/.t3/projects/mybuddy/bin/buddy-verify" --marker "$source" --thread "$T3CODE_THREAD_ID"; then why="buddy-verify doesn't confirm the marker"
+    elif ! cp "$PH_TMP/look" "$PH_TMP/verified" || ! ph_look jq -ers --arg t "$T3CODE_THREAD_ID" 'select(length == 1) | .[0] | select(.verified == true and .threadId == $t) | .decision | strings' "$PH_TMP/verified"; then why="buddy-verify returned no decision for this thread"
+    else quote="$GOT"; fi
+  fi
+  jq -c --arg why "$why" --arg quote "$quote" --arg source "$source" --argjson pr "$PR" --arg head "$PR_HEAD" "$JQ"'
+    .humanApproval as $h | if $h == null then {given:false, valid:false} else
+      (if $why != "" then $why
+       elif $h.pr != $pr then "it is for another PR"
+       elif $h.sha != $head then "it is for \($h.sha // "no SHA" | tostring | .[:12]), and the head is now \($head[:12])"
+       elif $source == "thread" then (if $h.quote | text then null else "it has no quote" end)
+       else ([$quote | scan("approves merging PR #([0-9]+) at head ([0-9a-f]{7,40})(?![0-9a-f])")]) as $d
+         | if ($d | length) == 1 and ($d[0][0] | tonumber) == $pr and ($d[0][1] as $s | $head | startswith($s)) then null else "the verified decision does not approve merging this PR at this head" end end) as $no
+      | {given:true, valid:($no == null), why:$no, quote:(if $quote != "" then $quote else $h.quote end)} end' "$PH_TMP/input.json" > "$PH_TMP/approval.json" 2>"$PH_TMP/err"
+}
+
+# --- the decision. decide <stored band, or empty> → record.json
+decide() {
+  # shellcheck disable=SC2016
+  jq -cn --slurpfile in "$PH_TMP/input.json" --slurpfile set "$PH_TMP/settings.json" --slurpfile base "$PH_TMP/base.json" --slurpfile own "$PH_TMP/own.json" \
+    --slurpfile rel "$PH_TMP/related.json" --slurpfile reviews "$PH_TMP/reviews.json" --slurpfile threads "$PH_TMP/threads.json" --slurpfile scan "$PH_TMP/scan.json" \
+    --slurpfile checks "$PH_TMP/verdict" --slurpfile all "$PH_TMP/checks" --slurpfile approval "$PH_TMP/approval.json" \
+    --argjson pr "$PR" --arg url "$URL" --arg head "$PR_HEAD" --arg tip "$TIP" --arg repo "$OWNER/$NAME" --arg history "$HISTORY" --arg band "$1" --arg max "$MAX_STAGE" "$JQ$JQ_SIZE"'
+    $in[0] as $in | $set[0] as $set | $set.parsed as $s | $base[0] as $base | $own[0] as $own | $rel[0] as $rel | $checks[0].evidence as $ci | $approval[0] as $approval |
+    ($in.implementer // {}) as $impl |
+    def vendor: (. // "" | ascii_downcase | gsub("^\\s+|\\s+$"; "")) as $v | if $v | IN("anthropic", "openai", "google", "deepseek", "xai", "mistral", "meta", "alibaba", "moonshot", "zhipu", "minimax") then $v else null end;
+    # The words of each log line of this task. A value may have its name before it, as in sha=<sha>
+    [$base.log[] | [splits("[\\s,;()<>|`\"]+") | ascii_downcase | sub("[.:]+$"; "") | select(. != "")] | . + map(sub("^[a-z]+="; "")) | unique] as $log |
+    def names($facts): . as $words | all($facts[]; ascii_downcase as $f | $words | index($f) != null);
+    # a review: one line has all of it and nothing about another review, and no other line that gives its seat differs
+    def logged($e): def of($re): map(select(test($re)));
+      ["round=\($e.round)", "seat=\($e.seat)", "coverage=\($e.coverage)"] as $seat |
+      [$log[] | select(names([$e.url])) | {seat:of("^(round|seat|coverage)="), ok:(names([$e.sha, $e.thread, $e.vendor // empty]) and (of("^http.*#pullrequestreview-") | length) == 1)}] as $on |
+      any($on[]; .ok and .seat == ($seat | sort)) and all($on[]; .seat == [] or .seat == ($seat | sort));
+    # A review: verdict, findings and closings in the order of the lines, the rating, and what could not be parsed.
+    def id: "R[0-9]+[ab]-[0-9]+";
+    def one($name; $re): [.[] | select(startswith($name + ":"))] | if length == 1 then [.[0] | capture($re)][0] else null end;
+    def finding: capture("^- \\[(?<id>" + id + ")\\] (?<class>blocker|cleanup|note) — (?<module>.+?) — (?<file>.+?) — (?<text>.+)$");
+    def tally(classes): reduce classes as $c ({all:0, blockers:0}; .all += 1 | if $c == "blocker" then .blockers += 1 else . end);
+    def parse: (lines | map(sub("\\s+$"; ""))) as $l |
+      ([$l[] | select(. != "")][0] // "") as $first |
+      [$l[] | if test("^[\\s>*+-]*[*_`]*\\[?R[0-9]+[a-z]?-[0-9]+\\]") then
+          (finding // null)
+          // (capture("^- \\[(?<id>" + id + ")\\] (?<state>fixed|withdrawn) — (?<text>.+)$") // null) // {bad:.} else empty end] as $f |
+      ([$first | capture("^Verdict: (?<v>approve|changes-requested)$").v][0]) as $verdict |
+      {verdict: $verdict,
+       # it asks for changes, but opens no finding that can be read, as reviews from before v14 do
+       prose: ($verdict == "changes-requested" and all($f[]; .class == null)),
+       findings: [$f[] | select(.bad | not)],
+       # what a recovery has to account for: every line that looks like a finding, with or without an id
+       tally: tally($l[] | capture("^[\\s>*+#0-9.)-]*[*_`]*(\\[?R[0-9]+[a-z]?-[0-9]+\\][^a-z]*(?<x>blocker|cleanup|note|fixed|withdrawn|)|[\\[(]?(?<y>blocker|cleanup)\\b)"; "i") | (.x // .y | ascii_downcase) | select(IN("fixed", "withdrawn") | not))
+         | if $verdict == "changes-requested" then .all |= ([., 1] | max) else . end,   # it has at least one, whatever it looks like
+       recovers: (reduce $l[] as $x ([]; ($x | [capture("^Recovers: (?<u>\\S+)$").u][0]) as $u |
+         if $u then . + [{url:$u, lines:[]}] elif . != [] then .[-1].lines += [$x] else . end) | map({url, tally:tally(.lines[] | finding.class)})),
+       unrelated: [$l[] | capture("^Unrelated: #(?<n>[0-9]+) — (?<why>.+)$") | {pr:(.n | tonumber), why}],
+       bad: ([$f[] | .bad // empty | "malformed finding: " + .[:120]] + (if [$l[] | select(startswith("Verdict:"))] | length != 1 then ["it needs exactly one Verdict: line"] else [] end)
+         + [$l[] | select(test("^(Recovers|Unrelated):") and (test("^Recovers: \\S+$|^Unrelated: #[0-9]+ — .+$") | not)) | "malformed line: " + .[:120]]),
+       door: ($l | one("Door"; "^Door: (?<v>two-way|one-way) — (?<why>.+)$")),
+       risk: ($l | one("Risk"; "^Risk: (?<c>[1-3]) x (?<i>[1-3]) = (?<s>[1-9]) — (?<why>.+)$") | if . == null then . else {chance:(.c | tonumber), impact:(.i | tonumber), score:(.s | tonumber), why} | if .chance * .impact == .score then . else null end end),
+       tests: ($l | one("Tests"; "^Tests: (?<v>targeted|relevant|not enough) — (?<why>.+)$")),
+       scope: ($l | one("Scope"; "^Scope: (?<v>inside|outside)( — (?<why>.+))?$")),
+       protected: ($l | one("Protected"; "^Protected: (?<v>.+)$") | if . == null then . else .v |= sub("^none( — .*)?$"; "none") end)}
+      | if .verdict == null then .bad += ["its first line is not a verdict"] else . end;
+
+    # Everything on the PR that says something. An empty comment only carries threads, which are checked on their own.
+    [$reviews[0][] | select(.state != "PENDING" and ((.body | text) or .state == "CHANGES_REQUESTED")) | . + {at:(.submittedAt | fromdateiso8601), p:(.body | parse)}] | sort_by(.at) as $posted |
+    ([$posted[] | {key:.url, value:.}] | from_entries) as $by |
+    [$in.reviews // [] | .[] | . + {on:$by[.url]}] as $entries |
+    [$entries[] | select(.on != null)] | sort_by(.on.at) as $mine |
+    # Only a session other than the implementer can close or recover a finding or exclude a PR, in a review that stands
+    def independent: .thread != $impl.thread;
+    def trusted: .on != null and independent and .on.state != "DISMISSED" and .on.p.bad == [];
+    # a recovery counts if it is later than the original, which cannot be read, and lists as many findings and blockers
+    [$mine[] | select(trusted) | .on as $r | $r.p.recovers[] | $by[.url] as $o | {url, ok:($o != null and ($o.p.bad != [] or $o.p.prose) and $o.at < $r.at and .tally.all >= $o.p.tally.all and .tally.blockers >= $o.p.tally.blockers)}]
+      | group_by(.url) | map({url:.[0].url, ok:any(.[]; .ok)}) as $recovered |
+
+    (reduce $mine[] as $e ({f:{}, bad:[], empty:[]}; reduce ($e.on.p.findings | to_entries[]) as {key:$i, value:$x} (.;
+        if $x.class then
+          if ($x.id | startswith("R\($e.round)\($e.seat)-") | not) and .f[$x.id] == null then .bad += ["\($x.id) in the review of round \($e.round), seat \($e.seat)"]
+          else .f[$x.id] = {id:"\($pr)/\($x.id)", class:(if .f[$x.id].class == "blocker" then "blocker" else $x.class end), module:$x.module, file:$x.file, text:$x.text[:300], state:"open", closedBy:null, raisedBy:$e.url} end
+        elif $e | trusted | not then .
+        elif .f[$x.id] == null then .bad += ["\($x.id) is \($x.state) in a review, but no listed review raised it"]
+        elif .f[$x.id].raisedBy == $e.url and $e.on.p.recovers == [] then .bad += ["\($x.id) is raised and \($x.state) in the same review"]
+        else .f[$x.id] += {state:$x.state, closedBy:$e.url} end)
+      | if $e.on.p.verdict == "changes-requested" and (any(.f[]; .class == "blocker" and .state == "open") | not) then .empty += [$e.url] else . end)) as $fold |
+    [$fold.f[] | if .class == "cleanup" and .state == "open" then .state = "deferred" else . end | del(.raisedBy)] as $findings |
+
+    # each seat speaks through its latest round, and the strictest answer wins
+    [$entries | group_by(.seat)[] | max_by(.round)] as $seats |
+    [$seats[] | .on.p | select(. != null)] as $says |
+    def strictest($field; $order): [$says[] | .[$field].v] | if . == [] or any(.[]; . == null) then null else max_by(. as $v | $order | index($v)) end;
+    def why($field): [$says[] | .[$field].why // empty] | unique | join("; ");
+    strictest("door"; ["two-way", "one-way"]) as $door | strictest("tests"; ["targeted", "relevant", "not enough"]) as $tests | strictest("scope"; ["inside", "outside"]) as $scope |
+    ([$says[] | .protected.v] | if . == [] or any(.[]; . == null) then null else map(select(. != "none")) | unique | if . == [] then "none" else join("; ") end end) as $protected |
+    ([$says[].risk] | if . == [] or any(.[]; . == null) then null else max_by([(if .impact == 3 then 1 else 0 end), .score]) end) as $risk |
+    (if $door == null or $risk == null or $door == "one-way" or $risk.impact == 3 or $risk.score >= 6 then "high" elif $risk.score >= 3 then "medium" else "low" end) as $rating |
+
+    # an exclusion holds for one head: it has to be in a review that counts as an approval of this one
+    def approves: trusted and .sha == $head and .on.commit.oid == $head and .on.p.verdict == "approve" and (.on.state | IN("APPROVED", "COMMENTED"));
+    [$in.unrelated // [] | .[] | . as $u | . + {reason:([$seats[] | select(.url == $u.url and approves) | .on.p.unrelated[] | select(.pr == $u.pr) | .why][0])}] as $unrelated |
+    sized($own; $rel; [$unrelated[] | select(.reason) | .pr]) as {$size, $reviewsNeeded} | $size.total as $total |
+    ($s.VERIFY_CMD != null and $s.VERIFY_CONFIRMED == $s.VERIFY_CMD) as $confirmed |
+    ([$all[0][] | select(.bucket == "pass") | .name | select($s.REQUIRED_CHECKS == null or (. as $n | $s.REQUIRED_CHECKS | index($n)))]) as $passed |
+    # by the job, after a "workflow / " prefix. A name that also speaks of tests is not only lint
+    def lint: split("/") | last | ascii_downcase | [splits("[^a-z0-9]+")] | any(.[]; test("^((es|style|html|yaml|action|spell)?lint(er|ing|s)?|format(ter|ting)?|fmt|prettier|style|typecheck|types?|tsc|mypy|ruff|black|flake8|pylint|shellcheck|rubocop|clippy|biome|checkstyle)$"))
+      and (any(.[]; test("^(tests?|testing|unit|integration|e2e|specs?|jest|vitest|pytest|playwright|cypress)$")) | not);
+    (($s.REQUIRED_CHECKS == null and $all[0] == [] and ($base.hasCi | not))) as $noCi |
+
+    [ $rel.problems[],
+      (if $in.kind != "adopted" then
+        if all($impl.thread, $impl.vendor; text) | not then reason("implementer-missing"; "the input names no implementer thread and vendor")
+        elif any($log[]; names([$impl.thread, $impl.vendor])) | not then reason("implementer-unlogged"; "no log line of \($in.key) names the implementer thread and vendor") else empty end else empty end),
+      (if $entries == [] then reason("review-missing"; "there is no review") else empty end),
+      ($entries[] | if .on == null then reason("review-not-found"; "\(.url) is not a review on this PR")
+        elif .on.p.bad != [] then reason("review-invalid"; "\(.url): \(.on.p.bad | join("; "))") else empty end),
+      ($entries[] | select(logged(.) | not) | reason("review-unlogged"; "the log of \($in.key) needs a line with the round=, seat=, coverage=, thread, vendor, sha and url of \(.url), as in the input, and none that differs")),
+      ($posted[] | .url as $u | select(any($entries[]; .url == $u) or any($recovered[]; .url == $u and .ok) | not)
+        | if .p.bad == [] and .p.prose then reason("review-unparsed"; "\($u) requests changes, but opens no finding that can be read. It needs a review that recovers it, or a place in the input if it only repeats an earlier blocker")
+          elif .p.bad == [] then reason("review-unlisted"; "\($u) is not in the input") else reason("review-unparsed"; "\($u) needs a review that recovers it: \(.p.bad | join("; "))") end),
+      ($recovered[] | select(.ok | not) | reason("recovery-invalid"; "\(.url) is not an earlier review here that cannot be parsed, or the recovery lists fewer findings or blockers than it has")),
+      ($fold.bad[] | reason("finding-invalid"; .)), ($fold.empty[] | reason("review-invalid"; "\(.) requests changes, but no blocker is open. If its findings are in prose, take it out of the input and have it recovered")),
+      ($unrelated[] | select(.reason | not) | reason("unrelated-invalid"; "\(.url) is not an approval of this head that says #\(.pr) is unrelated. Every new commit needs that line again"))
+    ] as $evidence |
+    [ ($seats[] | select(.sha != $head or (.on != null and .on.commit.oid != $head)) | reason("review-stale"; "seat \(.seat) reviewed \(.sha[:12]), and the head is \($head[:12])")),
+      ($seats[] | select(.on != null and (.on.p.verdict != "approve" or (.on.state | IN("APPROVED", "COMMENTED") | not))) | reason("review-not-approved"; "the latest review of seat \(.seat) does not approve, or GitHub shows it as dismissed or requesting changes")),
+      ($entries | group_by(.seat)[] | min_by(.round) | select(.coverage != "full") | reason("review-coverage"; "the first review of seat \(.seat) did not cover the whole PR")),
+      ($entries[] | . as $e | select(.coverage == "delta" and (any($entries[]; independent and .coverage == "full" and (.vendor | vendor) != null and (.vendor | vendor) == ($e.vendor | vendor) and .on != null and $e.on != null and .on.at < $e.on.at) | not))
+        | reason("review-coverage"; "round \(.round) of seat \(.seat) read only a delta, and its vendor has no earlier review of the whole PR")),
+      (if any($seats[]; .thread == $impl.thread) or ([$seats[].thread] | length != (unique | length)) then reason("reviewer-not-independent"; "every reviewer needs a session of its own, and not the implementer'"'"'s") else empty end),
+      (if ($seats | length) < $reviewsNeeded then reason("reviews-needed"; "a size of \($total // "at least 501") lines needs \($reviewsNeeded) reviews, and there are \($seats | length)") else empty end),
+      ($findings[] | select(.class == "blocker" and .state == "open") | reason("blocker-open"; "\(.id): \(.module), \(.file)")),
+      ([$threads[0][] | select(.isResolved != true)] | length | if . > 0 then reason("threads-unresolved"; "\(.) review threads are unresolved") else empty end),
+      (if $ci.failed then reason("checks-failed"; $ci.failed | map(.name) | join(", ")) else empty end),
+      (if $band != "" and $band != ($size.band // "unknown") then reason("band-changed"; "the size was \($band) and is now \($size.band // "unknown"), which needs \($reviewsNeeded) review(s). Run orch-gate check again") else empty end)
+    ] as $conditions |
+
+    # Stops, from the events on merged PRs. A policy authorisation at any head counts, and an event that cannot be read
+    # may have been anything, so both can only add a stop.
+    [$scan[0][] | select(.merged != null)] as $merged | ($s.AUTO_MERGE_RESUMED // []) as $resumed |
+    [$merged[] | select(any(.events[]; .event == "unreadable" or .by == "policy"))] as $auto |
+    [$merged[] | . as $r | .reverts[] | . as $n | select(any($auto[]; .number == $n)) | {pr:$n, at:$r.merged}] | group_by(.pr) | map(min_by(.at)) | sort_by(.at) as $reverted |
+    [ ($auto[] | select(.number as $n | $resumed | index($n) | not) | [.events[] | select(.event != "authorised") | .outcome // "unreadable"] as $v |
+        if $v - ["passed"] != [] then reason("main-verify-failed"; "after the autonomous merge of #\(.number), the verify on the main branch \($v | unique - ["passed"] | join(" and "))")
+        elif $v == [] then reason("main-verify-missing"; "the autonomous merge of #\(.number) has no verify result for the main branch") else empty end),
+      ([range(2; $reverted | length) as $i | select($reverted[$i].at - $reverted[$i - 2].at <= 30 * 86400) | select([$reverted[$i:][].pr] - $resumed == [$reverted[$i:][].pr])] | last // empty
+        | reason("reverts"; "three autonomous merges were reverted within 30 days, the latest #\($reverted | last | .pr)"))
+    ] as $stops |
+
+    # Limits at a stage. $full: what would hold at stage full
+    def limits($stage): [
+      ($set.invalid[] | reason("config-invalid"; "\(.) in .ph-orch.json is not a valid value")),
+      (if $history != "" then reason("settings-unconfirmed"; $history) else empty end),
+      (if $s.AUTO_MERGE == "off" then reason("auto-merge-off"; "AUTO_MERGE is off") else empty end),
+      (if $stage == "shadow" then reason("stage-shadow"; if $max == "shadow" then "the kit has MAX_STAGE at shadow, for every repo" else "AUTO_MERGE_STAGE is shadow" end) else empty end),
+      (if $stage == "first" and ($rating != "low" or $total == null or $total > 250 or $s.MERGE_DEPLOYS != "no") then reason("stage-first"; "stage first allows only low risk, up to 250 lines, where merges do not deploy") else empty end),
+      $rel.limits[],
+      (if $total == null then reason("size-unknown"; if $own.opaque != [] then "changed without readable lines: \($own.opaque | join(", "))" else "the size of a related PR is unknown" end)
+       elif $s.AUTO_MERGE == "small" and $total > ($s.AUTO_MERGE_MAX_LINES // 0) then reason("size-limit"; "\($total) lines, and AUTO_MERGE small allows \($s.AUTO_MERGE_MAX_LINES // 0)")
+       elif $rating == "medium" and $total > 250 then reason("size-limit"; "\($total) lines at medium risk, and the limit is 250")
+       elif $total > 1000 and ($in.kind != "planned" or ([$in.autonomy, $rel.autonomy] | index("gated") != null)) then reason("size-limit"; "\($total) lines, and the limit is 1000 unless the item was approved at item or e2e") else empty end),
+      (if $door == null or $risk == null then reason("rating-missing"; "a Door: or Risk: line is missing or malformed, which counts as high") elif $rating == "high" then reason("risk-high"; "\($door), risk \($risk.chance) x \($risk.impact) = \($risk.score)") else empty end),
+      ([$seats[].vendor | vendor] as $v | ($impl.vendor | vendor) as $i | if $i == null or any($v[]; . == null) then reason("reviewer-vendor"; "the vendor of the implementer or a reviewer is unknown")
+        elif any($v[]; . == $i) then reason("reviewer-vendor"; "a review came from the vendor of the implementer, \($i)")
+        elif ($v | length != (unique | length)) then reason("reviewer-vendor"; "both reviews came from \($v[0])") else empty end),
+      (if $tests == null or $tests == "not enough" then reason("tests-not-relevant"; "the reviewer did not confirm relevant tests")
+       elif $tests != "targeted" and ($total // 0) > 250 then reason("tests-not-targeted"; "above 250 lines the tests must target the change") else empty end),
+      (if ($total // 0) > 500 and ($in.justification | text | not) then reason("justification-missing"; "above 500 lines the input needs a justification") else empty end),
+      (if $noCi then reason("no-ci"; "the repo has no CI, and REQUIRED_CHECKS does not say so") else empty end),
+      (if $s.REQUIRED_CHECKS == [] and ($confirmed | not) then reason("verify-unconfirmed"; "no CI is required, and the human has not confirmed this VERIFY_CMD") else empty end),
+      (if $passed != [] and all($passed[]; lint) then reason("tests-lint-only"; "only lint checks passed: \($passed | join(", "))") else empty end),
+      (if $scope != "inside" then reason("scope-outside"; why("scope") | if . == "" then "the reviewer did not say Scope: inside" else . end) else empty end),
+      (if $protected != "none" then reason("protected-subsystem"; $protected // "the reviewer did not say Protected: none") else empty end),
+      (if $own.protected != [] then reason("protected-path"; $own.protected | join(", ")) else empty end),
+      (if $s.MERGE_DEPLOYS == "unknown" then reason("deploys-unknown"; "MERGE_DEPLOYS is not set")
+       elif $s.MERGE_DEPLOYS == "yes" and ($rating != "low" or $total == null or $total > 250) then reason("deploys"; "a merge deploys, which allows only low risk up to 250 lines") else empty end)];
+    [if $ci.pending or $ci.missing then reason("checks-pending"; [($ci.pending // [] | .[].name), ($ci.missing // [] | .[])] | unique | join(", ")) else empty end] as $pending |
+    def decision($limits): if $evidence + $conditions != [] then "not-ready"
+      elif $stops != [] and ($approval.valid | not) then "stopped"
+      elif $limits != [] and ($approval.valid | not) then "human"
+      elif $pending != [] then "not-ready" else "allowed" end;
+    ($s.AUTO_MERGE_STAGE | if $max == "shadow" then $max elif $max == "first" and . == "full" then $max else . end) as $stage |
+    limits($stage) as $limits | decision($limits) as $decision |
+    {v:1, repo:$repo, pr:$pr, sha:$head, base:$tip, at:(now | todate), decision:$decision,
+     by:(if $decision != "allowed" then null elif $stops + $limits != [] then "human" else "policy" end),
+     would:decision(limits("full")),
+     reasons:($evidence + $conditions + $stops + $limits + $pending + (if $approval.given and ($approval.valid | not) then [reason("approval-invalid"; $approval.why)] else [] end)),
+     size:($size + {unrelated:$unrelated}), door:$door, risk:(($risk // {chance:null, impact:null, score:null}) + {rating:$rating}), tests:$tests, scope:$scope, protected:$protected,
+     findings:$findings, input:($in | if $approval.valid then .humanApproval.quote = $approval.quote else . end),
+     evidence:{how:why("door"), tests:why("tests"), reviewsNeeded:$reviewsNeeded}, url:$url}' > "$PH_TMP/record.json" 2>"$PH_TMP/err"
+}
+
+# evaluate [stored band]: gather everything about the PR and decide → record.json
+evaluate() {
+  PH_STEP="gathering the evidence"
+  [ "$STATE" = OPEN ] || refuse "the PR is $STATE"
+  read_base "$KEY"
+  settings_history || unread "$WHY" settings-unreadable
+  have "$PR_HEAD" "refs/pull/$PR/head" || unread "can't fetch $PR_HEAD"
+  measure "$TIP" "$PR_HEAD" "$PH_TMP/own.json" || unread "can't measure the PR: $(ph_said "$PH_TMP/err")"
+  read_scan || unread "can't read the repo's PRs: $(ph_said "$PH_TMP/err")"
+  related || unread "can't find the related PRs: $(ph_said "$PH_TMP/err")"
+  pr_gql "$PH_TMP/reviews.json" reviews 'url state body submittedAt commit{oid}' || unread "can't read the reviews: $(ph_said "$PH_TMP/err")"
+  pr_gql "$PH_TMP/threads.json" reviewThreads isResolved || unread "can't read the review threads: $(ph_said "$PH_TMP/err")"
+  ph_cli_checks "$PR" || unread "$WHY"
+  ph_look jq -c .parsed.REQUIRED_CHECKS "$PH_TMP/settings.json" && ph_cli_judge_checks "$GOT" || unread "can't judge the checks"
+  approval || unread "can't judge the human approval"
+  decide "${1:-}" || unread "can't decide: $(ph_said "$PH_TMP/err")"
+  local head="$PR_HEAD"
+  read_pr   # so that all of it belongs to this head
+  [ "$STATE" = OPEN ] && [ "$PR_HEAD" = "$head" ] || unread "the PR changed while it was read; run this again"
+}
+
+# --- the record
+stored() { # → stored.json, {records, id, record, events}
+  read_comments "$PH_TMP/comments" && jq -c --argjson n "$PR" --arg repo "$OWNER/$NAME" "$JQ"'gate($n; $repo)' "$PH_TMP/comments" > "$PH_TMP/stored.json" 2>"$PH_TMP/err"
+}
+stored_ok() { # stop if there is a record that can't be read
+  stored || unread "can't read the PR's comments: $(ph_said "$PH_TMP/err")"
+  jq -e '.records == 0 or .record != null' "$PH_TMP/stored.json" >/dev/null || unread "the PR has a gate record that can't be read, or more than one"
+}
+
+# write <record|event> <file>: replace the record's comment or make it, or add a comment for the event. Then check what
+# GitHub stored, as its answer can get lost
+write() {
+  local try to
+  # shellcheck disable=SC2016
+  jq -r --arg kind "$1" "$JQ"'
+    def plain: gsub("@"; "@\u200b") | gsub("[\r\n]+"; " ");
+    if $kind == "event" then event_marker, (if .event == "authorised" then "**Merge authorised** by \(.by) for `\(.sha[:12])`" else "**Main branch verify: \(.outcome)** at `\(.commit[:12])`" end) else
+    marker, "**Merge gate: \(.decision)**\(if .by then " (by \(.by))" else "" end) for `\(.sha[:12])`",
+    "", (.reasons[] | "- `\(.code)`: \(.detail | plain)"), (if .reasons == [] then empty else "" end),
+    "- Size: \(.size.counted) lines, \(.size.total // "unknown") with related PRs (\(.size.band // "unknown")). Not counted: \([.size.excluded | to_entries[] | select(.value > 0) | "\(.key) \(.value)"] | if . == [] then "nothing" else join(", ") end)",
+    (.size.unrelated[] | "- #\(.pr) is left out: \(.reason // "no reviewer says so" | plain)"),
+    "- Door: \(.door // "not rated")\(.evidence.how | if . and . != "" then ", \(plain)" else "" end). Risk: \(.risk.rating)\(.risk.why | if . then ", \(plain)" else "" end)",
+    "- Tests: \(.tests // "not confirmed")\(.evidence.tests | if . and . != "" then ", \(plain)" else "" end)",
+    (if .by == "human" then "- Approved by the human (\(.input.humanApproval.source | plain)): \(.input.humanApproval.quote | plain)" else empty end) end,
+    "", "```json", (del(.evidence, .url) | tojson), "```"' "$2" > "$PH_TMP/body" 2>"$PH_TMP/err" || return 1
+  [ "$(wc -m < "$PH_TMP/body")" -le 65000 ] || { echo "it is too long for a comment" > "$PH_TMP/err"; return 1; }
+  for try in 1 2 3; do
+    [ "$try" = 1 ] || { sleep "${PH_ORCH_RETRY_WAIT:-2}"; stored || continue; }   # never post without knowing what is there
+    ph_look jq -r '.id // ""' "$PH_TMP/stored.json" || return 1
+    if [ "$1" = record ] && [ -n "$GOT" ]; then to=(-X PATCH "repos/$OWNER/$NAME/issues/comments/$GOT"); else to=(-X POST "repos/$OWNER/$NAME/issues/$PR/comments"); fi
+    gh api "${to[@]}" -F "body=@$PH_TMP/body" >"$PH_TMP/look" 2>"$PH_TMP/err"
+    stored && jq -e --arg kind "$1" --slurpfile want "$2" '($want[0] | del(.evidence, .url)) as $w | if $kind == "event" then any(.events[]; . == $w) else .record == $w end' "$PH_TMP/stored.json" >/dev/null 2>&1 && return 0
+  done
+  return 1
+}
+
+# event <jq object, given $pr and $sha> [jq arguments]: add an event to the PR → event.json; or 1
+event() {
+  local body="$1"; shift
+  jq -cn --arg repo "$OWNER/$NAME" --argjson pr "$PR" --arg sha "$PR_HEAD" "$@" "{v:1, repo:\$repo, pr:\$pr, sha:\$sha, at:(now | todate)} + $body" > "$PH_TMP/event.json" 2>"$PH_TMP/err" && write event "$PH_TMP/event.json"
+}
+
+publish() { # print the decision and stop
+  local decision code=2
+  ph_look jq -r .decision "$PH_TMP/record.json" && decision="$GOT" || fail "can't read the decision"
+  [ "$decision" != allowed ] || code=0
+  ph_cli_report "$decision" "$code" --slurpfile r "$PH_TMP/record.json" '$r[0] | {outcome:.decision, pr:.url, recorded:true, reviewsNeeded:.evidence.reviewsNeeded} + del(.input, .evidence, .url, .pr)'
+}
+
+# --- arguments
+ph_cli_start
+CMD="${1:-}"; [ $# -eq 0 ] || shift
+USAGE="usage: orch-gate size|check|final|result <PR> [--input <file>] [--base <ref> --head <ref>] [--sha <sha>] [--verify passed|failed|interrupted]"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --input|--sha|--verify|--base|--head)
+      [ $# -ge 2 ] && [ -n "$2" ] || fail "$1 needs a value"
+      case "$1" in --input) INPUT="$2" ;; --sha) SHA="$2" ;; --verify) RESULT="$2" ;; --base) BASE_REF="$2" ;; --head) HEAD_REF="$2" ;; esac
+      shift 2 ;;
+    -*) fail "unknown argument: $1" ;;
+    *) [ -z "$PR" ] || fail "only one PR at a time"; PR="${1#\#}"; PR="${PR##*/}"; shift ;;
+  esac
+done
+[ -z "$PR" ] || [[ "$PR" =~ ^[1-9][0-9]*$ ]] || fail "$USAGE"
+case "$CMD:${PR:+pr}:${INPUT:+input}:${SHA:+sha}:${RESULT:+verify}:${BASE_REF:+base}:${HEAD_REF:+head}" in
+  size:pr:input::::|size::input:::base:head|check:pr:input::::|final:pr::sha:::|result:pr:::verify::) ;;
+  *) fail "$USAGE" ;;
+esac
+if [ -n "$INPUT" ]; then INPUT="$(realpath -e "$INPUT" 2>/dev/null)" && [ -r "$INPUT" ] || unread "can't read the input file" input-invalid; fi
+if [ -n "$SHA" ]; then [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || fail "--sha must be the full 40-character reviewed SHA"; fi
+ph_cli_checkout || refuse "$WHY"
+PH_STEP="reading the PR"
+[ -z "$PR" ] || read_pr
+
+case "$CMD" in
+  size)
+    check_input size
+    if [ -n "$PR" ]; then HEAD="$PR_HEAD"
+    else
+      ph_look gh repo view --json owner,name -q '.owner.login + "/" + .name' && [[ "$GOT" == ?*/?* ]] || unread "can't tell which repo this is"
+      OWNER="${GOT%%/*}" NAME="${GOT#*/}"
+      ph_look_oid git rev-parse -q --verify "$HEAD_REF^{commit}" || refuse "$HEAD_REF isn't a commit here"
+      HEAD="$GOT"
+    fi
+    read_base "$KEY"
+    FROM="$TIP"; [ -z "$BASE_REF" ] || { ph_look_oid git rev-parse -q --verify "$BASE_REF^{commit}" || refuse "$BASE_REF isn't a commit here"; FROM="$GOT"; }
+    have "$HEAD" "refs/pull/${PR:-0}/head" && measure "$FROM" "$HEAD" "$PH_TMP/own.json" || unread "can't measure $HEAD: $(ph_said "$PH_TMP/err")"
+    read_scan || unread "can't read the repo's PRs: $(ph_said "$PH_TMP/err")"
+    related || unread "can't find the related PRs: $(ph_said "$PH_TMP/err")"
+    # the row may not name a PR yet, so only a group that is wrong stops this
+    ph_look jq -r '[.problems[] | select(.code | IN("group-incomplete", "group-mismatch", "plan-task")) | .detail] | join("; ")' "$PH_TMP/related.json" || fail "can't read the related PRs"
+    [ -z "$GOT" ] || unread "$GOT" group-incomplete
+    ph_look jq -cen --slurpfile own "$PH_TMP/own.json" --slurpfile rel "$PH_TMP/related.json" --slurpfile in "$PH_TMP/input.json" "$JQ_SIZE"'$in[0] as $in |
+      sized($own[0]; $rel[0]; [$in.unrelated // [] | .[] | select(.url as $u | any($in.reviews | arrays | .[] | objects; .url == $u and .sha == $head)) | .pr])' --arg head "$HEAD" || fail "can't work out the size"
+    ph_cli_report sized 0 --argjson s "$GOT" '{outcome:"sized"} + $s' ;;
+
+  check)
+    check_input all
+    stored_ok
+    evaluate
+    PH_STEP="writing the record"
+    write record "$PH_TMP/record.json" || fail "can't write the record: $(ph_said "$PH_TMP/err")"
+    publish ;;
+
+  final)
+    [ "$PR_HEAD" = "$SHA" ] || unread "the head is $PR_HEAD, not $SHA" review-stale
+    stored_ok
+    ph_look jq -r --arg sha "$SHA" '.record | if . == null then "the PR has no gate record; run orch-gate check first"
+      elif .sha != $sha then "the gate record is for \(.sha[:12]); run orch-gate check again"
+      elif .decision != "not-ready" then "" else "the gate record says not-ready; run orch-gate check again" end' "$PH_TMP/stored.json" || fail "can't read the record"
+    [ -z "$GOT" ] || unread "$GOT" record-missing
+    ph_look jq -r '.record | select(.decision != "allowed" and .input.humanApproval == null) | .decision' "$PH_TMP/stored.json" || fail "can't read the record"
+    [ -z "$GOT" ] || ph_cli_report "$GOT" 2 --arg pr "$URL" --slurpfile s "$PH_TMP/stored.json" '$s[0].record | {outcome:.decision, pr:$pr, sha, would, reasons, recorded:true}'
+    INPUT="$PH_TMP/given.json"; jq -c .record.input "$PH_TMP/stored.json" > "$INPUT" || fail "can't read the stored input"
+    ph_look jq -r '.record.size.band // "unknown"' "$PH_TMP/stored.json" || fail "can't read the stored size"
+    BAND="$GOT"
+    check_input all
+    evaluate "$BAND"
+    PH_STEP="writing the authorisation"
+    write record "$PH_TMP/record.json" || fail "can't write the record: $(ph_said "$PH_TMP/err")"
+    if jq -e '.decision == "allowed"' "$PH_TMP/record.json" >/dev/null; then
+      ph_look jq -r .by "$PH_TMP/record.json" && event '{event:"authorised", by:$by}' --arg by "$GOT" || fail "can't write the authorisation: $(ph_said "$PH_TMP/err")"
+      jq -c --slurpfile e "$PH_TMP/event.json" '. + {authorised:($e[0] | {by, sha, at})}' "$PH_TMP/record.json" > "$PH_TMP/next.json" && mv "$PH_TMP/next.json" "$PH_TMP/record.json" || fail "can't report the authorisation"
+    fi
+    publish ;;
+
+  result)
+    case "$RESULT" in passed|failed|interrupted) ;; *) fail "$USAGE" ;; esac
+    [ "$STATE" = MERGED ] && ph_is_oid "$MERGED_AS" || refuse "the PR isn't merged"
+    stored || fail "can't read the PR's comments: $(ph_said "$PH_TMP/err")"
+    ph_look jq -r --arg r "$RESULT" 'if .events == [] then "none" elif $r == "interrupted" and any(.events[]; .event == "verify") then "nothing" else "add" end' "$PH_TMP/stored.json" || fail "can't read the events"
+    case "$GOT" in
+      none) ph_cli_report no-record 0 --arg pr "$URL" '{outcome:"no-record",pr:$pr}' ;;
+      nothing) ph_cli_report recorded 0 --arg pr "$URL" '{outcome:"recorded",pr:$pr,added:false}' ;;
+    esac
+    # what was verified: orch-merge has just moved this checkout there
+    AT="$MERGED_AS"
+    if [ "$RESULT" != interrupted ] && ph_look_oid git rev-parse HEAD && git merge-base --is-ancestor "$MERGED_AS" "$GOT" 2>/dev/null; then AT="$GOT"; fi
+    PH_STEP="writing the result"
+    event '{event:"verify", mergeCommit:$m, commit:$c, outcome:$r}' --arg m "$MERGED_AS" --arg c "$AT" --arg r "$RESULT" || fail "can't write the result: $(ph_said "$PH_TMP/err")"
+    ph_cli_report recorded 0 --arg pr "$URL" --arg r "$RESULT" '{outcome:"recorded",pr:$pr,added:true,verify:$r}' ;;
+esac

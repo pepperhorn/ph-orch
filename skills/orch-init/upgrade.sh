@@ -2,12 +2,12 @@
 # The deterministic part of orch-init, for a new project and for an upgrade. Run it from the project's main checkout, on
 # its main branch, after writing every value to .ph-orch.json. It never stages or commits.
 #   upgrade.sh                 render the managed blocks and missing files, update what nobody changed, add the Autonomy
-#                              column to an existing ledger, set kitVersion
+#                              column and the Cleanup table to an existing ledger, set kitVersion
 #   upgrade.sh --render <dir>  only write every current template, rendered, to a new or empty folder outside the project
 #
 # Without a question, it only touches what the kit owns: the text between the ph-orch markers, files that don't exist yet,
-# files that match an earlier version of their kit template, and that one ledger column. Anything else is reported under "customised", and the
-# skill asks about it.
+# files that match an earlier version of their kit template, and the ledger's Autonomy column and Cleanup table. Anything
+# else is reported under "customised", and the skill asks about it.
 #
 # Every read is checked before its result is used, and every file is read once: the new version is built from that copy,
 # and it only replaces the file, by rename, while the file still equals the copy. Every file it could write to must be
@@ -16,12 +16,15 @@
 #
 # Not covered: a branch switch, a folder swapped for a link, or an edit in the moment before a rename, while this runs.
 #
-# Prints one JSON object: outcome ("done", "refused" or "error"), from, to, written, customised and ledger ("new",
-# "current" or "upgraded"); or error, with needs (what to fix first) or next.
+# Prints one JSON object: outcome ("done", "refused" or "error"), from, to, written, customised, ledger ("new",
+# "current" or "upgraded") and gateSettings ("looser", "stricter" or "same": .ph-orch.json against the last commit. The
+# merge gate wants the human's words in a commit that makes one looser); or error, with needs (what to fix first) or next.
 # Exit: 0 done, 1 error, when files may have been written, 2 refused, with nothing written.
 set +e -uo pipefail   # the checks below don't depend on the flags of the calling shell
 NEXT="files may have been written: inspect git status before you run this again"
-. "$(dirname "$(readlink -f "$0")")/../../hooks/lib.sh" || { echo '{"outcome":"error","error":"hooks/lib.sh could not be loaded","next":"'"$NEXT"'"}'; exit 1; }
+for lib in lib gate-settings; do
+  . "$(dirname "$(readlink -f "$0")")/../../hooks/$lib.sh" || { echo '{"outcome":"error","error":"hooks/'"$lib"'.sh could not be loaded","next":"'"$NEXT"'"}'; exit 1; }
+done
 KIT="$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")"
 command -v jq >/dev/null 2>&1 || { echo '{"outcome":"error","error":"jq is not installed","next":"'"$NEXT"'"}'; exit 1; }
 
@@ -112,9 +115,10 @@ from_kit() {
   return 1
 }
 
-# ledger <path>: give every Active table an Autonomy column after Waiting on, with gated in each row. Nothing else changes
+# ledger <path>: give every Active table an Autonomy column after Waiting on, with gated in each row, and add the Cleanup
+# table. Nothing else changes
 ledger() {
-  local path="$1" cur="$PH_TMP/cur/$1" rec f i k w="" need="" active="" lines legend n=0 div
+  local path="$1" cur="$PH_TMP/cur/$1" rec f i k w="" need="" added="" active="" lines legend n=0 div
   ph_ledger_table "$cur" > "$PH_TMP/table" || fail "can't parse $path"
   read_lines "$cur"; lines=("${LINES[@]%$'\n'}")
   while IFS= read -r rec; do
@@ -138,8 +142,9 @@ ledger() {
     fi
   done < "$PH_TMP/table"
   [ -n "$active" ] || refuse "$path has no Active table" "$path"
-  if [ -z "$need" ]; then LEDGER_STATE=current; return; fi
-  for legend in Autonomy GBrain; do   # the template explains both
+  cleanup_table "$path"
+  if [ -z "$need$added" ]; then LEDGER_STATE=current; return; fi
+  for legend in ${need:+Autonomy GBrain}; do   # the template explains both
     k=""
     for i in "${!lines[@]}"; do
       case "${lines[$i]}" in "> $legend:"*) k=""; break ;; "> Waiting on:"*) k="${k:-$i}" ;; esac
@@ -150,6 +155,28 @@ ledger() {
   done
   printf '%s\n' "${lines[@]}" > "$PH_TMP/ledger" || fail "can't build $path"
   plan "$PH_TMP/ledger" "$path"; LEDGER_STATE=upgraded
+}
+# cleanup_table <path>: in ledger's lines, add the template's Cleanup section above the Log, or at the end without one, and
+# set added. The sweep edits the rows under any heading that starts with Cleanup, so another section of that name has to
+# be renamed first
+cleanup_table() {
+  local i line on="" have="" at="" columns='|ID|Module|Finding|Evidence|PR|Date|Deferred|Status|'
+  for i in "${!lines[@]}"; do
+    line="${lines[$i]%$'\r'}"
+    case "$line" in
+      "## Cleanup") on=1; have="${have:-other}" ;;
+      "## Cleanup"*) have=other; break ;;
+      "## "*) on=""; [ -n "$at" ] || ! [[ "${line,,}" =~ ^\#\#[[:space:]]+log[[:space:]]*$ ]] || at="$i" ;;
+      "|"*) [ -z "$on" ] || [ "${line//[[:space:]]/}" != "$columns" ] || have=kit ;;
+    esac
+  done
+  [ "$have" != other ] || refuse "$1 already has a Cleanup section that isn't the kit's table; rename its heading first" "$1"
+  [ -z "$have" ] || return 0
+  ph_look sed -n '/^## Cleanup$/,/^## Log$/{/^## Log$/!p}' "$KIT/template/docs/wip/LEDGER.md" && [[ "${GOT//[[:space:]]/}" == "##Cleanup"*"$columns"* ]] || fail "can't read the Cleanup table in the ledger template"
+  at="${at:-${#lines[@]}}"
+  [ "$at" = 0 ] || [[ "${lines[at - 1]}" =~ ^[[:space:]]*$ ]] || GOT=$'\n'"$GOT"
+  [ "$at" = "${#lines[@]}" ] || GOT+=$'\n\n'"${lines[$at]}"
+  lines[at]="$GOT"; added=1
 }
 row() { # <index in the record of Waiting on> <new cell> <columns> <cell>… → the row with the new cell after it
   local w=$(($1 - 3)) new="$2" n="$3" i out="|"; shift 3
@@ -326,11 +353,15 @@ for f in "${FILES[@]}"; do
 done
 ph_look jq -n --slurpfile a "$PH_TMP/config" --slurpfile b "$PH_TMP/next" '$a == $b' || fail "can't compare the settings"
 [ "$GOT" = true ] || plan "$PH_TMP/next" .ph-orch.json
+# what the gate will see in the commit. Before the first commit there are no settings
+rm -f "$PH_TMP/committed"
+if ph_look_quiet git rev-parse -q --verify HEAD; then _ph_settings_at HEAD "$PH_TMP/committed"; else [ $? = 1 ] && [ ! -s "$PH_TMP/err" ]; fi &&
+  GATE="$(ph_settings_change "$PH_TMP/committed" "$PH_TMP/next")" || fail "can't compare the gate settings with the last commit"
 
 PH_STEP="writing the files"
 publish
 lists="$(jq -nc --args '$ARGS.positional' -- ${PLANNED[@]+"${PLANNED[@]}"} &&
   jq -nc --args '$ARGS.positional' -- ${CUSTOMISED[@]+"${CUSTOMISED[@]}"})" || fail "everything is written, but the report could not be built"
 mapfile -t lists <<< "$lists"
-ph_cli_report done 0 --arg from "$FROM" --arg to "$TO" --arg l "$LEDGER_STATE" --argjson w "${lists[0]}" --argjson c "${lists[1]}" \
-  '{outcome:"done",from:$from,to:$to,written:$w,customised:$c,ledger:$l}'
+ph_cli_report done 0 --arg from "$FROM" --arg to "$TO" --arg l "$LEDGER_STATE" --arg g "$GATE" --argjson w "${lists[0]}" --argjson c "${lists[1]}" \
+  '{outcome:"done",from:$from,to:$to,written:$w,customised:$c,ledger:$l,gateSettings:$g}'

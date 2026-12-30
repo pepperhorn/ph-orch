@@ -2,7 +2,7 @@
 
 | Path | Purpose |
 |---|---|
-| [LEAD.md](LEAD.md) | The lead's manual: routing, review tiers, ledger rules, autonomy, tripwires, GBrain |
+| [LEAD.md](LEAD.md) | The lead's manual: routing, review tiers, ledger rules, autonomy, merge policy, tripwires, GBrain |
 | [PRODUCT.md](PRODUCT.md) | Product vision: users, success, anti-goals, quality bar, open bets |
 | [specs/](specs/) | What and why: problem, goals, non-goals, acceptance criteria |
 | [plans/](plans/) | How: a task breakdown with file ownership and dependencies |

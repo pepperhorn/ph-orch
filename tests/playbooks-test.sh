@@ -1,0 +1,526 @@
+#!/usr/bin/env bash
+# Self-contained tests for the lead's playbooks: orch-dispatch, orch-sweep, orch-swarm, orch-spec and orch-grill.
+# Usage: bash tests/playbooks-test.sh [part]
+# The commands and the gate's input are taken from the skills themselves, filled in and run with the kit's real scripts,
+# in the fixture repo and with the fake gh of tests/gate-test.sh. Nothing reaches the network. A command that isn't in
+# the skill any more, has a placeholder this doesn't know, or is quoted in a skill and never run here, is a failure.
+# PLAYBOOKS=<folder> tests other skills.
+set -u
+KIT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"; SK="${PLAYBOOKS:-$KIT/skills}"
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+PARTS="policy shadow relay evidence recovery conditions pending stopped broken revert group pair vendors dispute refused swarm quick lead spec sweep cleanup due settle runners gh wording"; PART="${1:-}"
+SKILLS="orch-dispatch orch-sweep orch-swarm orch-spec orch-grill"; REAL_GH="$(command -v gh)"
+# commands <skill>: every command it quotes, each ended by a NUL: a ```bash block, `code` on a line or in a brief, an
+# indented git or gh line of a brief, and `--options` that a sentence adds to a command
+commands() {
+  perl -0777 -ne '
+    my @c; while (/^ *```(\w*)\n(.*?)^ *```$/msg) { my ($k, $b) = ($1, $2);
+      if ($k eq "bash") { $b =~ s/^ +//; push @c, $b } elsif ($k eq "") { push @c, $1 while $b =~ /`([^`\n]+)`/g; push @c, $1 while $b =~ /^\s+((?:git|gh) .*)$/mg } else { push @c, "json:$b" } }
+    s/^ *```.*?^ *```$//msg; push @c, $1 while /`([^`\n]+)`/g;
+    my %s; print map { "$_\0" } grep { !$s{$_}++ } @c' "$SK/$1/SKILL.md"
+}
+if [ -z "$PART" ]; then
+  export USED="$T/used"; : > "$USED"
+  n=0; for p in $PARTS; do [ $((n += 1)) -le "$(nproc)" ] || wait -n; bash "$0" "$p" > "$T/$p.log" 2>&1 & done; wait
+  for p in $PARTS; do cat "$T/$p.log"; done | grep -v '^TOTAL '
+  # Coverage: what the skills quote and no part ran. A bare name, such as `orch-gate check`, has to be the start of a
+  # command that ran, and a bare option a part of one. "Never add `--force`" is the one that isn't an instruction.
+  mapfile -d '' -t ran < "$USED"
+  did() { local r; for r in "${ran[@]}"; do case "$2" in is) [ "$r" = "$1" ] ;; starts) [[ "$r" == "$1 "* ]] ;; has) [[ "$r" == *"$1 "* ]] ;; esac && return; done; return 1; }
+  for s in $SKILLS; do
+    commands "$s" | while IFS= read -r -d '' c; do
+      [[ "$c" =~ ^(set|git|gh|jq|awk|ls|wc|du|timeout|orch-(ledger|gate|merge|cleanup|runners)|MAIN=.*|--[a-z-]+)([[:space:]]|$) ]] || continue
+      case "$c" in --force|'--lead-to-<author>.md') continue ;; esac
+      if did "$c" is || { [[ "$c" =~ ^--[a-z-]+$ ]] && did "$c" has; } || { [[ "$c" =~ ^[a-z][a-z-]*(\ [a-z]+)*$ ]] && did "$c" starts; }; then continue; fi
+      echo "FAIL COVERAGE: $s quotes a command that no part runs: ${c:0:300}"
+    done
+  done > "$T/coverage.log"
+  if [ -s "$T/coverage.log" ]; then cat "$T/coverage.log"; else echo "PASS coverage: every command the skills quote was run"; fi
+  echo "TOTAL $([ -s "$T/coverage.log" ] && echo 0 || echo 1) $(grep -c ^FAIL "$T/coverage.log")" > "$T/coverage.total"
+  { cat "$T/coverage.total"; for p in $PARTS; do tail -n 1 "$T/$p.log" | grep '^TOTAL ' || echo "TOTAL 0 1 (part $p stopped early)"; done; } |
+    awk '{ p += $2; f += $3; if (NF > 3) print } END { print "---"; print p " passed, " f " failed"; exit f > 0 }'
+  exit
+fi
+part() { [ "$PART" = "$1" ]; }
+pass=0; fail=0
+ok()  { pass=$((pass + 1)); echo "PASS $1"; }
+bad() { fail=$((fail + 1)); echo "FAIL $1"; [ -n "${2:-}" ] && printf '     got: %s\n' "${2:0:1500}"; }
+same() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "$2"; fi; }   # <name> <got> <expected>
+
+# --- what the skills say
+# quoted <skill> <text>: the one command that has the text, or that is exactly the text
+quoted() {
+  local c got="" n=0
+  while IFS= read -r -d '' c; do
+    [ "$c" != "$2" ] || { got="$c"; n=1; break; }
+    [[ "$c" != *"$2"* ]] || { got="$c"; n=$((n + 1)); }
+  done < <(commands "$1")
+  [ "$n" = 1 ] || { bad "QUOTE: $1 has one command with: $2" "$n of them" >&2; echo >> "$T/lost"; return 1; }   # in a subshell, so it is counted at the end
+  [ -z "${USED:-}" ] || printf '%s\0' "$got" >> "$USED"
+  printf '%s' "${got#json:}"
+}
+# fill <command> [<placeholder> <value>]…: every <placeholder> has to be known
+fill() {
+  local c="$1"; shift
+  while [ $# -gt 0 ]; do c="${c//"$1"/"$2"}"; shift 2; done
+  if sed 's/(?<[a-z]*>//g' <<< "$c" | grep -qE '<[A-Za-z][^<>]*>'; then bad "FILL: a placeholder nobody knows" "$c" >&2; echo >> "$T/lost"; return 1; fi
+  printf '%s' "$c"
+}
+do_it() { O="$(cd "${AT:-$R}" && MAIN=main REMOTE=origin LEDGER="$L" bash -ec "$1" 2>"$T/stderr")"; RC=$?; }   # a command, as the lead runs it, in $AT if it isn't for the main checkout
+play() { local c; c="$(fill "$(quoted "$1" "$2")" "${@:3}")" && do_it "$c" || RC=99; }   # <skill> <text> [<placeholder> <value>]…
+runs() { local name="$1"; shift; play "$@"; if [ "$RC" = 0 ]; then ok "$name"; else bad "$name" "rc=$RC $O $(head -c 600 "$T/stderr")"; fi; }   # <name> and the same
+gives() { local name="$1" want="$2"; shift 2; play "$@"; same "$name" "$RC $O" "0 $want"; }   # <name> <output> and the same
+updated() { local name="$1"; shift; play orch-dispatch "$@"; want "$name" 0 '.outcome == "updated"'; }
+
+# --- the fixture of gate-test.sh, up to the line that builds it
+sed -n '/^export HOME=/,/^template$/p' "$KIT/tests/gate-test.sh" | sed '$d' > "$T/fixture.sh"
+grep -q '^template()' "$T/fixture.sh" || { bad "tests/gate-test.sh has the fixture"; echo "TOTAL 0 1"; exit 1; }
+. "$T/fixture.sh"
+mkdir "$T/first"; export PATH="$T/first:$T/kit/scripts:$PATH"
+cat > "$T/first/gh" <<'EOG'
+#!/usr/bin/env bash
+# What the other fake doesn't know: the merged PRs of $FAKE/merged.json, a PR with its comments, a merge into another
+# base than main, and the repo for orch-runners
+case "$*" in
+  "pr view "*" --json number,mergedAt,reviews") jq -ce --argjson n "$3" '.[] | select(.number == $n)' "$FAKE/merged.json" ;;
+  "pr view "*" --json number,url,state,headRefOid,comments") jq -c --arg h "$(git -C "$FAKE/../origin.git" rev-parse "refs/pull/$3/head")" '{number, url, state, headRefOid:$h, comments}' "$FAKE/prs/$3.json" ;;
+  "pr merge "*) p="$FAKE/prs/$3.json"; base="$(jq -r .base "$p")"; [ "$base" != main ] || exec "$FAKE/../bin/gh" "$@"
+    O="$FAKE/../origin.git"; [ "$(git -C "$O" rev-parse "refs/pull/$3/head")" = "${@: -1}" ] || exit 1
+    rm -rf "$FAKE/clone"; git clone -q -b "$base" "$O" "$FAKE/clone" && cd "$FAKE/clone" && git fetch -q origin "refs/pull/$3/head" && git merge -q --squash FETCH_HEAD >/dev/null && git commit -qm "squash $3" && git push -q origin "HEAD:$base" || exit 1
+    jq --arg m "$(git rev-parse HEAD)" '.state = "MERGED" | .mergeCommit = $m | .mergedAt = (now | todate)' "$p" > "$p.new" && mv "$p.new" "$p" ;;
+  "repo view --json nameWithOwner"*) cat "$FAKE/repo.json" ;;
+  "api --paginate orgs/"*) cat "$FAKE/installations" 2>/dev/null ;;
+  *) exec "$FAKE/../bin/gh" "$@" ;;
+esac
+EOG
+chmod +x "$T/first/gh"
+
+URL=https://github.com/o/r/pull/1; K=0007
+put_row() { onmain "sed -i '/^| $1 |/d; 0,/^|---.*/s~~&\n| $1 | $2 | dispatched | child x | ${3:-gated} | codex | orch/$1-x | ${4:-} | | | | | | 2026-12-30 |~' $L" row; }
+ledger() { # the template's ledger, with this item's row and nothing logged
+  onmain "sed 's/{{[A-Z_]*}}/main/g' '$KIT/template/docs/wip/LEDGER.md' > $L" ledger; put_row 0007 x
+}
+template; ledger
+rm -rf "$T/template"; mkdir "$T/template"; cp -a "$R" "$W" "$T/origin.git" "$FAKE" "$IN" "$T/template/"
+
+cell() { awk -F' *[|] *' -v k="$1" -v n="$2" '$2 == k {print $n; exit}' "$R/$L"; }   # 4 status, 5 waiting on, 9 PR
+clone() { rm -rf "$T/$1"; git clone -q "$T/origin.git" "$T/$1"; AT="$T/$1"; }   # another checkout, for a child's commands
+row_is() { same "$1" "$(cell "$K" 4), $(cell "$K" 5)" "$2"; }   # <name> <status, waiting on>
+INPUT_JSON="$(quoted orch-dispatch '{"key": "<K>"')"
+[ -n "$INPUT_JSON" ] || bad "QUOTE: orch-dispatch shows the gate's input"
+input_json() { # <round> <seat> <coverage> <thread> <vendor> <quote>: the skill's block, filled in
+  fill "$INPUT_JSON" '<K>' "$K" '<planned|quick|adopted>' "${KIND:-planned}" '<gated|item|e2e>' "${LEVEL:-gated}" '<N>' "$1" '<a|b>' "$2" '<full|delta>' "$3" '<childThreadId>' "$4" '<vendor>' "$5" \
+    '<full sha>' "$SHA" '<review url>' "${RURL:-}" '<thread, or [mybuddy #id]>' "${SOURCE:-thread}" '<their exact words>' "$6" '<n>' 1
+}
+recorded_pr() { play orch-dispatch 'orch-ledger set <K> --pr' '<K>' "$1" '<url>' "$2"; is 0 '.outcome == "updated"' || bad "D: record the PR of $1" "$O"; }
+launched() { # [thread] [vendor]: the implementer is dispatched and opens PR 1, both recorded as in C and D
+  do_it "$(fill "$(quoted orch-dispatch 'orch-ledger set <K> --status dispatched')" '<K>' "$K" '<clientRequestId>' "$K-impl-r1" '<taskId>' task:1 '<childThreadId>' "${1:-thread:impl}" '<model id>' gpt-6.3-sol '<vendor>' "${2:-OpenAI}" '<path>' /w '<t3/… branch>' t3/x)"
+  is 0 '.outcome == "updated"' || bad "C: record the launch" "$O"
+  recorded_pr "$K" "$URL"
+  do_it "$(fill "$(quoted orch-dispatch 'orch-ledger set <K> --status in-review')" '<K>' "$K" '<clientRequestId>' "$K-review-r1-a" '<head sha>' "$SHA" '<local branch>' "orch/$K-x" '<assumptions>' 0 '<tier>' standard \
+    '<taskId>' task:2 '<childThreadId>' thread:rev-a1 '<model id>' opus '<vendor>' Anthropic '<path>' /w2 '<t3/… branch>' t3/y)"
+  is 0 '.outcome == "updated"' || bad "D: record the review" "$O"
+  input_json 1 a full "${1:-thread:impl}" "${2:-OpenAI}" x | jq '.reviews = [] | .humanApproval = null' > "$IN" || bad "E: the input is JSON"
+}
+item() { fresh; [ $# = 0 ] || "$@"; launched; }   # [what to change first]
+seat() { # <seat> <round> <vendor> [findings] [verdict] [coverage]: a posted review, logged and added to the input as in E
+  local cov="${6:-$([ "$2" = 1 ] && echo full || echo delta)}" th="thread:Rev-$1$2"
+  post "Verdict: ${5:-approve}
+
+${4:-}
+
+$(rating)"
+  LOGGED="$(fill "$(quoted orch-dispatch 'review: round=')" '<K>' "$K" '<N>' "$2" '<a|b>' "$1" '<full|delta>' "$cov" '<childThreadId>' "$th" '<vendor>' "$3" '<full sha>' "$SHA" '<review url>' "$RURL")"
+  [ -n "${UNLOGGED:-}" ] || { do_it "$LOGGED"; is 0 '.outcome == "updated"' || bad "E: log a review" "$O"; }
+  input --argjson e "$(input_json "$2" "$1" "$cov" "$th" "$3" x | jq -c '.reviews[0]')" '.reviews += [$e]'
+}
+gated()  { do_it "$(fill "$(quoted orch-dispatch 'orch-gate check <n> --input')" '<n>' 1 '<input file>' "$IN")"; }
+sized()  { do_it "$(fill "$(quoted orch-dispatch 'orch-gate size <n> --input')" '<n>' 1 '<input file>' "$IN")"; }
+ask()    { do_it "$(fill "$(quoted orch-dispatch 'human: approve merge of')" '<K>' "$K" '<PR url>' "$URL" '<outcome>' "$(jq -r .outcome <<< "$O")" '<full sha>' "$SHA" '<would>' "$(jq -r .would <<< "$O")" '<reason codes>' "$(jq -r '[.reasons[].code] | join(", ")' <<< "$O")")"; }
+ready()  { do_it "$(fill "$(quoted orch-dispatch 'gate allowed at')" '<K>' "$K" '<full sha>' "$SHA")"; }
+approve() { input --argjson h "$(input_json 1 a full t v "$1" | jq -c .humanApproval)" '.humanApproval = $h'; }   # <quote>
+merged() { do_it "$(fill "$(quoted orch-dispatch 'orch-merge <n> --sha')" '<n>' 1 '<full reviewed sha>' "$SHA" '<command>' "${1:-true}")"; }   # [--verify command]
+code() { echo "any(.reasons[]; .code == \"$1\")"; }
+
+# --- the decisions, in the order of the plan's table
+if part policy; then   # 7: nothing stands in the way
+  item; sized; want "size: before any review, one is needed" 0 '.outcome == "sized" and .reviewsNeeded == 1 and .size.total == 10 and .size.related == []'
+  seat a 1 Anthropic; gated; want "allowed: by the policy" 0 '.outcome == "allowed" and .by == "policy" and .reasons == []'
+  ready; row_is "allowed: the row is ready to merge" "ready, lead: merge"
+  merged; want "allowed: the merge goes through and verifies" 0 '.outcome == "merged" and .evidence.gate.by == "policy" and (.evidence.verified | last.commands) == ["true","true"]'
+  do_it "$(fill "$(quoted orch-dispatch 'orch-ledger set <K> --status closed')" '<K>' "$K" '<slugs>|none|pending' none '<PR url>' "$URL" '<commands>' true '<last evidence.verified entry>' true '<rollout checks, or none>' none '<paths, or none>' none '<MAIN>' main)"
+  want "allowed: and the row closes" 0 '.outcome == "updated"'; if sed -n '/^## Done/,/^## S/p' "$R/$L" | grep -q '^| 0007 |'; then ok "allowed: into Done"; else bad "allowed: into Done"; fi
+fi
+if part shadow; then   # 4 and 6: the human decides
+  item settings 'del(.AUTO_MERGE_STAGE)'; seat a 1 Anthropic; gated; want "shadow: the human decides, and the answer says what the gate would do" 2 ".outcome == \"human\" and .would == \"allowed\" and $(code stage-shadow)"
+  ask; want "shadow: the wait is recorded" 0 '.outcome == "updated"'; row_is "shadow: worded so that orch-ledger knows a merge wait" "ready, human: approve merge of $URL"
+  if grep -q "gate human at $SHA, would be allowed: stage-shadow" "$R/$L"; then ok "shadow: the log says what the gate would have decided"; else bad "shadow: the log says what the gate would have decided" "$(sed -n '/^## Log/,$p' "$R/$L")"; fi
+  same "shadow: the row names one PR" "$(cell "$K" 9)" "$URL"
+  printf '#!/bin/sh\n[ "$1" != supports ] || exit 0\necho "$*" >> "$FAKE/sent"\n' > "$HOME/.t3/projects/mybuddy/bin/buddy"; chmod +x "$HOME/.t3/projects/mybuddy/bin/buddy"
+  gated; ask; want "shadow: a gate run before the row leaves the alert to Mybuddy" 0 '.notify == "mybuddy"'; same "shadow: so nothing is sent twice" "$(cat "$FAKE/sent" 2>/dev/null)" ""
+  play orch-dispatch 'orch-ledger set <K> --pr' '<K>' "$K" '--pr <url>' "$(fill "$(quoted orch-dispatch '--waiting "human: …"')" '…' "pick a plan")"; want "shadow: any other wait is sent" 0 '.notify == "sent"'; rm "$HOME/.t3/projects/mybuddy/bin/buddy"
+  merged; want "shadow: nothing merges before the answer" 2 '.outcome == "gate-human" and .merged == false'
+  approve "yes, merge #1"; gated; want "shadow: the human's words let it through" 0 '.outcome == "allowed" and .by == "human"'
+  merged; want "shadow: and it merges" 0 '.outcome == "merged" and .evidence.gate.by == "human"'
+  item settings '.AUTO_MERGE = "off"'; RISK="3 x 3 = 9 — it all breaks" seat a 1 Anthropic; gated; want "human: a request has every fact it needs" 2 '.outcome == "human" and .would == "human" and .risk.rating == "high" and all(.door, .tests, .size.total; . != null) and (.reasons | length) >= 2'
+fi
+if part relay; then   # the same through Mybuddy
+  item settings '.AUTO_MERGE = "off"'; seat a 1 Anthropic; jq -n --arg d "S approves merging PR #1 at head ${SHA:0:7}" '{verified:true, threadId:"thread:lead", decision:$d}' > "$FAKE/buddy"
+  SOURCE='[mybuddy #ab12]' approve x; gated; want "relay: a marker counts once buddy-verify confirms it" 0 '.outcome == "allowed" and .by == "human"'
+  change 'echo more >> src/new.js'; seat a 2 Anthropic; gated; want "relay: and lapses when the head moves" 2 ".outcome == \"human\" and $(code approval-invalid)"
+fi
+if part evidence; then   # 1: evidence is missing or contradicts itself
+  UNLOGGED=1; item; seat a 1 Anthropic; gated; want "evidence: a review nobody logged" 2 ".outcome == \"not-ready\" and $(code review-unlogged)"
+  unset UNLOGGED; do_it "$LOGGED"; row_is "evidence: the line also says what is next" "in-review, lead: run the gate"; gated; want "evidence: the skill's log line is what the gate looks for" 0 '.outcome == "allowed"'
+  item; post "I don't like the names."; P="$RURL"; seat a 1 Anthropic; gated; want "evidence: a prose review blocks the PR" 2 ".outcome == \"not-ready\" and $(code review-unparsed)"
+  seat a 2 Anthropic "Recovers: $P
+- [R2a-1] note — app — src/new.js:1 — names"; gated; want "evidence: until a further round of seat a recovers it" 0 '.outcome == "allowed"'
+  K=0008; put_row 0008 "[pr] y" gated "$URL"; KIND=adopted; input_json 1 a full t v x | jq '.reviews = [] | .humanApproval = null | .implementer = null' > "$IN"; edit_pr 1 '.reviews = []'
+  seat a 1 Anthropic; gated; want "evidence: an adopted PR by someone unknown goes to the human" 2 ".outcome == \"human\" and ([.reasons[].code] == [\"reviewer-vendor\"])"
+fi
+if part recovery; then   # a review we asked for ourselves that can't be parsed
+  item; post "**Verdict: approve** — looks good"; P="$RURL"
+  play orch-dispatch 'review: round=' '<K>' "$K" '<N>' 1 '<a|b>' a '<full|delta>' full '<childThreadId>' thread:Rev-a1 '<vendor>' Anthropic '<full sha>' "$SHA" '<review url>' "$P"
+  gated; want "recovery: the original is logged, not in the input, and blocks" 2 ".outcome == \"not-ready\" and $(code review-unparsed)"
+  seat a 2 Google "Recovers: $P" approve full; gated; want "recovery: a full round that recovers it lets the PR through" 0 '.outcome == "allowed"'
+  input --argjson e "$(RURL="$P" input_json 1 a full thread:Rev-a1 Anthropic x | jq -c '.reviews[0]')" '.reviews += [$e]'; gated; want "recovery: which is why the original stays out of the input" 2 "$(code review-invalid)"
+fi
+if part conditions; then   # 2: a condition has failed
+  item; seat a 1 Anthropic "- [R1a-1] blocker — app — src/new.js:1 — it breaks" changes-requested; gated; want "conditions: an open blocker" 2 ".outcome == \"not-ready\" and $(code blocker-open)"
+  approve "merge it"; gated; want "conditions: which the human can't lift" 2 ".outcome == \"not-ready\" and $(code blocker-open)"; input '.humanApproval = null'
+  change 'echo fix >> src/new.js'; gated; want "conditions: a new head needs a new round" 2 ".outcome == \"not-ready\" and $(code review-stale)"
+  seat a 2 Anthropic "- [R1a-1] fixed — tests pass
+- [R2a-1] cleanup — app — src/new.js:2 — odd input"; gated; want "conditions: fixed in round 2, and a cleanup finding doesn't block" 0 '.outcome == "allowed" and [.findings[].state] == ["fixed","deferred"]'
+fi
+if part pending; then   # 5: only the checks are missing
+  item; echo '[{"name":"test","bucket":"pending","link":"l","workflow":"CI"}]' > "$FAKE/checks"; seat a 1 Anthropic; gated; want "pending: nothing to fix but the checks" 2 '.outcome == "not-ready" and [.reasons[].code] == ["checks-pending"]'
+  do_it "$(fill "$(quoted orch-dispatch 'gh pr view <n> --json state,mergeable')" '<n>' 1)"; want "pending: the look before CI" 0 ".state == \"OPEN\" and .headRefOid == \"$SHA\""
+  echo "$CI" > "$FAKE/checks"; merged; want "pending: a not-ready record doesn't merge" 2 '.outcome == "gate-refused" and .evidence.gate.reasons[0].code == "record-missing"'
+  gated; merged; want "pending: after another check it does" 0 '.outcome == "merged"'
+  item settings '.AUTO_MERGE = "off"'; : > "$FAKE/checks"; seat a 1 Anthropic; gated; want "pending: the human is asked before CI starts" 2 ".outcome == \"human\" and $(code checks-pending)"
+  approve yes; gated; want "pending: then the approved limit is listed beside it" 2 '.outcome == "not-ready" and ([.reasons[].code] | sort) == ["auto-merge-off","checks-pending"]'
+  item settings '.REQUIRED_CHECKS = ["test","e2e"]'; echo '[{"name":"test","bucket":"pass","link":"l","workflow":"CI"},{"name":"e2e","bucket":"skipping","link":"l","workflow":"CI"}]' > "$FAKE/checks"
+  seat a 1 Anthropic; gated; want "pending: the gate counts a skipped check as pending" 2 '.outcome == "not-ready" and [.reasons[].code] == ["checks-pending"]'
+  merged; want "pending: orch-merge says that it is missing" 2 '.outcome == "checks-missing" and .merged == false'
+  # opt-in CI: the PR is ready, has no label, and `e2e` is skipped until `run-ci`. The label starts it on the same head.
+  f2="$(sed -n '/^2\. \*\*Start CI once/,/^3\. /p' "$SK/orch-dispatch/SKILL.md")"
+  first='For a skipped required check, start its trigger below first: step 4 only if it stays skipped.'; label='add `run-ci` if the label and an unskipped run are both absent, then act on `checks-pending`'
+  if grep -qF 'send pending and failed runs to step 4' <<< "$f2" && grep -qF "$first" <<< "$f2" && grep -qF "$label" <<< "$f2"; then ok "opt-in: F starts a skipped required check before it goes to step 4"; else bad "opt-in: F starts a skipped required check before it goes to step 4" "$f2"; fi
+  e2e() { jq -c --arg b "$1" 'map(if .name == "e2e" then .bucket = $b else . end)' "$FAKE/checks" > "$FAKE/checks.new" && mv "$FAKE/checks.new" "$FAKE/checks"; }   # what the label does
+  e2e pending; gated; want "opt-in: once the label starts it, only the checks are missing" 2 '.outcome == "not-ready" and [.reasons[].code] == ["checks-pending"]'
+  merged; want "opt-in: and a merge has to wait for it" 2 '.outcome == "checks-pending" and .merged == false'
+  e2e pass; gated; want "opt-in: when it passes, the gate allows the same head" 0 ".outcome == \"allowed\" and .sha == \"$SHA\""
+  merged; want "opt-in: and it merges under the same policy" 0 '.outcome == "merged" and .evidence.requiredChecks == ["test","e2e"]'
+  item settings '.REQUIRED_CHECKS = ["test"]'; echo '[{"name":"test","bucket":"pass","link":"l","workflow":"CI"},{"name":"e2e","bucket":"skipping","link":"l","workflow":"CI"}]' > "$FAKE/checks"
+  if grep -qF 'ignore skipped optional checks' <<< "$f2"; then ok "opt-in: F ignores a skipped optional check"; else bad "opt-in: F ignores a skipped optional check" "$f2"; fi
+  seat a 1 Anthropic; gated; want "opt-in: so does the gate" 0 '.outcome == "allowed"'; merged; want "opt-in: and orch-merge" 0 '.outcome == "merged" and .evidence.skipped[0].name == "e2e"'
+fi
+if part stopped; then   # 3: the repo is stopped
+  item; other 9 orch/0009-z 'echo z > src/z.js'; put_event 9 '{event:"authorised", by:"policy"}'; put_event 9 '{event:"verify", outcome:"failed"}'
+  seat a 1 Anthropic; gated; want "stopped: another merge broke main" 2 ".outcome == \"stopped\" and $(code main-verify-failed)"
+  ask; row_is "stopped: is the same request to the human" "ready, human: approve merge of $URL"
+  approve "merge the revert"; gated; want "stopped: they can let one PR through" 0 '.outcome == "allowed" and .by == "human" and any(.reasons[]; .code == "main-verify-failed")'
+  # the line a revert PR has in its body, as the skill gives it
+  line="$(fill "$(perl -ne 'print $1 if /`(Reverts: [^`]+)`/' "$SK/orch-dispatch/SKILL.md")" '<n>' N)"
+  item; for n in 11 12 13; do other "$n" "orch/00$n-z" "echo $n > src/$n.js"; put_event "$n" '{event:"authorised", by:"policy"}'; put_event "$n" '{event:"verify", outcome:"passed"}'; other "2$n" "orch/02$n-r" "echo $n > src/r$n.js"; edit_pr "2$n" --arg b "It broke main.
+${line/N/$n}" '.body = $b'; done
+  seat a 1 Anthropic; gated; want "stopped: three revert PRs worded as in the skill" 2 '.outcome == "stopped" and [.reasons[].code] == ["reverts"]'
+fi
+if part broken; then   # a merge breaks main
+  item settings '.VERIFY_CMD = "[ ! -e src/new.js ] || git rev-parse -q --verify MERGE_HEAD"'; seat a 1 Anthropic; gated; merged; want "broken: merged, and main fails" 1 '.outcome == "main-verify-failed" and .merged == true and (.evidence.mergeCommit | length) == 40'
+  do_it "$(fill "$(quoted orch-dispatch 'fails verify after')" '<K>' "$K" '<PR url>' "$URL" '<MAIN>' main)"; want "broken: the row says so" 0 '.outcome == "updated"'; row_is "broken: and waits on the human" "merged, human: main fails verify after $URL"
+  settings '.VERIFY_CMD = "true"'; merged; want "broken: once main passes, the same command finishes" 0 '.outcome == "merged"'
+  happened "broken: which doesn't clear the failure" '[.[].outcome | values] == ["failed","passed"]'
+fi
+
+if part revert; then   # the human approves every revert, also one the gate would allow
+  item; other 9 orch/0009-z 'echo z > src/z.js'; put_event 9 '{event:"authorised", by:"human"}'; put_event 9 '{event:"verify", outcome:"failed"}'
+  edit_pr 1 --arg b "$(fill "$(quoted orch-dispatch 'Reverts: #')" '<n>' 9)" '.body = $b'
+  seat a 1 Anthropic; gated; want "revert: after a merge the human approved, the gate allows the revert by itself" 0 '.outcome == "allowed" and .by == "policy"'
+  if grep -qF '| `allowed` | A revert PR: ask the human first (Q). Otherwise `' "$SK/orch-dispatch/SKILL.md" && grep -qF '**the human approves every revert**. Run the gate first, then ask, even if it says `allowed` or only waits for checks' "$SK/orch-dispatch/SKILL.md"
+  then ok "revert: so both E and Q send it to the human"; else bad "revert: so both E and Q send it to the human"; fi
+  ask; want "revert: the request goes out" 0 '.outcome == "updated"'; row_is "revert: as a merge wait" "ready, human: approve merge of $URL"
+  approve "revert it"; gated; want "revert: with their words, the gate still allows it" 0 '.outcome == "allowed"'; merged; want "revert: and it merges" 0 '.outcome == "merged"'
+  # a PR that brings its own test, breaks main, and is reverted. PR 1 becomes PR 9, so that the revert can be PR 1
+  item settings '.VERIFY_CMD = "[ ! -e src/new.js ] || git rev-parse -q --verify MERGE_HEAD"'; change 'echo "test -s src/new.js" > tests/regress.sh'; own="bash tests/regress.sh"
+  seat a 1 Anthropic; gated; merged "$own"; want "reverted: a PR with a test of its own breaks main" 1 '.outcome == "main-verify-failed" and .merged == true'
+  do_it "$(fill "$(quoted orch-dispatch 'fails verify after')" '<K>' "$K" '<PR url>' "$URL" '<MAIN>' main)"; was="$SHA"; MC="$(jq -r .mergeCommit "$FAKE/prs/1.json")"
+  OLD=https://github.com/o/r/pull/9; edit_pr 1 --arg u "$OLD" '.number = 9 | .url = $u | .comments |= map(.body |= sub("\"pr\":1,"; "\"pr\":9,"))'; mv "$FAKE/prs/1.json" "$FAKE/prs/9.json"; git -C "$T/origin.git" update-ref refs/pull/9/head "$was"; recorded_pr 0007 "$OLD"
+  git -C "$R" pull -q origin main; rm -rf "$W"; git clone -q "$T/origin.git" "$W"; git -C "$W" switch -qc orch/0008-x; new_pr 1 orch/0008-x; edit_pr 1 '.body = "Reverts: #9"'
+  (cd "$W" && git revert --no-edit "$MC" >/dev/null && git push -qf origin HEAD:refs/heads/orch/0008-x HEAD:refs/pull/1/head) || bad "FIXTURE: revert"; SHA="$(git -C "$W" rev-parse HEAD)"
+  K=0008; put_row 0008 "[quick] revert x"; KIND=quick; launched; seat a 1 Anthropic; gated; want "reverted: the stop sends the revert to the human" 2 '.outcome == "stopped"'
+  approve "revert it"; gated; merged; want "reverted: the revert merges, and main passes" 0 '.outcome == "merged" and .evidence.gate.by == "human"'
+  K=0007; KIND=""; do_it "$(fill "$(quoted orch-dispatch 'orch-merge <n> --sha')" '<n>' 9 '<full reviewed sha>' "$was" '<command>' "$own")"; want "reverted: an ordinary rerun of the original can't pass, as its test is gone" 1 ".outcome == \"main-verify-failed\" and .evidence.command == \"$own\""
+  play orch-dispatch 'orch-merge <reverted PR>' '<reverted PR>' 9 '<its full reviewed sha>' "$was"; want "reverted: without it, the original is finished" 0 '.outcome == "merged" and (.evidence.verified | last.commands | length) == 1'
+  note="$(quoted orch-dispatch 'reverted by <revert PR url>')"
+  do_it "$(fill "$(quoted orch-dispatch 'orch-ledger set <K> --status closed')" '--log "' "--log \"$note; " '<revert PR url>' "$URL" '<K>' 0007 '<slugs>|none|pending' none '<PR url>' "$OLD" '<commands>' "$own" '<last evidence.verified entry>' passed '<rollout checks, or none>' none '<paths, or none>' none '<MAIN>' main)"
+  want "reverted: its row closes" 0 '.outcome == "updated"'
+  same "reverted: into Done, and the log says reverted" "$(sed -n '/^## Done/,/^## S/p' "$R/$L" | grep -c '^| 0007 |') $(grep -c "0007.*closed.*reverted by $URL; $OLD merged" "$R/$L")" "1 1"
+  happened "reverted: the failures stay on its record" '[.[].outcome | values] | first == "failed" and last == "passed"' 9
+  # the next PR
+  mv "$FAKE/prs/1.json" "$FAKE/prs/8.json"; edit_pr 8 '.number = 8 | .url = "https://github.com/o/r/pull/8" | .comments |= map(.body |= sub("\"pr\":1,"; "\"pr\":8,"))'; git -C "$T/origin.git" update-ref refs/pull/8/head "$SHA"; recorded_pr 0008 https://github.com/o/r/pull/8
+  git -C "$R" pull -q origin main; rm -rf "$W"; git clone -q "$T/origin.git" "$W"; git -C "$W" switch -qc orch/0006-x; new_pr 1 orch/0006-x; change 'echo 1 > src/next.js'
+  K=0006; put_row 0006 "[quick] next"; KIND=quick; launched; seat a 1 Anthropic; gated; want "reverted: and the next PR is still stopped" 2 '.outcome == "stopped" and [.reasons[].code] == ["main-verify-failed"] and (.reasons[0].detail | test("#9"))'
+  settings '.AUTO_MERGE_RESUMED = [9]'; gated; want "reverted: until the human clears it" 0 '.outcome == "allowed" and .by == "policy"'
+fi
+
+# --- other routes through E and F
+if part group; then   # tasks that only work together
+  K=0007-t1; fresh; put_row 0007-t1 x; put_row 0007-t2 y; onmain "printf '## Tasks\n### T1 — x\n- **Stands alone:** no, with T2\n### T2 — y\n- **Stands alone:** no, with T1\n' > docs/plans/0007-x.md"
+  other 41 orch/0007-t2-y 'seq_lines 300 > src/y.js' open; launched
+  input --argjson g "$(quoted orch-dispatch '"T2", "pr": 41')" '.group = [$g]'; sized; want "group: a PR that its own row doesn't name yet can't be sized" 2 '.outcome == "not-ready"'
+  recorded_pr 0007-t2 https://github.com/o/r/pull/41; sized; want "group: recording it first, as D says, is enough" 0 '.outcome == "sized" and .size.total == 310'
+  input '.group = []'; sized; want "group: size names a task that was left out" 2 "$(code group-incomplete)"
+  entry() { quoted orch-dispatch "$1"; }
+  input --argjson g "$(entry '"T2", "pr": 41')" '.group = [$g]'
+  sized; want "group: with both, the total counts" 0 '.outcome == "sized" and .size.total == 310 and .size.related == [{pr:41, task:"T2", lines:300, why:"group"}]'
+  seat a 1 Anthropic; gated; want "group: also when it decides" 0 '.outcome == "allowed" and .size.total == 310'
+  fresh; put_row 0007-t1 x; onmain "printf '## Tasks\n### T1 — x\n- **Stands alone:** no, with T2\n### T2 — y\n- **Stands alone:** no, with T1\n' > docs/plans/0007-x.md"; launched
+  input --argjson g "$(fill "$(entry '"pr": null')" '<estimate>' 90)" '.group = [$g]'; sized; want "group: an estimate for a task without a PR" 0 '.size.total == 100'
+fi
+if part pair; then   # two seats
+  big() { lines 600; }
+  item big; sized; want "pair: over 500 lines, size asks for two" 0 '.reviewsNeeded == 2 and .size.band == "501-1000"'
+  seat a 1 Anthropic; gated; want "pair: one isn't enough" 2 "$(code reviews-needed)"
+  seat b 1 Google; gated; want "pair: and it needs a justification" 2 ".outcome == \"human\" and [.reasons[].code] == [\"justification-missing\"]"
+  input '.justification = "one table, no smaller step works"'; gated; want "pair: two vendors, targeted tests and a justification" 0 '.outcome == "allowed"'
+  change 'echo more >> src/new.js'; seat a 2 Anthropic; gated; want "pair: every seat reviews a new head" 2 "$(code review-stale)"
+  seat b 2 Google; gated; want "pair: each as a delta" 0 '.outcome == "allowed"'
+  item; seat a 1 Anthropic "" changes-requested; lines 600; sized; seat a 2 Anthropic; seat b 2 Google "" approve full; gated; want "pair: a seat added in round 2 reads all of it" 2 "($(code review-invalid)) and (any(.reasons[]; .code == \"review-coverage\") | not)"
+fi
+if part vendors; then   # who reviews whose work
+  big() { lines 600; }
+  item big; input '.justification = "one table"'; seat a 1 Anthropic; seat b 1 Anthropic; gated; want "vendors: two sessions of the only other vendor go to the human" 2 '.outcome == "human" and [.reasons[].code] == ["reviewer-vendor"]'
+  approve "merge it"; gated; want "vendors: who can approve that" 0 '.outcome == "allowed" and .by == "human"'
+  mixed() { play orch-dispatch 'implementer: thread' '<K>' "$1" '<childThreadId>' "$2" '<vendors>' "OpenAI and Anthropic"; is 0 '.outcome == "updated"' || bad "E: log the implementer" "$O"; }
+  item; updated "vendors: a replacement implementer is recorded like the first" 'orch-ledger set <K> --status dispatched' '<K>' "$K" '<clientRequestId>' "$K-impl-r2" '<taskId>' task:9 '<childThreadId>' thread:impl2 '<model id>' opus '<vendor>' Anthropic '<path>' /w3 '<t3/… branch>' t3/z
+  seat a 1 Google; input '.implementer = {vendor:"unknown", thread:"thread:impl2"}'; gated; want "vendors: work of two vendors has to be logged as such" 2 ".outcome == \"not-ready\" and $(code implementer-unlogged)"
+  mixed "$K" thread:impl2; gated; want "vendors: then the human decides" 2 '.outcome == "human" and [.reasons[].code] == ["reviewer-vendor"]'
+fi
+if part dispute; then   # the lead can't reject a finding
+  B="- [R1a-1] blocker — app — src/new.js:1 — it breaks"
+  item; seat a 1 Anthropic "$B" changes-requested; seat a 2 Anthropic "- [R1a-1] withdrawn — nobody can reach it
+- [R2a-1] cleanup — app — src/new.js:1 — only a hand-edited file gets here"; gated; want "dispute: the next reviewer settles it, on the same head" 0 '.outcome == "allowed" and [.findings[].state] == ["withdrawn","deferred"]'
+  item; other 5 orch/0005-q 'seq_lines 20 > src/new.js'; K=0007; put_row 0007 "[quick] x" gated "$URL"; onmain "sed -i '0,/^## Done/s//&/; /^## Done/,/^## S/s/^|---.*/&\n| 0005 | [quick] q | #5 | 2026-12-29 | |/' $L"; KIND=quick; launched
+  sized; want "unrelated: a quick PR on the same file counts" 0 '.size.related[0].pr == 5 and .size.related[0].why == "quick"'
+  seat a 1 Anthropic "Unrelated: #5 — another concern"; input --argjson u "$(fill "$(quoted orch-dispatch '{"pr": <n>, "url"')" '<n>' 5 '<review url>' "$RURL")" '.unrelated = [$u]'; gated
+  want "unrelated: until a reviewer says it is unrelated" 0 '.outcome == "allowed" and .size.related == [] and .size.unrelated[0].reason == "another concern"'
+fi
+if part refused; then   # orch-merge asks the gate again
+  item; seat a 1 Anthropic; gated; settings '.AUTO_MERGE = "off"'; merged; want "refused: a setting that changed since" 2 '.outcome == "gate-human" and .merged == false'
+  item; seat a 1 Anthropic; gated; edit_pr 1 '.threads = [{isResolved:false}]'; merged; want "refused: a thread that was opened since" 2 '.outcome == "gate-refused" and .evidence.gate.reasons[0].code == "threads-unresolved"'
+fi
+if part swarm; then   # item 0007 from the integration branch to its last row: shard T1 by Anthropic, integration T2 by OpenAI
+  fresh; onmain "printf '## Tasks\n### T1 — x\n- **Stands alone:** yes\n### T2 — y\n- **Stands alone:** yes\n' > docs/plans/0007-x.md"; onmain "echo notes > docs/handoffs.md"; put_row 0007-t1 x; put_row 0007-t2 y
+  S() { fill "$(quoted orch-swarm "$1")" NNNN 0007 "${@:2}"; }; does() { local n="$1"; shift; do_it "$(S "$@")"; if [ "$RC" = 0 ]; then ok "swarm: $n"; else bad "swarm: $n" "rc=$RC $O $(cat "$T/stderr")"; fi; }
+  tip() { git -C "$T/origin.git" rev-parse "refs/heads/${1:-orch/0007-int}"; }
+  opened() { git -C "$AT" add -A; git -C "$AT" commit -qm "$2"; git -C "$AT" push -qf origin "HEAD:refs/heads/$2" "HEAD:refs/pull/$1/head"; new_pr "$1" "$2"; edit_pr "$1" --arg b "$3" '.base = $b'; }
+  does "the integration branch starts from main" 'git push --no-follow-tags $REMOTE $MAIN:'; same "swarm: at its tip" "$(tip)" "$(tip main)"
+  does "the acceptance is logged" 'swarm accepted' '<where>' "thread:lead"
+  clone t1; does "a shard fetches" 'git fetch <REMOTE>' '<REMOTE>' origin; does "and branches from the integration branch" 'git switch -c orch/K-<slug>' 'K-<slug>' 0007-t1-x '<REMOTE>' origin
+  does "documents come from main" 'git show <REMOTE>/<MAIN>:<path>' '<REMOTE>' origin '<MAIN>' main '<path>' docs/plans/0007-x.md; seq_lines 1000 1589 > "$AT/src/new.js"; opened 41 orch/0007-t1-x orch/0007-int; T1="$(git -C "$AT" rev-parse HEAD)"; AT=""
+  git -C "$R" branch t3/x main
+  do_it "$(S 'orch-merge <PR> --sha' '<PR>' 41 '<full reviewed sha>' "$T1" '<shard Verify>' 'test -s src/new.js')"; want "swarm: a shard merges into it" 0 '.outcome == "merged" and .policy == "integration" and (.evidence.verified | last.commands) == ["test -s src/new.js"]'
+  same "swarm: and not into main" "$(git -C "$T/origin.git" cat-file -e main:src/new.js 2>&1 | wc -l) $(git -C "$T/origin.git" show orch/0007-int:src/new.js | wc -l)" "1 590"
+  does "its row waits for the final PR" '"deps: final PR"' '<K>' 0007-t1 '<PR url>' https://github.com/o/r/pull/41; K=0007-t1; row_is "swarm: as merged" "merged, deps: final PR"
+  do_it "$(S 'orch-cleanup --safe $REMOTE/$MAIN --branch' '<t3/… branch>' t3/x)"; want "swarm: the branch a worktree started on can go" 0 '.outcome == "done" and .removed == ["refs/heads/t3/x"]'
+
+  wave() { # steps 1 to 4 of "Verify the wave" → TREE
+    TREE="$T/scratch"; does "wave: fetch the tip" 'git fetch $REMOTE orch/NNNN-int'; does "wave: read it" 'git rev-parse FETCH_HEAD'; same "swarm: wave: it is the live one" "$O" "$(tip)"
+    does "wave: a scratch worktree" 'git worktree add --detach' '<new path outside the checkout>' "$TREE" '<tip>' "$O"; does "wave: read the setup" 'jq -rs' '<path>' "$TREE"
+  }
+  dropped() { does "wave: remove the scratch worktree" 'git worktree remove --force <path>' '<path>' "$TREE"; [ ! -e "$TREE" ] || bad "swarm: the scratch worktree is gone"; }
+  wave; same "swarm: wave: there is none" "$O" ""; dropped
+  updated "swarm: a wave that has to wait" 'orch-ledger set <K> --pr' '<K>' 0007-t2 '--pr <url>' "$(S '--waiting "lead: verify wave' '<n>' 1)"; K=0007-t2; row_is "swarm: waits on the lead" "dispatched, lead: verify wave 1"
+  settings '.WORKTREE_SETUP = "touch ready"'; wave; same "swarm: repair: the integration branch still has the old setup" "$O" ""; does "repair: main's tip" 'git rev-parse $REMOTE/$MAIN'; M="$O"
+  AT="$TREE"; does "repair: take the one file" 'git checkout <main sha>' '<main sha>' "$M"; does "repair: commit it" 'repair WORKTREE_SETUP"'; does "repair: note the commit" 'git rev-parse HEAD'; X="$O"
+  does "repair: list what it changes" 'git diff-tree' '<repair sha>' "$X"; same "swarm: repair: nothing but the settings" "$O" .ph-orch.json
+  does "repair: compare the blobs" 'git rev-parse <main sha>:' '<main sha>' "$M" '<repair sha>' "$X"; same "swarm: repair: they are the same" "$(sort -u <<< "$O" | wc -l) $(wc -l <<< "$O")" "1 2"
+  does "repair: push it" 'git push --no-follow-tags $REMOTE <repair sha>:' '<repair sha>' "$X"; same "swarm: repair: the branch moved" "$(tip)" "$X"; AT=""; dropped
+  does "repair: log it" 'WORKTREE_SETUP repair:' '<K>' 0007-t2 '<main sha>' "$M" '<repair sha>' "$X"; wave; same "swarm: wave: now it finds the setup" "$O" "touch ready"; dropped
+  does "the wave's result is logged" '"deps: wave <n>" --log' '<K>' 0007-t2 '<n>' 2 '…' "wave 1 PASS at $(tip)"
+
+  # the final PR is the whole item, under the item's key: 600 lines by two vendors, and the repaired settings
+  K=0007; clone int; does "the integration task takes the branch itself" 'git switch -c orch/NNNN-int' '<REMOTE>' origin; seq_lines 10 > "$AT/src/end.js"; opened 1 orch/0007-int main; SHA="$(git -C "$AT" rev-parse HEAD)"; AT=""
+  does "the item row gets the final PR" 'orch-ledger set NNNN --pr' '<url>' "$URL"
+  play orch-dispatch 'implementer: thread' '<K>' 0007 '<childThreadId>' thread:int '<vendors>' "Anthropic and OpenAI"; input_json 1 a full thread:int unknown x | jq '.reviews = [] | .humanApproval = null | .justification = "one feature"' > "$IN"
+  sized; want "swarm: the final PR counts every shard" 0 '.outcome == "sized" and .size.total == 602 and .reviewsNeeded == 2'
+  seat a 1 Anthropic; seat b 1 Google; gated; want "swarm: a reviewer may have written a shard, so the human decides" 2 '.outcome == "human" and [.reasons[].code] == ["reviewer-vendor","protected-path"]'
+  approve "merge the swarm"; gated; want "swarm: and approves" 0 '.outcome == "allowed" and .by == "human"'
+  do_it "$(S 'orch-merge <final PR>' '<final PR>' 1 '<full reviewed sha>' "$SHA" '<item Verify>' 'test -s src/end.js')"; want "swarm: the final PR merges into main" 0 '.outcome == "merged" and .policy == "main" and .evidence.gate.by == "human" and (.evidence.verified | first.commands | index("test -s src/end.js")) != null'
+  same "swarm: with every shard, and the integration branch goes" "$(git -C "$T/origin.git" show main:src/new.js | wc -l) $(git -C "$T/origin.git" for-each-ref refs/heads/orch/0007-int | wc -l)" "590 0"
+  does "the close is marked on the item row" 'orch-ledger set NNNN --waiting "lead: close"'; row_is "swarm: so that a sweep can finish it" "dispatched, lead: close"
+  does "then the shards close" 'orch-ledger set <K> --status closed --gbrain none' '<K>' 0007-t1; same "swarm: into Done" "$(sed -n '/^## Done/,/^## S/p' "$R/$L" | grep -c '^| 0007-t1 |')" 1
+fi
+if part quick; then
+  fresh; put_row 0007 "[quick] x"; onmain "rm -r docs/specs docs/plans"; KIND=quick; launched; seat a 1 Anthropic; gated; want "quick: no spec or plan, and always gated" 0 '.outcome == "allowed" and .by == "policy"'
+fi
+
+# --- the commands around the gate, each as the skill quotes it
+if part lead; then
+  fresh; onmain "mkdir -p docs/handoffs; echo note > docs/handoffs/0007-notes.md; echo go > docs/handoffs/0007-x--lead-to-codex.md" docs; put_row 0007-t1 x; HEAD="$(git -C "$R" rev-parse HEAD)"; P=docs/plans/0007-x.md; BLOB="$(git -C "$R" rev-parse "HEAD:$P")"
+  play orch-dispatch 'MAIN=$(jq'; do_it "$(quoted orch-dispatch 'MAIN=$(jq'); echo \$MAIN \$REMOTE"; same "lead: the shell variables" "$RC $O" "0 main origin"
+  gives "lead: nothing uncommitted" "$(git -C "$R" status)" orch-dispatch 'git status'; runs "lead: pull" orch-dispatch 'git pull --ff-only $REMOTE $MAIN'
+  gives "lead: the base commit" "$HEAD" orch-dispatch 'git rev-parse HEAD'; gives "lead: the plan's blob" "$BLOB" orch-dispatch 'git rev-parse HEAD:<plan path>' '<plan path>' "$P"; gives "lead: the plan is as committed" "" orch-dispatch 'git diff HEAD -- <plan path>' '<plan path>' "$P"
+  updated "lead: the item waits for its tasks" 'orch-ledger set NNNN --status dispatched --waiting "deps:' NNNN 0007 '<task keys>' "0007-t1"; row_is "lead: and says for which" "dispatched, deps: 0007-t1"
+  # what the briefs tell a plan reviewer, an implementer and a PR reviewer to run
+  clone plan; runs "brief: check out the plan's commit" orch-dispatch 'git switch --detach <commit>' '<commit>' "$HEAD"; gives "brief: and find its blob" "$BLOB" orch-dispatch 'git rev-parse HEAD:<plan path>' '<plan path>' "$P"
+  runs "brief: fetch" orch-dispatch 'git fetch <REMOTE>' '<REMOTE>' origin; gives "brief: the bulletin" note orch-dispatch 'git show <REMOTE>/<MAIN>:<bulletin path>' '<REMOTE>' origin '<MAIN>' main '<bulletin path>' docs/handoffs/0007-notes.md
+  clone impl; gives "brief: which branch is this" main orch-dispatch 'git branch --show-current'; runs "brief: make the task's branch" orch-dispatch 'git switch -c orch/K-<slug>' 'K-<slug>' 0007-t1-x
+  gives "brief: fetch and read the bulletin" note orch-dispatch 'git fetch <REMOTE> && git show' '<REMOTE>' origin '<MAIN>' main '<bulletin path>' docs/handoffs/0007-notes.md; gives "brief: where the worktree is" "$AT" orch-dispatch 'git rev-parse --show-toplevel'
+  echo "done" > "$AT/return.md"; git -C "$AT" add -A; git -C "$AT" commit -qm work; X="$(git -C "$AT" rev-parse HEAD)"; runs "brief: push it" orch-dispatch 'git push -u <REMOTE>' '<REMOTE>' origin 'K-<slug>' 0007-t1-x
+  clone review; runs "brief: the reviewer checks out the head" orch-dispatch 'git fetch <REMOTE> <MAIN> <PR base>' '<REMOTE>' origin '<MAIN>' main '<PR base>' main '<head ref>' orch/0007-t1-x '<full sha>' "$X"; gives "brief: and is on it" "$X" orch-dispatch 'git rev-parse HEAD'; AT=""
+  # on completion, and a fresh implementer on the same branch
+  ref="$X"$'\trefs/heads/orch/0007-t1-x'; gives "lead: the head of the branch" "$ref" orch-dispatch 'git ls-remote $REMOTE <the PR' "<the PR's headRefName, or orch/K-<slug>>" orch/0007-t1-x; git -C "$R" fetch -q; gives "lead: the return handoff at that head" "done" orch-dispatch 'git show <sha>:<handoff>' '<sha>' "$X" '<handoff>' return.md
+  updated "lead: a blocked task" '--status blocked' '<K>' 0007-t1 '<question>' "which one?"; K=0007-t1; row_is "lead: waits on the human" "blocked, human: which one?"
+  updated "lead: a resumed one" 'orch-ledger set <K> --status <status>' '<K>' 0007-t1 '<status>' changes-requested '<clientRequestId>' 0007-t1-impl-r2 '<why, and any new task ID>' "findings"; row_is "lead: waits on the child" "changes-requested, child 0007-t1-impl-r2"; K=0007
+  gives "lead: was the branch pushed" "$ref" orch-dispatch 'git ls-remote $REMOTE <head>' '<head>' orch/0007-t1-x
+  clone again; runs "lead: the replacement fetches" orch-dispatch 'git fetch $REMOTE'; runs "lead: starts where the branch is" orch-dispatch 'git switch -c <local>' '<local>' orch/0007-t1-x-r2 '<start point>' origin/orch/0007-t1-x; gives "lead: reads the review" "done" orch-dispatch 'git show <sha>:<path>' '<sha>' "$X" '<path>' return.md
+  git -C "$AT" commit -q --allow-empty -m fix; runs "lead: and pushes to the PR's branch" orch-dispatch 'git push $REMOTE HEAD:<head>' '<head>' orch/0007-t1-x; same "lead: which moved" "$(git -C "$T/origin.git" rev-parse orch/0007-t1-x)" "$(git -C "$AT" rev-parse HEAD)"; AT=""
+  sleep 1 & runs "lead: wait for a command in the background" orch-dispatch 'timeout 500 tail' '<pid>' $!
+  gives "lead: did a commit land" "" orch-dispatch 'git merge-base --is-ancestor' '<commit>' "$HEAD"
+  # closing, and what is left behind
+  updated "lead: the item row is marked" 'orch-ledger set NNNN --waiting "lead: close"' NNNN 0007; row_is "lead: for a close" "dispatched, lead: close"
+  updated "lead: a merged row that can't close yet" 'orch-ledger set <K> --pr' '<K>' 0007 '--pr <url>' "$(quoted orch-dispatch '--status merged --waiting "lead: close"')"; row_is "lead: stays with the lead" "merged, lead: close"
+  updated "lead: a reused row goes quick" '--log "<why it went quick>"' NNNN 0007 '<why it went quick>" ' "small\" $(quoted orch-dispatch '--autonomy gated') " '<why it went quick>"' "small\" $(quoted orch-dispatch '--autonomy gated')"; row_is "lead: at gated" "dispatched, lead: delegate"
+  play orch-dispatch 'orch-ledger set <K> --status closed' '<K>' 0007 '<slugs>|none|pending' pending '<PR url>' "$URL" '<commands>' true '<last evidence.verified entry>' true '<rollout checks, or none>' none '<paths, or none>' none '<MAIN>' main
+  gives "sweep: a pending write-back is owed" 0007 orch-sweep 'GBrain: *['; updated "lead: it is settled later" 'orch-ledger set <K> --gbrain' '<K>' 0007 '<slugs>' projects/x; gives "sweep: and then it isn't" "" orch-sweep 'GBrain: *['
+  git -C "$R" worktree add -q -b t3/review "$T/rev" "$HEAD"; git -C "$R" branch orch/old "$HEAD"; git -C "$R" push -q origin orch/old
+  use() { fill "$(quoted orch-dispatch 'orch-cleanup --safe <sha>')" '<sha>|$REMOTE/$MAIN' "$1" '[--worktree <path>]' "$2" '[--branch <name>]…' "$3" '[--remote-branch <name>]…' "$4"; }
+  do_it "$(use "$HEAD" "--worktree $T/rev" "--branch t3/review" "")"; want "cleanup: a reviewer's worktree and its branch" 0 '.outcome == "done" and .kept == [] and (.removed | length) == 2'
+  do_it "$(use '$REMOTE/$MAIN' "" "--branch orch/old" "--remote-branch orch/old")"; want "cleanup: a branch here and on the remote" 0 '.outcome == "done" and .kept == [] and (.removed | length) == 2'
+fi
+if part spec; then   # orch-spec: the author's branch, and the lead that merges it
+  fresh; F=docs/specs/0008-y.md; s() { local n="$1" w="$2"; shift 2; gives "spec: $n" "$w" orch-spec "$@"; }
+  runs "spec: a session of its own makes a worktree" orch-spec 'git worktree add -b spec/NNNN' 'NNNN-<slug>' 0008-y '<path>' "$T/spec" '<MAIN>' main; AT="$T/spec"
+  echo draft > "$AT/$F"; git -C "$AT" add -A; git -C "$AT" commit -qm draft; X="$(git -C "$AT" rev-parse HEAD)"; B="$(git -C "$AT" rev-parse "HEAD:$F")"
+  s "the draft is committed" "" 'git status --porcelain' '<spec path>' "$F"; s "its blob" "$B" 'git rev-parse <commit>:' '<commit>' "$X" '<spec path>' "$F"; s "and nothing changed since the review" "" 'git diff <reviewed blob>' '<reviewed blob>' "$B" '<commit>' "$X" '<spec path>' "$F"
+  runs "spec: push it" orch-spec 'git push -u <REMOTE>' '<REMOTE>' origin 'NNNN-<slug>' 0008-y
+  onmain "mkdir -p docs/handoffs; echo note > docs/handoffs/0008-notes.md" docs; clone specreview; git -C "$AT" switch -q spec/0008-y; runs "spec: the reviewer checks out the commit" orch-spec 'git switch --detach' '<commit>' "$X"; s "and finds the blob" "$B" 'git rev-parse HEAD:' '<spec path>' "$F"
+  runs "spec: and fetches" orch-spec 'git fetch <REMOTE>' '<REMOTE>' origin; s "the bulletin" note 'git show <REMOTE>' '<REMOTE>' origin '<MAIN>' main '<DOCS>' docs NNNN 0008; AT=""
+  put_row 0008 y; sets() { local n="$1"; shift; play orch-spec "$@" ; want "spec: $n" 0 '.outcome == "updated"'; }; K=0008
+  sets "the review is out" '"review <clientRequestId>"' NNNN 0008 '<clientRequestId>' 0008-specreview-r1 '…' "task:1, thread t"; row_is "spec: and the row says so" "dispatched, review 0008-specreview-r1"
+  s "the branch is linear" "" 'git rev-list --merges' '<MAIN>' main '<sha>' "$X"; s "every path it touched" "$F" 'git log --no-renames' '<MAIN>' main '<sha>' "$X"
+  runs "spec: merge it" orch-spec 'git merge --no-ff' '<sha>' "$X"; git -C "$R" push -q origin main
+  sets "specced" '--status specced' NNNN 0008 '<level>' item '<next action>' "lead: plan" '<level and that the human set it>' "item, set by the human"; row_is "spec: with its next step" "specced, lead: plan"
+  sets "the level alone" 'orch-ledger set NNNN --autonomy' NNNN 0008 '<level>' gated '<level and where the human set it>' "gated, thread:spec"; same "spec: in the Autonomy column" "$(cell 0008 6)" gated
+  sets "planned" '--status planned' NNNN 0008; row_is "spec: and ready to dispatch" "planned, lead: dispatch"
+fi
+if part sweep; then   # orch-sweep around the Cleanup table
+  fresh; onmain "mkdir -p docs/handoffs; echo x > docs/handoffs/0007-x--codex-to-lead.md" docs
+  runs "sweep: settings, pull and the ledger's size" orch-sweep 'wc -c "$LEDGER"'; same "sweep: measures the ledger" "$(tail -n 1 <<< "$O")" "$(wc -c < "$R/$L") $L"
+  gives "sweep: the newest return handoffs" docs/handoffs/0007-x--codex-to-lead.md orch-sweep 'ls -t <DOCS>' '<DOCS>' docs
+  gives "sweep: worktrees" "$(git -C "$R" worktree list)" orch-sweep 'git worktree list'; git -C "$R" branch orch/0009-z; git -C "$R" branch t3/a; git -C "$R" branch other; gives "sweep: branches" $'orch/0009-z\nt3/a' orch-sweep 'git for-each-ref'
+  gives "sweep: branches on the remote" "$SHA"$'\trefs/heads/orch/0007-x' orch-sweep 'git ls-remote --heads'; runs "sweep: a PR's head" orch-sweep 'git fetch -q $REMOTE refs/pull' '<n>' 1; same "sweep: is here" "$(git -C "$R" rev-parse FETCH_HEAD)" "$SHA"
+  runs "sweep: disk space" orch-sweep 'du -sh'
+  launched; seat a 1 Anthropic; gated; merged; play orch-sweep 'orch-merge <n> --sha <headRefOid>' '<n>' 1 '<headRefOid>' "$SHA"; want "sweep: merging a merged PR again only finishes the job" 0 '.outcome == "merged"'
+  same "sweep: with one merge" "$(grep -c '^pr merge' "$FAKE/calls")" 1
+  play orch-sweep 'orch-ledger set NNNN --status closed' NNNN 0007 '<slugs>|none|pending' none; want "sweep: an interrupted close" 0 '.outcome == "updated"'
+  sed -i 's/^\(| 0007 .*\)20[0-9][0-9]-[0-9-]*/\12026-01-01/' "$R/$L"; git -C "$R" commit -qam old; git -C "$R" push -q origin main; play orch-sweep 'orch-ledger archive'; want "sweep: the archive" 0 '.outcome == "archived" and .doneRows == 1'
+  play orch-sweep '--safe $REMOTE/$MAIN'; do_it "orch-cleanup $(quoted orch-sweep '--safe $REMOTE/$MAIN') --branch other"; want "sweep: other branches can't be named" 2 '.outcome == "refused"'
+fi
+if part gh; then   # gh's own parser on every gh command, with a proxy that refuses: a valid one gets as far as the network
+  if [ -z "$REAL_GH" ]; then bad "gh: the real gh is needed to check its flags"; fi
+  for s in $SKILLS; do while IFS= read -r -d '' c; do
+    c="${c#"${c%%[![:space:]]*}"}"; c="${c#set -o pipefail; }"; [[ "$c" == gh\ * ]] || continue; printf '%s\0' "$c" >> "${USED:-/dev/null}"
+    n="$(fill "${c%% | *}" '<n>' 1 '<base>' main '<PR base>' main '<branch>' x 'K-<slug>' 0007-x '<title>' t '<links to spec, plan, both handoffs; proof summary and outstanding checks>' b)" || continue
+    O="$(cd "$W" && env GH_TOKEN=none GH_REPO=o/r GH_CONFIG_DIR="$T/gh" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 NO_PROXY= no_proxy= PATH="$(dirname "$REAL_GH"):/usr/bin:/bin" timeout 20 bash -c "$n" 2>&1)"
+    if [[ "$O" == *proxyconnect* ]]; then c="${c%%$'\n'*}"; ok "gh: $s: ${c:0:90}"; else bad "gh: $s: ${c:0:200}" "$O"; fi
+  done < <(commands "$s"); done
+fi
+
+# --- the sweep: the Cleanup table
+filed() { local n out=""; for n in 42 142 43; do play orch-sweep '--json number,mergedAt,reviews' '<n>' "$n"; [ "$RC" = 0 ] || return; out+="${O:+$O
+}"; done; O="${out%$'\n'}"; }; DUE="$(quoted orch-sweep "date -d '30 days ago'")"; MISS="$(quoted orch-sweep 'missed by')"
+rows() { sed -n '/^## Cleanup/,/^## Log/p' "$R/$L" | grep -E '^\| [0-9]'; }
+add_rows() { printf '%s\n' "$1" > "$T/add"; sed -i "/^## Cleanup/,/^## Log/{/^|---/r $T/add
+}" "$R/$L"; }
+crow() { echo "| $1 | $2 | text | src/a.js:1 | #9 | ${3:-$(date +%F)} | ${4:-0} | ${5:-open} |"; }   # <id> <module> [date] [deferred] [status]
+review_of() { jq -n --argjson n "$1" --arg d "$2" --args '{number:$n, mergedAt:($d + "T10:00:00Z"), reviews:[$ARGS.positional | to_entries[] | {body:.value, state:"COMMENTED", submittedAt:"2026-12-0\(.key + 1)T00:00:00Z"}]}' -- "${@:3}"; }
+if part cleanup; then
+  fresh
+  { review_of 42 2026-12-05 "Verdict: changes-requested
+
+- [R1a-1] blocker — app — src/a.js:1 — it breaks
+- [R1a-2] cleanup — export — src/export.js:5 — a | in a name splits the cell
+- [R1a-3] cleanup — export — src/export.js:9 — fixed below
+- [R1a-4] note — app — src/a.js:2 — a name" $'Verdict: approve\r\n\r\n- [R1a-1] fixed — tests\r\n- [R1a-3] fixed — tests\r\n- [R2a-1] cleanup — app — src/a.js:7 — empty file\r'
+    review_of 142 2026-12-06 "Verdict: approve
+
+- [R1a-2] cleanup — export — lib/export.js:5 — the same split cell"
+    review_of 43 2026-12-07 "Looks fine to me" ""; } | jq -s . > "$FAKE/merged.json"
+  sed -i 's|^<!-- One line.*|&\n2026-12-07 0007 — see 42/R1a-2|' "$R/$L"   # the log doesn't count, only the table
+  filed; same "cleanup: open findings become rows, and nothing else does" "$O" "| 42/R1a-2 | export | a &#124; in a name splits the cell | src/export.js:5 | #42 | 2026-12-05 | 0 | open |
+| 42/R2a-1 | app | empty file | src/a.js:7 | #42 | 2026-12-05 | 0 | open |
+| 142/R1a-2 | export | the same split cell | lib/export.js:5 | #142 | 2026-12-06 | 0 | open |"
+  F="$O"; add_rows "$(sed 2,3d <<< "$F")"; filed; same "cleanup: 142/R1a-2 isn't 42/R1a-2" "$O" "$(sed 1d <<< "$F")"
+  add_rows "$(sed 1d <<< "$F")"; filed; same "cleanup: a repeated sweep files nothing twice" "$RC $O" "0 "
+  if grep -qF 'add `also <ID>` to its Evidence' "$SK/orch-sweep/SKILL.md"; then ok "cleanup: duplicates are merged into the oldest row"; else bad "cleanup: duplicates are merged into the oldest row"; fi
+  sed -i '/^| 142\/R1a-2 /d; s/^\(| 42\/R1a-2 .* src\/export.js:5\) |/\1, also 142\/R1a-2 |/' "$R/$L"; filed; same "cleanup: and a merged duplicate stays merged" "$(rows | wc -l) $O" "2 "
+  sed -i '/^| 42\/R2a-1 /s/open |$/fixed |/' "$R/$L"; filed; same "cleanup: a settled finding isn't filed again" "$O" ""
+  git -C "$R" commit -qam cleanup; git -C "$R" push -q origin main; B="$(rows)"; do_it "orch-ledger set 0007 --log note"; same "cleanup: orch-ledger leaves the table alone" "$RC $(rows)" "0 $B"
+  play orch-sweep '--json number,mergedAt,reviews' '<n>' 77; if [ "$RC" != 0 ] && [ ! -e "$T/lost" ] && [ -z "$O" ] && grep -q 'If it exits nonzero, nothing is filed: run it again' "$SK/orch-sweep/SKILL.md"; then ok "cleanup: a PR that can't be read gives a nonzero status and files nothing"; else bad "cleanup: a PR that can't be read gives a nonzero status and files nothing" "rc=$RC $O"; fi
+fi
+if part due; then
+  ago() { date -d "$1 days ago" +%F; }
+  many() { local i; for i in $(seq "$3" "$4"); do crow "$i/R1a-1" "$1" "$2"; done; }   # <module> <date> <from> <to>
+  try() { fresh; add_rows "$2"; do_it "$DUE"; same "due: $1" "$RC $O" "0 $3"; }   # <name> <rows> <expected>
+  try "4 in a module" "$(many app "$(ago 1)" 1 4)" ""
+  try "5 in a module" "$(many app "$(ago 1)" 1 5)" "app: 5 open"
+  try "a settled row doesn't count" "$(many app "$(ago 1)" 1 4; for s in fixed "no longer applies" "accepted risk"; do crow "9/R1a-1" app "$(ago 90)" 2 "$s"; done)" ""
+  mix() { many app "$(ago 1)" 1 4; many "data export" "$(ago 1)" 5 7; many web "$(ago 1)" 8 10; many api "$(ago 1)" 11 "$1"; }
+  try "14 in the table" "$(mix 13; crow 99/R1a-1 cli)" ""
+  try "15 in the table" "$(mix 13; crow 98/R1a-1 cli; crow 99/R1a-1 cli)" "app: the table has 15 open"
+  try "29 days old" "$(crow 1/R1a-1 app "$(ago 29)")" ""
+  try "30 days old, a module of two words" "$(crow 1/R1a-1 app "$(ago 3)"; crow 2/R1a-1 "data export" "$(ago 30)")" "data export: open since $(ago 30)"
+  try "an empty table" "" ""
+fi
+if part settle; then
+  fresh; add_rows "$(crow 42/R1a-1 app; crow 42/R1a-10 app; crow 43/R1a-1 app; crow 44/R1a-1 app "" 0 fixed)"
+  run_missed() { do_it "$(fill "$MISS" '<run PR>' "$1" '<ID> <ID>' "$2")"; [ "$RC" = 0 ] || bad "settle: run #$1" "$(cat "$T/stderr")"; }
+  col() { rows | awk -F' *[|] *' '{print $2, $8, $9}' | tr '\n' ';'; }
+  run_missed 50 "42/R1a-1 44/R1a-1"; same "settle: a missed row counts once, a reached one doesn't" "$(col)" "42/R1a-1 1 open;42/R1a-10 0 open;43/R1a-1 0 open;44/R1a-1 0 fixed;"
+  run_missed 50 "42/R1a-1 44/R1a-1"; same "settle: also when the sweep repeats it" "$(col)" "42/R1a-1 1 open;42/R1a-10 0 open;43/R1a-1 0 open;44/R1a-1 0 fixed;"
+  run_missed 5 "42/R1a-1 43/R1a-1"; same "settle: two runs missed it, so the risk is accepted" "$(col)" "42/R1a-1 2 accepted risk;42/R1a-10 0 open;43/R1a-1 1 open;44/R1a-1 0 fixed;"
+  same "settle: the evidence names both runs" "$(rows | head -n 1 | cut -d'|' -f5)" " src/a.js:1 missed by #50 missed by #5 "
+  sed -n '/^## Cleanup/,/^## Log/!p' "$R/$L" > "$T/rest"; git -C "$R" show "HEAD:$L" | sed -n '/^## Cleanup/,/^## Log/!p' | cmp -s - "$T/rest" && ok "settle: the rest of the ledger is as it was" || bad "settle: the rest of the ledger is as it was"
+fi
+if part runners; then
+  fresh; repo() { printf '{"nameWithOwner":"acme/app","owner":{"login":"acme"},"visibility":"%s"}' "$1" > "$FAKE/repo.json"; }
+  app() { printf '{"total_count":1,"installations":[{"app_slug":"%s","repository_selection":"all","suspended_at":null}]}' "$1" > "$FAKE/installations"; }
+  uses() { printf 'on: push\njobs:\n  t:\n    runs-on: %s\n' "$1" > "$R/.github/workflows/ci.yml"; do_it "$(quoted orch-sweep orch-runners)"; }
+  repo PRIVATE; app blacksmith-sh; uses ubuntu-latest; want "runners: private on GitHub's, with a runner to move to" 0 '.mismatches[0].expected == "blacksmith" and .blacksmithInstalled == true'
+  app other; uses ubuntu-latest; want "runners: without the app, expected is null" 0 '.mismatches[0].expected == null and .blacksmithInstalled == false and .owner == "acme"'
+  rm "$FAKE/installations"; uses ubuntu-latest; want "runners: also when nobody can tell" 0 '.mismatches[0].expected == null and .blacksmithInstalled == "unknown"'
+  repo PUBLIC; uses blacksmith-2vcpu-ubuntu-2404; want "runners: public on Blacksmith" 0 '.mismatches[0].expected == "github-hosted"'
+  uses self-hosted; want "runners: a name it can't place" 0 '.mismatches == [] and (.unresolved | length) == 1'
+  rm "$FAKE/repo.json"; uses ubuntu-latest; want "runners: an error says so" 1 'has("error")'
+  s="$(sed -n '/^### CI runners/,/^## /p' "$SK/orch-sweep/SKILL.md")"; for f in mismatches expected owner blacksmithInstalled unresolved error; do [[ "$s" == *"\`$f\`"* ]] && ok "runners: the sweep explains $f" || bad "runners: the sweep explains $f"; done
+fi
+
+# --- wording that has to match the scripts and LEAD.md
+if part wording; then
+  D="$SK/orch-dispatch/SKILL.md"; section() { sed -n "/^## $1/,/^## [^$1]/p" "$D"; }; E="$(section E)"
+  missing() { local o="" x; while IFS= read -r x; do grep -qF -- "$x" <<< "$2" || o+="$x; "; done <<< "$1"; printf '%s' "$o"; }
+  outcomes="$(grep -oE '(report|blocked|failed|verify) (gate|head|checks|verify|main-verify|conflict|merged|refused|error)[a-z-]*' "$KIT/scripts/orch-merge" | cut -d' ' -f2 | grep -v '^early$' | sort -u)"
+  same "wording: F has a row for every outcome of orch-merge" "$(wc -w <<< "$outcomes" | awk '{print ($1 >= 10)}') $(missing "$(sed 's/.*/`&`/' <<< "$outcomes")" "$(section F | grep '^   |')")" "1 "
+  same "wording: E has a row for every outcome of orch-gate check" "$(missing "$(printf '`%s`\n' allowed human stopped not-ready refused error)" "$(grep '^| ' <<< "$E")")" ""
+  codes="$(sed -n '/^# Reason codes/,/^# A finding/p' "$KIT/scripts/orch-gate")"; same "wording: the reason codes it names exist" "$(missing "$(grep -oE '`(review|reviews|checks|band)-[a-z]+`' <<< "$(section E; section F)" | tr -d '`' | grep -vE '^checks-(missing)$' | sort -u)" "$codes")" ""
+  order="$(grep -noE 'orch-gate size|\*\*2\. Delegate|orch-gate check <n>|human: approve merge of|\*\*Ask the human\*\*' <<< "$E" | sed 's/^[0-9]*://' | uniq | tr '\n' ' ')"
+  same "wording: size, reviews, gate, row, human, in that order" "$order" "orch-gate size **2. Delegate orch-gate check <n> human: approve merge of **Ask the human** "
+  brief="$(sed -n '/^You are the reviewer for K/,/^REVIEW K/p' "$D")"
+  same "wording: the review brief has what a reviewer needs" "$(missing "$(printf '%s\n' 'round <N>, seat <a|b>' 'one of two reviews of this head' 'Coverage: <full|delta>' 'Previously reviewed SHA:' 'Earlier rounds covered:' 'Open findings:' 'any class I dispute' '`Door:`, `Risk:`, `Tests:`, `Scope:`, `Protected:`' 'Raise only a blocker that isn'"'"'t fixed, something the fix broke, or a new blocker. Everything else is `cleanup`' 'Related PRs, counted in the size:' 'Recover:')" "$brief")" ""
+  same "wording: checks still to come go through F step 1, and CI that starts is watched" "$(grep -c '`checks-pending` to fix.*then F step 1' <<< "$E") $(section F | grep -c 'act on `checks-pending`') $(section F | grep -c '^   | `checks-pending` .*`ci`, call `watch_pull_request`')" "1 2 1"
+  if grep -qF 'After any new commit, empty `unrelated`' <<< "$E" && grep -qF 'It counts only in an approving review of the current head' "$SK/orch-review/SKILL.md"; then ok "wording: lead and reviewer both know that an exclusion ends with the head"; else bad "wording: lead and reviewer both know that an exclusion ends with the head"; fi
+  same "wording: the whole-item check goes through orch-merge, and nothing verifies the item after it" "$(section F | grep -c 'last PR into `$MAIN` adds the plan.s whole-item verification') $(section F | grep -n '' | sed -n '/^[0-9]*:5\. /,$p' | grep -ciE 'whole-item|item verification')" "1 0"
+  old="$(grep -nE 'Suggestions \(non-blocking\)|`accept` or `reject`|whatever its size|under the `AUTO_MERGE` limits|write down the threat model|stay under `AUTO_MERGE`' "$SK"/orch-{dispatch,sweep,swarm,spec,grill}/SKILL.md)"; same "wording: nothing is left of v13's rules" "$old" ""
+  heads="$(grep -hE '^#{2,3} ' "$KIT/template/docs/LEAD.md" | sed 's/^#* //')"
+  cited="$(grep -ohE 'LEAD\.md` §[A-Z][A-Za-z ]+' "$SK"/orch-{dispatch,sweep,swarm,spec,grill}/SKILL.md | sed 's/.*§//' | sort -u)"; o=""
+  while IFS= read -r c; do while IFS= read -r h; do [[ "$c" == "$h"* ]] && continue 2; done <<< "$heads"; o+="$c; "; done <<< "$cited"
+  same "wording: every LEAD.md section they cite exists" "$(wc -l <<< "$cited" | awk '{print ($1 > 5)}') $o" "1 "
+  for s in gated item e2e; do grep -q "^- \`$s\`" "$SK/orch-grill/SKILL.md" && ok "wording: grill explains $s" || bad "wording: grill explains $s"; done
+  grep -q 'you still decide its merge' "$SK/orch-grill/SKILL.md" && grep -q 'It never covers the merge' "$SK/orch-spec/SKILL.md" && ok "wording: naming a tripwire doesn't approve its merge" || bad "wording: naming a tripwire doesn't approve its merge"
+fi
+[ ! -e "$T/lost" ] || fail=$((fail + $(wc -l < "$T/lost")))
+echo "TOTAL $pass $fail"
+[ "$fail" = 0 ]

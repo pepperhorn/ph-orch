@@ -59,6 +59,57 @@ o="$(for s in 'Look it up' 'Ask only what' 'Suggest, with evidence' "Suggesting 
 for t in light standard high; do
   section "$L" "Review routing and tiers" | grep -qF "| \`$t\` |" && ok "tiers: LEAD.md defines $t" || bad "tiers: LEAD.md defines $t"
 done
+# --- merge policy, findings and cleanup ---------------------------------------------------
+# sub <heading> → the body of one "### " section of LEAD.md
+sub() { awk -v h="### $1" '$0 == h { on = 1; next } /^##/ { on = 0 } on' "$L"; }
+o="$(grep '^### ' "$L" | paste -sd'|')"
+[ "$o" = "### What you do inline, and what you dispatch|### Routes (customise in \`.ph-orch.json\`; T3 \`delegate_task\` targets)|### Findings|### Merge policy|### Human approval|### Stops" ] \
+  && ok "policy: LEAD.md has the subsections" || bad "policy: LEAD.md has the subsections" "$o"
+sub "Merge policy" > "$T/policy"; sub "Human approval" > "$T/approval"; sub Stops > "$T/stops"; sub Findings > "$T/findings"
+while IFS= read -r row; do has "policy: row: $(cut -d'|' -f2,3 <<< "$row" | xargs)" "$T/policy" "$row"; done <<'ROWS'
+| up to 250 | one review | one review | human |
+| 251–500 | one review, targeted regression tests | human | human |
+| 501–1,000 | two reviews, targeted regression tests, your written justification | human | human |
+| over 1,000, item at `item` or `e2e` | as for 501–1,000 | human | human |
+| over 1,000, anything else | human | human | human |
+| `AUTO_MERGE` | `off`, or missing | the human decides every merge, at every autonomy level |
+| | `small` | the limits above, up to `AUTO_MERGE_MAX_LINES` and never above 250 |
+| | `policy` | the limits above in full |
+| `AUTO_MERGE_STAGE` | `shadow`, or missing | the gate records what it would decide, and the human decides every merge |
+| | `first` | low-risk PRs of up to 250 lines, only with `MERGE_DEPLOYS: no` |
+| | `full` | everything `AUTO_MERGE` allows |
+ROWS
+o="$(for c in Review Findings Tests Record; do grep -qF -- "- **$c:**" "$T/policy" || echo "$c"; done)"
+[ -z "$o" ] && grep -qF 'Nobody can waive these, the human included' "$T/policy" && ok "policy: every condition, and none can be waived" || bad "policy: every condition, and none can be waived" "$o"
+o="$(for k in AUTO_MERGE AUTO_MERGE_MAX_LINES AUTO_MERGE_STAGE AUTO_MERGE_RESUMED MERGE_DEPLOYS VERIFY_CONFIRMED PROTECTED_PATHS REQUIRED_CHECKS VERIFY_CMD; do grep -qF "\`$k\`" "$T/policy" || echo "$k"; done)"
+[ -z "$o" ] && ok "policy: names every gate setting" || bad "policy: names every gate setting" "$o"
+has "policy: over 500 lines, two approvals whatever the risk" "$T/policy" 'or from two when the total is over 500 lines, whatever the risk'
+section "$L" "Review routing and tiers" > "$T/routing"; has "policy: one vendor can give both reviews if the human decides" "$T/routing" 'the second review may be another session from it, and the human decides the merge'
+has "policy: above 250 lines only Tests: targeted counts" "$T/policy" "didn't answer \`Tests: targeted\`, \`Scope: inside\` and \`Protected: none\`. Up to 250 lines, \`Tests: relevant\` is enough"
+has "policy: without CI, the confirmed command runs real tests" "$T/policy" 'confirmed that `VERIFY_CMD` runs real tests, not only lint'
+has "policy: deploys on merge wait for stage full" "$T/policy" 'At stage `full`, `yes` allows only low-risk PRs of up to 250 lines'
+has "policy: loosening quotes the human" "$T/policy" 'Human: "<quote>"'
+has "policy: human approval is for one PR and SHA" "$T/approval" 'one PR at one full SHA, and lapses when the head moves. It never lifts a condition.'
+has "policy: a later pass doesn't clear a stop" "$T/stops" "A later pass doesn't clear a stop."
+has "policy: a revert PR names what it reverts" "$T/stops" '`Reverts: #<n>`'
+has "policy: an approved revert still meets every condition" "$T/stops" "lets the gate consider that PR while it's stopped. Every condition still applies, and the stop stays."
+has "policy: the human clears a stop" "$T/stops" '`AUTO_MERGE_RESUMED`'
+section "$L" Tripwires > "$T/trip"; has "policy: a tripwire in the spec doesn't approve the merge" "$T/trip" "It doesn't cover the merge, which the human still decides."
+hasnt "policy: no v13 merge limits left" "$L" 'AUTO_MERGE. limits|with no line limit|lifts the .AUTO_MERGE'
+for c in blocker cleanup note; do has "findings: LEAD.md says what to do with a $c" "$T/findings" "| \`$c\` |"; done
+has "findings: the lead can't close a blocker" "$T/findings" "You can't close or reject a blocker."
+has "findings: stop sign" "$T/findings" 'a simpler design or a smaller scope, not another patch'
+o="$(for l in Door Risk Tests Scope Protected; do grep -qF "\`$l:\`" "$REV" || echo "$l"; done)"
+[ -z "$o" ] && ok "findings: the reviewer agent names every rating line" || bad "findings: the reviewer agent names every rating line" "$o"
+has "findings: the implementer leaves cleanup alone" "$IMP" 'a `cleanup` one only if your brief asks for it'
+has "findings: AGENTS.md says what blocks" "$A" 'A `blocker` finding stops the merge.'
+awk '/^## /{on=($0=="## Cleanup")} on' "$O/docs/wip/LEDGER.md" > "$T/cleanup"
+has "cleanup: ledger columns" "$T/cleanup" '| ID | Module | Finding | Evidence | PR | Date | Deferred | Status |'
+has "cleanup: ledger statuses" "$T/cleanup" '`open` · `fixed` · `no longer applies` · `accepted risk`'
+o="$(grep '^|' "$T/cleanup" | tr -cd '|\n' | sort -u | wc -l)"; [ "$o" = 1 ] && ok "cleanup: header and separator match" || bad "cleanup: header and separator match" "$o"
+o="$(awk '/^##/{t = /^### T[0-9]/ ? $2 : ""; if (t) n[t] = 0} t && /^- \*\*Stands alone:\*\* yes \| no, with <tasks>$/{n[t]++} END{for (t in n) print t "=" n[t]}' "$O/docs/plans/_TEMPLATE.md" | sort | paste -sd' ')"
+[ "$o" = "T1=1 T2=1" ] && ok "plan: each task has one Stands alone line" || bad "plan: each task has one Stands alone line" "$o"
+
 hasnt "split: CLAUDE.md doesn't cite the old §5a" "$O/CLAUDE.md" '§5a'
 has "split: CLAUDE.md sends the lead to LEAD.md" "$O/CLAUDE.md" 'docs/LEAD.md'
 has "gemini: GEMINI.md points at AGENTS.md" "$O/GEMINI.md" '@./AGENTS.md'
@@ -89,7 +140,7 @@ has "ledger: GBrain close legend" "$LG" 'GBrain: <slugs> | none | pending'
 tbl() { awk '/^## /{on=($0=="## Done / closed")} on && /^\|/' "$1"; }
 [ -n "$(tbl "$LG")" ] && [ "$(tbl "$LG")" = "$(tbl "$O/docs/wip/LEDGER-archive.md")" ] && ok "ledger: archive Done table matches" || bad "ledger: archive Done table matches"
 
-o="$(section "$L" Autonomy | grep -F -- '- **Swarms.**')"; [[ "$o" == *"covers merging that item's shards into"*"final PR to"*"AUTO_MERGE"* ]] \
+o="$(section "$L" Autonomy | grep -F -- '- **Swarms.**')"; [[ "$o" == *"covers merging that item's shards into"*"final PR to"*"merge policy at its full size"* ]] \
   && ok "autonomy: a swarm yes covers shard merges, not the final PR" || bad "autonomy: a swarm yes covers shard merges, not the final PR" "$o"
 o="$(section "$L" Autonomy | grep -F -- '- **Reviewer worktree**')"; [[ "$o" == *orch-cleanup* ]] && ok "cleanup: LEAD.md names orch-cleanup" || bad "cleanup: LEAD.md names orch-cleanup" "$o"
 has "verdict: AGENTS.md names the token" "$A" '`Verdict: approve` or `Verdict: changes-requested`'
@@ -242,13 +293,13 @@ git -C "$P" diff --cached --quiet && [ "$(git -C "$P" status --porcelain | cut -
 PL="$P/docs/wip/LEDGER.md"; git -C "$P" show HEAD:docs/wip/LEDGER.md > "$T/ledger.v12"
 before="$(P="$T/before"; mkdir -p "$P/docs/wip"; cp "$BP" "$P/.ph-orch.json"; cp "$T/ledger.v12" "$P/docs/wip/LEDGER.md"; needs)"
 # without its new cells and the two legend lines, the new ledger is the old one, but for a short row filled up to the header
-o="$(sed -E '/^> (Autonomy|GBrain):/d; /^## Active/,/^## Done/{s/(\| Waiting on \|) Autonomy \|/\1/; s/^(\| 000[12] .*\|) gated \|/\1/; s/^\|---\|/|/}' "$PL" | diff "$T/ledger.v12" - | grep '^[<>]')"
+o="$(sed -E '/^## Cleanup$/,/^## Log/{/^## Log/!d}; /^> (Autonomy|GBrain):/d; /^## Active/,/^## Done/{s/(\| Waiting on \|) Autonomy \|/\1/; s/^(\| 000[12] .*\|) gated \|/\1/; s/^\|---\|/|/}' "$PL" | diff "$T/ledger.v12" - | grep '^[<>]')"
 [ "$o" = "$(printf '< | 0002 | short | planned |\n> | 0002 | short | planned | | | | | | | | | | |')" ] && ok "upgrade: the ledger gains the column and loses nothing" || bad "upgrade: the ledger gains the column and loses nothing" "$o"
 grep -qxF '| 0001 | a \| b | ready | lead: merge | gated | codex | | #5 | | | | | | |' "$PL" && grep -qxF '| 0002 | short | planned | | gated | | | | | | | | | |' "$PL" \
   && [ "$(grep '^| K | Title | Status' "$PL")" = "$(grep '^| K | Title | Status' "$LG")" ] && ok "upgrade: Active rows are gated under the new column" || bad "upgrade: Active rows are gated under the new column" "$(grep '^| ' "$PL" | head -4)"
 [ -n "$before" ] && [ "$(needs)" = "$before" ] && ok "upgrade: the hooks see the same rows" || bad "upgrade: the hooks see the same rows" "$before / $(needs)"
 has "upgrade: ledger legend" "$PL" '> Autonomy: `gated` · `item` · `e2e`'
-save v13
+save v14
 o="$(up)"; [ -z "$(git -C "$P" status --porcelain)" ] && seen "$o" '.written == [] and .ledger == "current"' && ok "upgrade: a second run changes nothing" || bad "upgrade: a second run changes nothing" "$o"
 git init -q --bare "$T/p.git"; git -C "$P" remote add origin "$T/p.git"; git -C "$P" push -q -u origin main 2>/dev/null
 o="$(cd "$P" && bash "$KIT/scripts/orch-ledger" set 0002 --autonomy item)"; check "upgrade: orch-ledger works on the upgraded ledger" "$o" '.outcome == "updated"'
@@ -294,7 +345,7 @@ again; breaks jq '*--arg\ k\ kitVersion*' 'exit 5'; holds "upgrade: a failed kit
 again; breaks find '*-type*' 'echo ./AGENTS.md; exit 7'; holds "upgrade: a cut-short template list stops it" "$(fup)"
 again; breaks find '*-type*' 'echo ./AGENTS.md; exit 0'; holds "upgrade: a template list without LEAD.md stops it" "$(fup)"
 again; jq 'del(.SPEC_MODEL)' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"; save; holds "upgrade: a missing setting is named" "$(fup)" '.needs == ["SPEC_MODEL: missing"]'
-for c in 'jq *scan*' 'jq *reduce*' 'grep *A-Z_*' 'git *status*' 'git *ls-files*' 'git *check-ignore*' 'git *log*--raw*' 'cmp *' 'awk *' 'realpath *docs*' 'sort *' 'cp *'; do
+for c in 'jq *scan*' 'jq *reduce*' 'grep *A-Z_*' 'git *status*' 'git *ls-files*' 'git *check-ignore*' 'git *log*--raw*' 'git *rev-parse*--verify*' 'git *ls-tree*' 'sed *Cleanup*' 'cmp *' 'awk *' 'realpath *docs*' 'sort *' 'cp *'; do
   again; breaks "${c%% *}" "${c#* }" 'exit 5'; holds "upgrade: a failing ${c%% *} (${c#* }) stops it" "$(fup)"
 done
 again; breaks cat '*docs/wip/LEDGER.md' '"$real" "$@" | head -c 40; exit 5'; holds "upgrade: half a ledger isn't a ledger" "$(fup)"
@@ -355,7 +406,7 @@ rm -rf "$T/lp.git"; git init -q --bare "$T/lp.git"; git -C "$P" remote add origi
 guard_push() { jq -n --arg c "$P" '{cwd:$c,tool_name:"Bash",tool_input:{command:"git push origin main"}}' | (cd "$P" && bash "$KIT/hooks/lead-guard.sh") | jq -r '.hookSpecificOutput.permissionDecision // empty'; }
 git -C "$P" mv status/LEDGER.md status/LEDGER-archive.md docs/wip/; git -C "$P" commit -qm move; [ -z "$(guard_push)" ] && ok "upgrade: lead-guard lets the ledger move be pushed before LEDGER changes" || bad "upgrade: lead-guard lets the ledger move be pushed before LEDGER changes"
 cp "$P/.ph-orch.json" "$T/c.old"; jq '.LEDGER="docs/wip/LEDGER.md"' "$T/c.old" > "$P/.ph-orch.json"; [ "$(guard_push)" = deny ] && ok "upgrade: and denies it afterwards, so the order matters" || bad "upgrade: and denies it afterwards, so the order matters"
-git -C "$P" push -q origin main 2>/dev/null; o="$(up)"; save v13; [ -z "$(guard_push)" ] && git -C "$P" push -q origin main 2>/dev/null; w="$(cd "$P" && bash "$KIT/scripts/orch-ledger" set 0001 --log x)"
+git -C "$P" push -q origin main 2>/dev/null; o="$(up)"; save v14; [ -z "$(guard_push)" ] && git -C "$P" push -q origin main 2>/dev/null; w="$(cd "$P" && bash "$KIT/scripts/orch-ledger" set 0001 --log x)"
 seen "$o" '.outcome == "done"' && seen "$w" '.outcome == "updated"' && ok "upgrade: the moved ledger is upgraded, pushed and usable" || bad "upgrade: the moved ledger is upgraded, pushed and usable" "$o $w"
 # An interrupted close of a several-task item leaves the item row for the lead
 sed -i 's/^| 0002 | short | planned | |/| 0002 | short | dispatched | deps: 0002-t1 |/; /^| 0002 /a | 0002-t1 | x | ready | lead: merge | gated | | | | | | | | | |' "$P/docs/wip/LEDGER.md"; save rows; git -C "$P" push -q origin main 2>/dev/null
@@ -401,8 +452,8 @@ echo '{"mcpServers":{"gbrain":{"command":"gbrain","args":["serve"]},"other":{}}}
 echo '{"theme":"x","mcpServers":{"gbrain":{"command":"gbrain","args":["serve"]}}}' > "$IH/.gemini/settings.json"
 printf 'model = "m"\n\n[mcp_servers.gbrain]\ncommand = "gbrain"\nargs = [\n  "serve",\n]\nenabled = true\n\n[mcp_servers.gbrain.env]\nA = "b"\n\n[mcp_servers.gbrain.tools.search]\napproval_mode = "approve"\n\n[tui]\nk = 1\n' > "$IH/.codex/config.toml"
 out="$(inst)"; [ ! -e "$IH/calls" ] && ok "install: without the env file, GBrain is left alone" || bad "install: without the env file, GBrain is left alone"
-o="$(HOME="$IH" PATH="$IH/.local/bin:/usr/bin:/bin" bash -c 'command -v orch-ledger orch-merge orch-cleanup' | wc -l)"
-[ "$o" = 3 ] && ok "install: the three scripts are on PATH" || bad "install: the three scripts are on PATH" "$o"
+o="$(HOME="$IH" PATH="$IH/.local/bin:/usr/bin:/bin" bash -c 'command -v orch-ledger orch-gate orch-merge orch-cleanup orch-runners' | wc -l)"
+[ "$o" = 5 ] && ok "install: the five scripts are on PATH" || bad "install: the five scripts are on PATH" "$o"
 o="$(HOME="$IH" PATH="$IH/.local/bin:$PATH" orch-cleanup | jq -r .outcome)"; [ "$o" = error ] && ok "install: a script runs through its link" || bad "install: a script runs through its link" "$o"
 [ "$(readlink "$IH/.gemini/skills/orch-fix")" = "$KIT/skills/orch-fix" ] && ! grep -qs hooks "$IH/.gemini/settings.json" && ok "install: Gemini gets skills and no hooks" || bad "install: Gemini gets skills and no hooks"
 env_file https://one.example/mcp gbrain_FAKE_one; out+="$(inst)"
@@ -628,13 +679,13 @@ laptop; o="$(PH_ORCH_GBRAIN_ENV="$L" inst)"; rc=$?; r="$(regs https://seven.exam
 # --- update.sh: from the v12 updater, with this kit as the new version, until install.sh has worked ------
 UO="$T/uo.git"; UC="$T/uc"; UH="$T/uh"; git init -q --bare -b main "$UO"
 git clone -q "$KIT" "$UC" 2>/dev/null; git -C "$UC" checkout -q -B main 3c1026d; git -C "$UC" remote set-url origin "$UO"
-rm -rf "$UC"/*; (cd "$KIT" && git ls-files -z --cached --others --exclude-standard | tar -c --null -T -) | tar -x -C "$UC"; git -C "$UC" add -A; git -C "$UC" commit -qm v13
+rm -rf "$UC"/*; (cd "$KIT" && git ls-files -z --cached --others --exclude-standard | tar -c --null -T -) | tar -x -C "$UC"; git -C "$UC" add -A; git -C "$UC" commit -qm v14
 git -C "$UC" push -q origin main 2>/dev/null; git -C "$UC" remote set-head origin main 2>/dev/null; git -C "$UC" reset -q --hard 3c1026d
 mkdir -p "$UH/.config/ph-orch" "$UH/.cache/ph-orch"; echo old > "$UH/.cache/ph-orch/update.log"; chmod 664 "$UH/.cache/ph-orch/update.log"
 printf 'GBRAIN_URL=%s\nGBRAIN_TOKEN=%s\n' "$U2" "$K2" > "$UH/.config/ph-orch/gbrain.env"
 upd() { HOME="$UH" XDG_CACHE_HOME="$UH/.cache" PH_ORCH_TOKENECONOMIZER=0 PATH="$B:$PATH" bash ${MODE:-} "$UC/update.sh" >/dev/null 2>&1; echo $?; }
 grep -q gbrain-client "$UC/install.sh" && bad "update: the test starts from the old kit" || ok "update: the test starts from the old kit"
-o="$(FAKE_FAIL=add upd)"; o+=" $(cat "$UC/VERSION") $(FAKE_FAIL=add upd)"; [ "$o" = "1 v13 1" ] && ok "update: a failed first install of v13 is still a failure next time" || bad "update: a failed first install of v13 is still a failure next time" "$o"
+o="$(FAKE_FAIL=add upd)"; o+=" $(cat "$UC/VERSION") $(FAKE_FAIL=add upd)"; [ "$o" = "1 v14 1" ] && ok "update: a failed first install of v14 is still a failure next time" || bad "update: a failed first install of v14 is still a failure next time" "$o"
 o="$(upd)"; [ "$o $(jq -r .mcpServers.gbrain.url "$UH/.claude.json")" = "0 $U2" ] && ok "update: it runs again at the same commit until it works" || bad "update: it runs again at the same commit until it works" "$o"
 : > "$UH/calls"; rm "$UH/.claude.json"; o="$(upd)"; [ "$o" = 0 ] && [ ! -s "$UH/calls" ] && ok "update: and then it doesn't" || bad "update: and then it doesn't" "$o"
 HOME="$UH" PH_ORCH_TOKENECONOMIZER=0 PATH="$B:$PATH" FAKE_FAIL=add bash "$UC/install.sh" >/dev/null 2>&1; upd >/dev/null; [ -s "$UH/calls" ] && ok "update: a failed install by hand is tried again too" || bad "update: a failed install by hand is tried again too"
@@ -662,8 +713,8 @@ rm -f "$UH/.claude.json"; o="$(FAKE_FAIL=add two work/kit/install.sh)$(PH_ORCH_G
 [ "$(stat -c %a "$UH/.cache/ph-orch/update.log")" = 600 ] && ! grep -qE 'gbrain_FAKE|two\.example' "$UH/.cache/ph-orch/update.log" && ok "update: the log is private, with no token or address" || bad "update: the log is private, with no token or address"
 
 # --- wording that has to match across the kit ----------------------------------------------------
-o="$(cd "$KIT" && grep -rnE 'ts\.net|:8448' README.md install.sh update.sh share-gbrain.sh skills template hooks scripts | grep -v '^share-gbrain.sh:[0-9]*:url="${GBRAIN_SHARED_URL:-')"
-[ -z "$o" ] && ok "kit: the brain's URL is only a default GBRAIN_SHARED_URL overrides" || bad "kit: the brain's URL is only a default GBRAIN_SHARED_URL overrides" "$o"
+o="$(cd "$KIT" && grep -rnE 'ts\.net|:8448' README.md install.sh update.sh share-gbrain.sh skills template hooks scripts | grep -vE '^share-gbrain\.sh:[0-9]+:url="\$\{GBRAIN_SHARED_URL:-https://gbrain\.piranha-bitterling\.ts\.net/mcp\}"$')"
+[ -z "$o" ] && ok "kit: the brain's URL is only a default GBRAIN_SHARED_URL overrides, and the current one" || bad "kit: the brain's URL is only a default GBRAIN_SHARED_URL overrides, and the current one" "$o"
 SK="$KIT/skills"
 o="$(grep '^\*\*Scripts\*\*' "$SK/orch-dispatch/SKILL.md")"; [[ "$o" == *orch-ledger*orch-merge*orch-cleanup* ]] && ok "kit: orch-dispatch names the three scripts" || bad "kit: orch-dispatch names the three scripts" "$o"
 o="$(grep -rnE 'safe_remove|neither CI nor|8 (running )?children|children at 8' "$KIT/README.md" "$SK" "$KIT/template")"; [ -z "$o" ] && ok "kit: no stale wording" || bad "kit: no stale wording" "$o"
@@ -693,7 +744,7 @@ section "$SK/orch-spec/SKILL.md" "D. Spec review (before approval)" > "$T/specre
 BLOCKED="\`BLOCKED\` (with \`url=none\`) is only for a review you couldn't do at all, such as a commit that won't check out. Give the reason above the line."
 for f in "$SK/orch-review/SKILL.md" "$KIT/template/.claude/agents/orch-reviewer.md" "$T/preflight" "$T/prreview" "$T/specreview"; do has "kit: one BLOCKED rule: $(basename "$f")" "$f" "$BLOCKED"; done
 for f in "$T/preflight" "$T/specreview"; do has "kit: $(basename "$f") brief: lead thread" "$f" 'Lead thread: <lead thread id'; grep -qE 'Bulletin: .*git show <REMOTE>/<MAIN>:' "$f" && ok "kit: $(basename "$f") brief: bulletin" || bad "kit: $(basename "$f") brief: bulletin"; done
-[ "$(cat "$KIT/VERSION")" = v13 ] && grep -qF '**Kit v13**' "$KIT/README.md" && ok "kit: v13 in VERSION and the README" || bad "kit: v13 in VERSION and the README"
+[ "$(cat "$KIT/VERSION")" = v14 ] && grep -qF '**Kit v14**' "$KIT/README.md" && ok "kit: v14 in VERSION and the README" || bad "kit: v14 in VERSION and the README"
 
 echo "---"; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -46,7 +46,7 @@ In `.ph-orch.json`, read from the PR's base branch:
 - `key`, `kind` (`planned`, `quick` or `adopted`), `autonomy`, `implementer` (`vendor`, `thread`)
 - `group`: tasks that only work together, each with its PR number, or `null` and a line estimate if it has no PR yet. An unknown total goes to the human
 - `splitFrom`: the PR or branch this was split from after it hit a limit
-- `unrelated`: PRs a reviewer excluded from the size, with the reason and review URL
+- `unrelated`: PRs a reviewer excluded from the size, with the review URL
 - `reviews`: one entry per seat per round, with `round`, `seat` (`a` or `b`), `thread`, `vendor`, `sha`, `url` and `coverage` (`full` or `delta`)
 - `justification`: text
 - `humanApproval`: `source` (`thread` or a Mybuddy marker), `quote`, `pr` and `sha`. For a marker the gate runs `buddy-verify` itself, with the lead's thread id, and uses the decision it returns
@@ -126,7 +126,7 @@ One PR comment by the authenticated account. It starts with `<!-- ph-orch:gate v
 
 ### Stops
 
-- An autonomous merge is a merged PR whose record has `authorised.by: policy`. The gate finds the latest one from GitHub's merged PRs, not from `result`.
+- An autonomous merge is a merged PR with a `policy` authorisation. The gate finds them from GitHub's merged PRs. Any one of them with an unresolved failure stops the repo.
 - `orch-merge` that finds its PR already merged, with `authorised` set and no `verify` entry, adds `interrupted` **before** it verifies again.
 - It is a stop if any `verify` entry says `failed` or `interrupted`, or if there's no entry at all. **A later pass doesn't clear it**, so running `orch-merge` again can finish the paperwork but can't restart autonomy.
 - Three autonomous merges reverted in 30 days is also a stop. A revert PR's body has the line `Reverts: #<n>`.
@@ -145,6 +145,25 @@ A commit that loosens a gate setting has a `Human: "<quote>"` line in its messag
 - **Plan template:** each task gets `- **Stands alone:** yes | no, with <tasks>`.
 - **Mybuddy support check:** `buddy supports merge-records` exits `0` once Mybuddy sends merge alerts from gate records. Older versions exit with an error, which means no.
 - **Runner check:** `orch-runners` prints one JSON object with `visibility`, `owner`, `blacksmithInstalled` (`true`, `false` or `"unknown"`) and `mismatches` (`file`, `line`, `runner`, `expected`). A runner name it can't resolve from a matrix or variable is listed as `unresolved`.
+
+### Settled during wave 1
+
+- **`group` entries:** `{task, pr, lines}`. `pr` is a number or `null`, and `lines` is read only when `pr` is `null`.
+- **`unrelated` entries:** `{pr, url}`. The review at `url` must have the line `Unrelated: #<pr> — <reason>`, and the gate records that reason.
+- **`orch-gate size` prints** `{outcome: "sized", size, reviewsNeeded}`, with `size` as in the record. `band` is `0-250`, `251-500`, `501-1000` or `1001+`, taken from `total`, not from `counted`.
+- **Two reviews are a condition above 500 lines**, by `total` and whatever the risk. Human approval doesn't lift it. It can lift the vendor rule, so when only one vendor is available the second review may be another session from the same vendor.
+- **`settings-unconfirmed` clears** once a later commit makes the settings no looser than before the unconfirmed change. They can then be loosened again with a `Human:` line. "Since the v14 upgrade" starts at the first base commit whose `kitVersion` is v14 or later, that commit included. Without one, the decision is `human`. So T6's setup and upgrade commits need a `Human:` line whenever they loosen a setting.
+- **Reason codes** are listed in the header of `scripts/orch-gate`.
+- **`orch-runners` with an unknown install state** proposes no move *to* Blacksmith, because those jobs could wait forever. A public repo on Blacksmith still gets `expected: "github-hosted"`, which needs no app.
+- **`lead-guard` covers plain cases only:** a push of the main branch that has an unconfirmed loosening, and a command that commits and pushes while `.ph-orch.json` has changes. It doesn't try to understand every form of a shell command. When it can't tell, it lets the push through, because blocking normal work costs more than a miss: the gate reads the base branch's history and sends every merge to the human until the change is confirmed or undone.
+- **Merge events are separate comments.** GitHub can't refuse a stale edit, so a slow `check` could overwrite a failed verify. The record stays one comment that `check` and `final` may replace, and it never holds `authorised` or `result`. Those become events: new comments that start with `<!-- ph-orch:gate-event v1 -->` and hold one JSON object, `{v, repo, pr, sha, event, at, …}`. `event` is `authorised` (with `by`) or `verify` (with `mergeCommit`, `commit` and `outcome`). **No one ever edits or deletes an event.** Stops are read from events only. Where this plan says `authorised` or `result.verify`, read these events.
+- **Settings history:** each unconfirmed loosening stands on its own until a later commit undoes it. A commit that undoes one can itself be a new unconfirmed loosening. The guard and the gate follow the same rule in separate walks, because they fail in opposite directions: what can't be compared passes the guard and is refused by the gate.
+- **Approvals:** a dismissed review, or one GitHub shows as `CHANGES_REQUESTED`, never counts as an approval. Its findings still count. Only a reviewer who is independent of the implementer can close a finding.
+- **A stop is any unresolved failure, not only the latest merge.** The repo is stopped while any merged PR that has a `policy` authorisation also has a failed, interrupted or missing verify, and isn't in `AUTO_MERGE_RESUMED`. This replaces "the latest one" under Stops. If a PR has both a `policy` and a `human` authorisation, it counts as autonomous here, which can only add a stop.
+- **Lint-only CI** goes to the human, unless `REQUIRED_CHECKS` is `[]` and `VERIFY_CMD` is confirmed. The human has then said that the tests are in `VERIFY_CMD`, which `orch-merge` runs on every merge, so a lint job beside it changes nothing.
+- **From the release review:** an `Unrelated:` line counts only in an approving review of the current head. `orch-merge` runs `VERIFY_CMD` and every `--verify` on the candidate and again on main, before it writes the one verify event. A review that asks for changes but opens no readable finding needs a `Recovers:` review.
+- **`MAX_STAGE`** in `scripts/orch-gate` caps every repo's stage. Setting it to `shadow` in a kit PR sends every merge to the human. It is how v14 is turned off, because a plain revert would leave upgraded projects on scripts without the gate.
+- **The lead's thread id** for `buddy-verify` comes from `T3CODE_THREAD_ID`. Without it, a marker approval doesn't count.
 
 ## Verification risks
 
@@ -255,4 +274,4 @@ Two v13 leftovers don't belong in this release. They go in their own small PR to
 - `share-gbrain.sh`, `README.md` and `tests/template-test.sh` still name the old GBrain address on make-1.
 - `codex plugin list` can hang for minutes on make-1 during `install.sh`. Give each `codex` and `claude` plugin call a 30-second limit, and carry on with a warning.
 
-It merges before T6 starts, because both touch `install.sh` and `README.md`, and `kit-v14-int` then takes in `main`.
+T6 also touches `install.sh` and `README.md`, so the reviewed PR (#38) was merged into `kit-v14-int` before T6 started. It can still go to `main` first, on its own.

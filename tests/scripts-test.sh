@@ -6,7 +6,7 @@
 set -u
 KIT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-PARTS="ledger ledger-fail archive cleanup clean clean-keep refs outcomes verify races report fault-set fault-archive fault-gate fault-base fault-cleanup-1 fault-cleanup-2 fault-cleanup-3 fault-clean fault-clean-branch"; PART="${1:-}"; export FAULT_STEP="${FAULT_STEP:-4}"
+PARTS="ledger ledger-fail archive cleanup clean clean-keep refs outcomes gate verify races report fault-set fault-archive fault-gate fault-base fault-cleanup-1 fault-cleanup-2 fault-cleanup-3 fault-clean fault-clean-branch"; PART="${1:-}"; export FAULT_STEP="${FAULT_STEP:-4}"
 [ "$PART" != full ] || { FAULT_STEP=1; PART=""; }
 if [ -z "$PART" ]; then
   n=0; for p in $PARTS; do [ $((n += 1)) -le 8 ] || wait -n; bash "$0" "$p" > "$T/$p.log" 2>&1 & done; wait
@@ -25,6 +25,19 @@ export HOME="$T/home" GIT_CONFIG_NOSYSTEM=1 TMPDIR="$T/tmp" FAKE="$T/fake"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 mkdir -p "$HOME" "$TMPDIR" "$FAKE" "$T/bin"
 export PATH="$T/bin:$PATH"
+# The scripts run from a copy with a stand-in for orch-gate, which has its own tests (gate-test.sh). It says yes, or what
+# $FAKE/gate-says has ("<exit code> <json>"), and logs its calls.
+mkdir "$T/kit"; cp -r "$KIT/scripts" "$KIT/hooks" "$T/kit/"; KIT="$T/kit"
+cat > "$KIT/scripts/orch-gate" <<'EOG'
+#!/bin/bash
+echo "$*" >> "$FAKE/gate"
+if [ "$1" = final ] && [ -s "$FAKE/gate-says" ]; then read -r rc said < "$FAKE/gate-says"; printf '%s\n' "${said//SHA/$4}"; exit "$rc"; fi
+case "$1" in
+  final) printf '{"outcome":"allowed","by":"policy","sha":"%s","authorised":{"by":"policy","sha":"%s","at":"now"}}\n' "$4" "$4" ;;
+  result) [ ! -e "$FAKE/gate-silent" ] || { echo '{"outcome":"error","error":"no record"}'; exit 1; }; echo '{"outcome":"recorded"}' ;;
+  *) exit 1 ;;
+esac
+EOG
 TODAY="$(date +%F)"; ago() { date -d "$1 days ago" +%F; }
 
 # run <script> <args…> → O (stdout), RC
@@ -287,6 +300,66 @@ run orch-ledger set 0001 --waiting "human: y"
 check "buddy: failure is reported, update succeeds" "$RC $O" is 0 '.notify == "failed" and (.warning | test("no network"))'
 check "buddy: failure still pushes one commit" "$(commits)" [ "$(commits)" = $((n + 1)) ]
 
+# A wait for a merge decision is left to Mybuddy, if it supports that and the gate has a record for the PR's head.
+cat > "$B/buddy" <<'EOG'
+#!/bin/sh
+case "$1" in
+  supports) echo "$*" >> "$FAKE/supports"; [ ! -e "$FAKE/slow-buddy" ] || exec sleep 60; [ "$2" = merge-records ] && [ ! -e "$FAKE/old-buddy" ] ;;
+  *) echo "$*" >> "$FAKE/buddy" ;;
+esac
+EOG
+mkdir -p "$T/recbin"; cat > "$T/recbin/gh" <<'EOG'
+#!/bin/sh
+echo "$*" >> "$FAKE/lookups"; [ ! -e "$FAKE/slow-gh" ] || exec sleep 60
+[ "$1 $2 $3" = "pr view 7" ] && cat "$FAKE/pr7"
+EOG
+chmod +x "$T/recbin/gh"; H="$(printf 'a%.0s' {1..40})"; U=https://github.com/o/r/pull/7; export PH_ORCH_LOOKUP_WAIT=2
+pr7() { # [jq filter on the record] [jq filter on the PR]
+  jq -n --arg h "$H" --arg u "$U" '{v:1, repo:"o/r", pr:7, sha:$h, decision:"human", input:{}} | '"${1:-.}"' | tojson as $r |
+    {number:7, url:$u, state:"OPEN", headRefOid:$h, comments:[{viewerDidAuthor:true, body:"hello"},
+      {viewerDidAuthor:true, body:"<!-- ph-orch:gate v1 -->\n**Merge gate**\n\n```json\n\($r)\n```"}]} | '"${2:-.}" > "$FAKE/pr7"
+}
+waits() { # <name> <mybuddy|sent> [waiting] [more arguments]: who tells the human, and the update lands either way
+  local name="$1" who="$2" w="${3:-human: approve merge of $U}" n s; shift 3 2>/dev/null || shift $#
+  rm -f "$FAKE/buddy" "$FAKE/lookups" "$FAKE/supports"; n="$(commits)"; s=$SECONDS
+  PATH="$T/recbin:$PATH" run orch-ledger set 0003 --waiting "$w" "$@"
+  if is 0 ".notify == \"$who\" and .warning == null" && [ "$(commits)" = $((n + 1)) ] && [ $((SECONDS - s)) -lt 20 ] &&
+    [ "$(cat "$FAKE/buddy" 2>/dev/null | wc -l)" = "$([ "$who" = sent ] && echo 1 || echo 0)" ]; then ok "alerts: $name"; else bad "alerts: $name" "rc=$RC $O"; fi
+}
+never_looked() { [ ! -e "$FAKE/lookups" ] && [ ! -e "$FAKE/supports" ]; }
+ledger_repo
+pr7; waits "a merge with a record is left to Mybuddy" mybuddy
+check "alerts: after one support check and one look at the PR" "$(cat "$FAKE/supports" "$FAKE/lookups")" [ "$(cat "$FAKE/supports" "$FAKE/lookups" | wc -l)" = 2 ]
+waits "also when the PR is set in the same call, as a link" mybuddy "" --pr "$U"
+pr7 '.decision = "stopped"'; waits "and when the repo is stopped" mybuddy
+pr7; for w in "pick a plan" "labelled do-not-merge" "main fails verify after $U" "don't approve merge of $U" \
+  "approve merge policy for the next release" "approve merge" "approve merge of #7" "Approve merge of $U" "approve the merge of $U" "approve merge of $U, protected path" \
+  "approve merge of $U and https://github.com/o/other/pull/7" "approve merge of ${U}0" "approve merge of https://github.com/o/r/pull/8"; do
+  waits "another wait is sent: $w" sent "human: $w"; check "alerts: without a lookup" "$(ls "$FAKE")" never_looked
+done
+for c in "$U https://github.com/o/other/pull/7" "$U, #9" "#7, #9" https://github.com/o/other/pull/7 "#8" "o/other#7" -; do
+  waits "a row whose PR cell is $c" sent "" --pr "$c"; check "alerts: without a lookup" "$(ls "$FAKE")" never_looked
+done
+waits "the same number in another repo" sent "human: approve merge of https://github.com/o/other/pull/7" --pr "#7"
+touch "$FAKE/old-buddy"; waits "a Mybuddy without support" sent; check "alerts: and GitHub isn't asked" "" [ ! -e "$FAKE/lookups" ]; rm "$FAKE/old-buddy"
+touch "$FAKE/slow-buddy"; waits "a Mybuddy that hangs" sent; rm "$FAKE/slow-buddy"
+touch "$FAKE/slow-gh"; waits "a GitHub that hangs" sent; rm "$FAKE/slow-gh"
+rm "$FAKE/pr7"; waits "a PR that can't be read" sent
+: > "$FAKE/pr7"; waits "an empty answer" sent
+echo '<html>' > "$FAKE/pr7"; waits "an answer that isn't JSON" sent
+pr7 . '.comments = .comments[:1]'; waits "no record" sent
+pr7 . '.headRefOid = "b" * 40'; waits "a record for an older head" sent
+for h in 'del(.headRefOid)' '.headRefOid = null' '.headRefOid = "aaaaaaa"'; do
+  pr7 'del(.sha)' "$h"; waits "no recorded head, and GitHub's is $h" sent; pr7 '.sha = "aaaaaaa"' "$h"; waits "a short recorded head, and GitHub's is $h" sent
+done
+pr7 . '.state = "MERGED"'; waits "a PR that is already merged" sent
+pr7 . '.comments[1].viewerDidAuthor = false'; waits "a record by someone else" sent
+pr7 . '.comments += .comments[1:]'; waits "two records" sent
+pr7 . '.comments[1].body = "<!-- ph-orch:gate v1 -->\nbroken"'; waits "a record that can't be parsed" sent
+pr7 . '.comments[1].body |= sub("gate v1"; "gate-event v1")'; waits "an event isn't a record" sent
+for f in '.v = 2' '.pr = 8' '.repo = "o/other"' '.repo = "r"' 'del(.repo)' 'del(.sha)' 'del(.input)' '.input = "x"' 'del(.decision)' '.decision = "allowed"' '.decision = "not-ready"'; do pr7 "$f"; waits "a record with $f" sent; done
+unset PH_ORCH_LOOKUP_WAIT
+
 fi
 
 if part ledger-fail; then
@@ -457,6 +530,7 @@ outcome() { # <name> <exit> <outcome> <jq test on evidence>: also no merge, no s
   else bad "$1" "rc=$RC $O $(cat "$T/stderr")"; fi
 }
 on_remote() { [ -n "$(git ls-remote origin "refs/heads/$1")" ]; }
+gate_calls() { [ "$(cat "$FAKE/gate" 2>/dev/null)" = "$(printf '%s\n' "$@")" ]; }
 merge() { run orch-merge 1 --sha "$SHA" "$@"; }
 
 if part cleanup; then
@@ -641,7 +715,9 @@ merge_repo; policy '.VERIFY_CMD="[ \"$(git rev-list --count HEAD)\" = 2 ]"'; mer
 check "outcome: main-verify-failed" "$RC $O" is 1 '.outcome == "main-verify-failed" and .evidence.step == "verify" and .evidence.mergeCommit and .removed == []'
 check "outcome: main-verify-failed merged but kept the worktree" "" [ "$(merged_calls) $(ls -d "$T/w1")" = "1 $T/w1" ]
 check "outcome: main-verify-failed leaves no scratch" "" no_scratch
+check "outcome: main-verify-failed is on the gate record" "$(cat "$FAKE/gate")" gate_calls "final 1 --sha $SHA" "result 1 --verify failed"
 policy '.VERIFY_CMD="true"'; merge; check "merge: rerun after main is fixed cleans up" "$RC $O" is 0 ".removed == [\"$T/w1\"]"
+check "gate: a rerun reports the interruption before its own result" "$(cat "$FAKE/gate")" gate_calls "final 1 --sha $SHA" "result 1 --verify failed" "result 1 --verify interrupted" "result 1 --verify passed"
 
 # --- CI policy: REQUIRED_CHECKS on the base
 merge_repo; policy '.REQUIRED_CHECKS=[]'; : > "$FAKE/checks"; merge
@@ -658,10 +734,47 @@ outcome "policy: neither the PR nor the checkout can waive CI" 2 checks-missing 
 
 fi
 
+if part gate; then
+gate_says() { merge_repo; echo "$1" > "$FAKE/gate-says"; merge; }
+merge_repo; merge
+check "gate: asked once, and told the result" "$O $(cat "$FAKE/gate")" gate_calls "final 1 --sha $SHA" "result 1 --verify passed"
+check "gate: its answer is in the evidence" "$O" is 0 '.evidence.gate == {decision:"allowed",by:"policy"}'
+gate_says '2 {"outcome":"human","reasons":[{"code":"risk-high"}]}'; outcome "gate: human" 2 gate-human '.gate == {decision:"human",reasons:[{code:"risk-high"}]}'
+check "gate: asked after verify, and no result without a merge" "$(verifies) $(cat "$FAKE/gate")" [ "$(verifies) $(wc -l < "$FAKE/gate")" = "1 1" ]
+for d in not-ready stopped; do gate_says "2 {\"outcome\":\"$d\",\"reasons\":[]}"; outcome "gate: $d" 2 gate-refused ".gate.decision == \"$d\""; done
+OTHER=0123456789012345678901234567890123456789
+while IFS='|' read -r name says; do gate_says "$says"; outcome "gate: $name" 1 error 'true'; done <<EOC
+it fails|1 {"outcome":"error","error":"x"}
+no answer|0
+not JSON|0 yes
+two answers|0 {"outcome":"allowed","sha":"SHA","authorised":{"sha":"SHA"}}{"outcome":"allowed","sha":"SHA","authorised":{"sha":"SHA"}}
+allowed, but exit 1|1 {"outcome":"allowed","sha":"SHA","authorised":{"sha":"SHA"}}
+human with exit 0|0 {"outcome":"human","sha":"SHA","authorised":{"sha":"SHA"}}
+another SHA|0 {"outcome":"allowed","sha":"$OTHER","authorised":{"sha":"SHA"}}
+authorised for another SHA|0 {"outcome":"allowed","sha":"SHA","authorised":{"sha":"$OTHER"}}
+not authorised|0 {"outcome":"allowed","sha":"SHA"}
+EOC
+merge_repo; mv "$KIT/scripts/orch-gate" "$T/gate"; merge; mv "$T/gate" "$KIT/scripts/orch-gate"; outcome "gate: missing" 1 error 'true'
+merge_repo; hook on-view "[ \$(grep -c '^pr view' '$FAKE/calls') -lt 3 ] || echo '2 {\"outcome\":\"stopped\"}' > '$FAKE/gate-says'"; merge
+outcome "gate: its answer counts at the end, not at the start" 2 gate-refused '.gate.decision == "stopped"'
+merge_repo; touch "$FAKE/gate-silent"; merge
+check "gate: merged, but the result can't be recorded" "$RC $O" is 1 '.outcome == "error" and .merged == true and .removed == [] and (.error | test("no record"))'
+rm "$FAKE/gate-silent"; merge; check "gate: the rerun records it and cleans up" "$RC $O" is 0 '.outcome == "merged" and (.removed | length > 0)'
+merge_repo; policy '.VERIFY_CMD="[ \"$(git rev-list --count HEAD)\" = 2 ]"'; touch "$FAKE/gate-silent"; merge
+check "gate: a failed main is reported even if it can't be recorded" "$RC $O" is 1 '.outcome == "main-verify-failed" and (.evidence.gateRecord | test("no record"))'
+# an integration branch isn't main: the gate has no say
+merge_repo; git push -q origin main:orch/0001-int; echo orch/0001-int > "$FAKE/base"; merge --base orch/0001-int --verify true
+check "gate: not asked for a merge into an integration branch" "$RC $O" is 0 '.outcome == "merged" and .policy != "main"'
+check "gate: and told nothing about it" "" [ ! -e "$FAKE/gate" ]
+fi
+
 if part verify; then
 merge_repo; main_moves b two; merge --verify "echo task >> '$FAKE/task'; grep -q two b && grep -q feature a"
 check "verify: --verify runs on the merged candidate" "$RC $O" is 0 ".evidence.verified[0].commands | length == 2"
-check "verify: once, before the merge" "" [ "$(wc -l < "$FAKE/task") $(verifies)" = "1 2" ]
+check "verify: and again on main, like VERIFY_CMD" "$O" [ "$(wc -l < "$FAKE/task") $(verifies) $(jq '.evidence.verified[1].commands | length' <<< "$O")" = "2 2 2" ]
+merge_repo; merge --verify true --verify "git rev-parse -q --verify MERGE_HEAD"   # true before the merge, false after
+check "verify: a --verify that fails only on main is main-verify-failed" "$RC $O" is 1 '.outcome == "main-verify-failed" and .merged == true and .evidence.command == "git rev-parse -q --verify MERGE_HEAD" and .removed == []'
+check "verify: and the gate never hears that main passed" "$(cat "$FAKE/gate")" gate_calls "final 1 --sha $SHA" "result 1 --verify failed"
 merge_repo; merge --verify true --verify "echo nope; exit 3"; outcome "verify: a failing --verify stops the merge" 2 verify-failed '.command == "echo nope; exit 3" and .output == "nope\n"'
 merge_repo; git clone -q "$T/origin.git" "$T/w9"; (cd "$T/w9" && jq '.VERIFY_CMD="exit 1"' .ph-orch.json > .p && mv .p .ph-orch.json && git commit -qam strict && git push -q); merge
 outcome "verify: uses VERIFY_CMD from the fetched base" 2 verify-failed '.command == "exit 1"'
@@ -677,7 +790,7 @@ merge_repo; git clone -q "$T/origin.git" "$T/w9"
 policy --arg v "echo v >> '$FAKE/verified'; [ -e '$FAKE/once' ] || { touch '$FAKE/once'; cd '$T/w9' && git pull -q && echo three > b && git commit -qam three && git push -q; }" '.VERIFY_CMD=$v'
 merge --verify "echo t >> '$FAKE/task'"
 check "verify: a base that moves is verified again" "$RC $O" is 0 ".evidence.verified[1].commit == \"$(git -C "$T/w9" rev-parse HEAD)\""
-check "verify: both commands on both attempts, then main" "" [ "$(verifies) $(wc -l < "$FAKE/task")" = "3 2" ]
+check "verify: both commands on both attempts, then main" "" [ "$(verifies) $(wc -l < "$FAKE/task")" = "3 3" ]
 
 fi
 
