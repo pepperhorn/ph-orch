@@ -146,6 +146,16 @@ A commit that loosens a gate setting has a `Human: "<quote>"` line in its messag
 - **Mybuddy support check:** `buddy supports merge-records` exits `0` once Mybuddy sends merge alerts from gate records. Older versions exit with an error, which means no.
 - **Runner check:** `orch-runners` prints one JSON object with `visibility`, `owner`, `blacksmithInstalled` (`true`, `false` or `"unknown"`) and `mismatches` (`file`, `line`, `runner`, `expected`). A runner name it can't resolve from a matrix or variable is listed as `unresolved`.
 
+### Settled during wave 1
+
+- **`group` entries:** `{task, pr, lines}`. `pr` is a number or `null`, and `lines` is read only when `pr` is `null`.
+- **`unrelated` entries:** `{pr, reason, url}`. The review at `url` must have the line `Unrelated: #<pr> — <reason>`.
+- **`orch-gate size` prints** `{outcome: "sized", size, reviewsNeeded}`, with `size` as in the record. `band` is `0-250`, `251-500`, `501-1000` or `1001+`, taken from `total`, not from `counted`.
+- **Two reviews are a condition above 500 lines**, by `total` and whatever the risk. Human approval doesn't lift it. It can lift the vendor rule, so when only one vendor is available the second review may be another session from the same vendor.
+- **`settings-unconfirmed` clears** once a later commit makes the settings no looser than before the unconfirmed change. They can then be loosened again with a `Human:` line. "Since the v14 upgrade" starts at the first base commit whose `kitVersion` is v14 or later, that commit included. Without one, the decision is `human`. So T6's setup and upgrade commits need a `Human:` line whenever they loosen a setting.
+- **Reason codes** are listed in the header of `scripts/orch-gate`.
+- **The lead's thread id** for `buddy-verify` comes from `T3CODE_THREAD_ID`. Without it, a marker approval doesn't count.
+
 ## Verification risks
 
 - **The gate allows something it shouldn't.** This is the must-not-break check. `tests/gate-test.sh` runs every refusal in the spec's acceptance list against a fake `gh`. T1 must also break the gate on purpose in at least six places (size count, stale SHA, open blocker, a second review left out, a failed verify followed by a pass, protected rename) and show the suite fails each time.
