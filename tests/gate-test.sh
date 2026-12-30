@@ -401,6 +401,7 @@ if part limits-stages; then
   approved; echo '[{"name":"lint","bucket":"pass","link":"l","workflow":"CI"}]' > "$FAKE/checks"; only "limits: only a lint check" human tests-lint-only
   for n in "frontend / lint" "ci / ESLint (18)" "web-lint" "Type check" "a / b / prettier"; do jq -n --arg n "$n" '[{name:$n, bucket:"pass", link:"l", workflow:"CI"}]' > "$FAKE/checks"; only "limits: only $n" human tests-lint-only; done
   settings '.VERIFY_CONFIRMED = "true"'; only "limits: whatever VERIFY_CMD is confirmed" human tests-lint-only
+  settings '.REQUIRED_CHECKS = []'; yes "limits: unless the human also said that no check is required"
   for n in "lint / unit" "lint and test" "latest / build"; do jq -n --arg n "$n" '[{name:$n, bucket:"pass", link:"l", workflow:"CI"}]' > "$FAKE/checks"; yes "limits: $n is more than lint"; done
   approved; onmain 'git rm -rq .github'; : > "$FAKE/checks"; no "limits: a repo without CI" human no-ci
   approved; settings '.REQUIRED_CHECKS = []'; : > "$FAKE/checks"; only "limits: no CI required, but the verify command isn't confirmed" human verify-unconfirmed
@@ -561,20 +562,27 @@ case "$PART" in stops*)
   } ;;
 esac
 if part stops; then
-  approved; auto 20 "passed"; yes "stops: the last autonomous merge passed"
+  approved; auto 20 "passed"; yes "stops: an autonomous merge that passed"
   approved; auto 20 "failed"; only "stops: it failed" stopped main-verify-failed
   approved; auto 20 "failed passed"; only "stops: a later pass doesn't clear it" stopped main-verify-failed
   approved; auto 20 "interrupted passed"; only "stops: nor an interrupted one" stopped main-verify-failed
   approved; auto 20 ""; only "stops: it has no result" stopped main-verify-missing
   settings '.AUTO_MERGE_RESUMED = [20]'; yes "stops: the human cleared it"
   auto 21 "" 0; only "stops: that one only" stopped main-verify-missing
-  approved; auto 20 "failed" 3; auto 21 "passed" 1; yes "stops: the last one decides"
+  approved; auto 20 "failed" 3; auto 21 "passed" 1; only "stops: a later merge that passed doesn't clear it" stopped main-verify-failed
+  settings '.AUTO_MERGE_RESUMED = [21]'; only "stops: nor does clearing that merge" stopped main-verify-failed
+  settings '.AUTO_MERGE_RESUMED = [20]'; yes "stops: clearing the one that failed does"
+  approved; auto 20 "failed" 3; auto 21 "" 2; settings '.AUTO_MERGE_RESUMED = [21]'; only "stops: each one needs its own, the first" stopped main-verify-failed
+  settings '.AUTO_MERGE_RESUMED = [20]'; only "stops: each one needs its own, the second" stopped main-verify-missing
+  settings '.AUTO_MERGE_RESUMED = [20,21]'; yes "stops: until both are cleared"
   approved; auto 20 "failed"; onmain 'echo later > src/later.js'; only "stops: later commits on main don't matter" stopped main-verify-failed
   approved; other 20 orch/0020-z 'echo z > src/z.js'; put_event 20 '{event:"authorised", by:"human"}'; yes "stops: a merge by the human isn't autonomous"
   approved; auto 20 "passed"; put_event 20 '{event:"verify", outcome:"maybe"}'; only "stops: an event that can't be read" stopped main-verify-failed
   approved; auto 20 "passed"; put_event 20 '{event:"verify", outcome:"passed", pr:21}'; only "stops: or is for another PR" stopped main-verify-failed
   approved; auto 20 ""; put_event 20 '{event:"verify", outcome:"passed", repo:"o/other"}'; only "stops: or for another repo" stopped main-verify-failed
-  approved; other 20 orch/0020-z 'echo z > src/z.js'; put_event 20 "{event:\"authorised\", by:\"policy\", sha:\"$SHA0\"}"; yes "stops: an authorisation of another head wasn't for this merge"
+  approved; other 20 orch/0020-z 'echo z > src/z.js'; put_event 20 "{event:\"authorised\", by:\"policy\", sha:\"$SHA0\"}"; only "stops: an authorisation of an earlier head counts too" stopped main-verify-missing
+  put_event 20 '{event:"authorised", by:"human"}'; only "stops: also with the human's beside it" stopped main-verify-missing
+  put_event 20 '{event:"verify", outcome:"passed"}'; yes "stops: and nothing is open once it passed"
   approved; auto 20 "failed"; edit_pr 20 '.comments = [range(130) | {databaseId:., viewerDidAuthor:false, body:"chat"}] + .comments'; only "stops: a record behind 130 comments" stopped main-verify-failed
   approved; auto 20 "failed"; edit_pr 20 '.comments[].viewerDidAuthor = false'; yes "stops: someone else's comments are no events"
   approved; auto 20 ""; edit_pr 20 '.comments += [.comments[0] | .databaseId = 9 | .viewerDidAuthor = false | .body |= sub("\"authorised\""; "\"verify\"") | .body |= sub("\"by\""; "\"outcome\":\"passed\",\"by\"")]'; only "stops: nor can they pass a verify" stopped main-verify-missing
@@ -716,6 +724,13 @@ if part recover; then
   approved; check; echo merge > "$FAKE/break"; merge; want "recover: authorised, but GitHub didn't merge" 1 '.outcome == "error" and .merged == false'
   happened "recover: the authorisation stays, unused" 'map(.event) == ["authorised"]'
   rm "$FAKE/break"; merge; want "recover: and the next run merges" 0 '.outcome == "merged"'
+  # authorised by policy, then merged by the human after another merge had failed
+  approved; check; echo merge > "$FAKE/break"; merge; rm "$FAKE/break"; other 20 orch/0020-z 'echo z > src/z.js'; put_event 20 '{event:"authorised", by:"policy"}'; put_event 20 '{event:"verify", outcome:"failed"}'
+  only "recover: authorised, but another merge failed since" stopped main-verify-failed
+  input --arg s "$SHA" '.humanApproval = {source:"thread", quote:"merge it", pr:1, sha:$s}'; check; merge; want "recover: the human lets it merge" 0 '.outcome == "merged"'
+  happened "recover: with both authorisations" 'map(.by // .outcome) == ["policy","human","passed"]'
+  input 'del(.humanApproval)'; next; want "recover: which doesn't clear the other merge's stop" 2 '.outcome == "stopped" and [.reasons[].code] == ["main-verify-failed"] and (.reasons[0].detail | test("#20"))'
+  settings '.AUTO_MERGE_RESUMED = [20]'; check; want "recover: clearing that merge does" 0 '.outcome == "allowed" and .by == "policy"'
   approved; check; echo write > "$FAKE/break"; merge; if is 1 '.outcome == "error" and .merged == false' && [ "$(merges)" = 0 ]; then ok "recover: nothing merges if the authorisation can't be written"; else bad "recover: nothing merges if the authorisation can't be written" "$RC $O"; fi
   approved; check; printf '#!/bin/bash\ntail -n 1 "$FAKE/calls" | grep -q POST && echo write > "$FAKE/break"\n' > "$FAKE/on-write"; chmod +x "$FAKE/on-write"; merge
   if is 1 '.outcome == "error" and .merged == false' && [ "$(merges)" = 0 ] && [ "$(events)" = "[]" ]; then ok "recover: nor if only its event can't be"; else bad "recover: nor if only its event can't be" "$RC $O"; fi

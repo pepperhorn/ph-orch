@@ -527,13 +527,14 @@ decide() {
       (if $band != "" and $band != ($size.band // "unknown") then reason("band-changed"; "the size was \($band) and is now \($size.band // "unknown"), which needs \($reviewsNeeded) review(s). Run orch-gate check again") else empty end)
     ] as $conditions |
 
-    # Stops, from the events on merged PRs. One that cannot be read may have been anything, so it is a stop too.
+    # Stops, from the events on merged PRs. A policy authorisation at any head counts, and an event that cannot be read
+    # may have been anything, so both can only add a stop.
     [$scan[0][] | select(.merged != null)] as $merged | ($s.AUTO_MERGE_RESUMED // []) as $resumed |
-    [$merged[] | select(.head as $h | any(.events[]; .event == "unreadable" or (.event == "authorised" and .by == "policy" and .sha == $h)))] | sort_by(.merged) as $auto |
+    [$merged[] | select(any(.events[]; .event == "unreadable" or .by == "policy"))] as $auto |
     [$merged[] | . as $r | .reverts[] | . as $n | select(any($auto[]; .number == $n)) | {pr:$n, at:$r.merged}] | group_by(.pr) | map(min_by(.at)) | sort_by(.at) as $reverted |
-    [ ($auto | last // empty | select(.number as $n | $resumed | index($n) | not) | [.events[] | select(.event != "authorised") | .outcome // "unreadable"] as $v |
-        if $v - ["passed"] != [] then reason("main-verify-failed"; "after #\(.number), the last autonomous merge, the verify on the main branch \($v | unique - ["passed"] | join(" and "))")
-        elif $v == [] then reason("main-verify-missing"; "#\(.number), the last autonomous merge, has no verify result for the main branch") else empty end),
+    [ ($auto[] | select(.number as $n | $resumed | index($n) | not) | [.events[] | select(.event != "authorised") | .outcome // "unreadable"] as $v |
+        if $v - ["passed"] != [] then reason("main-verify-failed"; "after the autonomous merge of #\(.number), the verify on the main branch \($v | unique - ["passed"] | join(" and "))")
+        elif $v == [] then reason("main-verify-missing"; "the autonomous merge of #\(.number) has no verify result for the main branch") else empty end),
       ([range(2; $reverted | length) as $i | select($reverted[$i].at - $reverted[$i - 2].at <= 30 * 86400) | select([$reverted[$i:][].pr] - $resumed == [$reverted[$i:][].pr])] | last // empty
         | reason("reverts"; "three autonomous merges were reverted within 30 days, the latest #\($reverted | last | .pr)"))
     ] as $stops |
