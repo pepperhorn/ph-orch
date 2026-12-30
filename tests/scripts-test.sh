@@ -330,13 +330,17 @@ never_looked() { [ ! -e "$FAKE/lookups" ] && [ ! -e "$FAKE/supports" ]; }
 ledger_repo
 pr7; waits "a merge with a record is left to Mybuddy" mybuddy
 check "alerts: after one support check and one look at the PR" "$(cat "$FAKE/supports" "$FAKE/lookups")" [ "$(cat "$FAKE/supports" "$FAKE/lookups" | wc -l)" = 2 ]
-waits "also when the PR is set in the same call, as a link" mybuddy "human: Approve the merge, protected path" --pr "$U"
+waits "also when the PR is set in the same call, as a link" mybuddy "" --pr "$U"
 pr7 '.decision = "stopped"'; waits "and when the repo is stopped" mybuddy
-pr7; for w in "pick a plan" "labelled do-not-merge" "approve merge-queue setup" "main fails verify after $U" "don't approve merge of $U"; do
+pr7; for w in "pick a plan" "labelled do-not-merge" "main fails verify after $U" "don't approve merge of $U" \
+  "approve merge policy for the next release" "approve merge" "approve merge of #7" "Approve merge of $U" "approve the merge of $U" "approve merge of $U, protected path" \
+  "approve merge of $U and https://github.com/o/other/pull/7" "approve merge of ${U}0" "approve merge of https://github.com/o/r/pull/8"; do
   waits "another wait is sent: $w" sent "human: $w"; check "alerts: without a lookup" "$(ls "$FAKE")" never_looked
 done
-waits "a reason that names another PR" sent "human: approve merge of https://github.com/o/r/pull/8"
-waits "the same number in another repo" sent "human: approve merge of https://github.com/o/other/pull/7"
+for c in "$U https://github.com/o/other/pull/7" "$U, #9" "#7, #9" https://github.com/o/other/pull/7 "#8" "o/other#7" -; do
+  waits "a row whose PR cell is $c" sent "" --pr "$c"; check "alerts: without a lookup" "$(ls "$FAKE")" never_looked
+done
+waits "the same number in another repo" sent "human: approve merge of https://github.com/o/other/pull/7" --pr "#7"
 touch "$FAKE/old-buddy"; waits "a Mybuddy without support" sent; check "alerts: and GitHub isn't asked" "" [ ! -e "$FAKE/lookups" ]; rm "$FAKE/old-buddy"
 touch "$FAKE/slow-buddy"; waits "a Mybuddy that hangs" sent; rm "$FAKE/slow-buddy"
 touch "$FAKE/slow-gh"; waits "a GitHub that hangs" sent; rm "$FAKE/slow-gh"
@@ -345,14 +349,15 @@ rm "$FAKE/pr7"; waits "a PR that can't be read" sent
 echo '<html>' > "$FAKE/pr7"; waits "an answer that isn't JSON" sent
 pr7 . '.comments = .comments[:1]'; waits "no record" sent
 pr7 . '.headRefOid = "b" * 40'; waits "a record for an older head" sent
+for h in 'del(.headRefOid)' '.headRefOid = null' '.headRefOid = "aaaaaaa"'; do
+  pr7 'del(.sha)' "$h"; waits "no recorded head, and GitHub's is $h" sent; pr7 '.sha = "aaaaaaa"' "$h"; waits "a short recorded head, and GitHub's is $h" sent
+done
 pr7 . '.state = "MERGED"'; waits "a PR that is already merged" sent
 pr7 . '.comments[1].viewerDidAuthor = false'; waits "a record by someone else" sent
 pr7 . '.comments += .comments[1:]'; waits "two records" sent
 pr7 . '.comments[1].body = "<!-- ph-orch:gate v1 -->\nbroken"'; waits "a record that can't be parsed" sent
 pr7 . '.comments[1].body |= sub("gate v1"; "gate-event v1")'; waits "an event isn't a record" sent
-for f in '.v = 2' '.pr = 8' '.repo = "o/other"' 'del(.repo)' '.decision = "allowed"' '.decision = "not-ready"'; do pr7 "$f"; waits "a record with $f" sent; done
-pr7; waits "a row without a PR" sent "human: approve merge" --pr -
-waits "a row with two PRs" sent "human: approve merge" --pr "#7, #9"
+for f in '.v = 2' '.pr = 8' '.repo = "o/other"' '.repo = "r"' 'del(.repo)' 'del(.sha)' 'del(.input)' '.input = "x"' 'del(.decision)' '.decision = "allowed"' '.decision = "not-ready"'; do pr7 "$f"; waits "a record with $f" sent; done
 unset PH_ORCH_LOOKUP_WAIT
 
 fi
