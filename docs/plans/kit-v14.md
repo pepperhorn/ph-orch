@@ -154,6 +154,8 @@ A commit that loosens a gate setting has a `Human: "<quote>"` line in its messag
 - **Two reviews are a condition above 500 lines**, by `total` and whatever the risk. Human approval doesn't lift it. It can lift the vendor rule, so when only one vendor is available the second review may be another session from the same vendor.
 - **`settings-unconfirmed` clears** once a later commit makes the settings no looser than before the unconfirmed change. They can then be loosened again with a `Human:` line. "Since the v14 upgrade" starts at the first base commit whose `kitVersion` is v14 or later, that commit included. Without one, the decision is `human`. So T6's setup and upgrade commits need a `Human:` line whenever they loosen a setting.
 - **Reason codes** are listed in the header of `scripts/orch-gate`.
+- **`orch-runners` with an unknown install state** proposes no move *to* Blacksmith, because those jobs could wait forever. A public repo on Blacksmith still gets `expected: "github-hosted"`, which needs no app.
+- **`lead-guard` covers plain cases only:** a push of the main branch that has an unconfirmed loosening, and a command that commits and pushes while `.ph-orch.json` has changes. It doesn't try to understand every form of a shell command. When it can't tell, it lets the push through, because blocking normal work costs more than a miss: the gate reads the base branch's history and sends every merge to the human until the change is confirmed or undone.
 - **The lead's thread id** for `buddy-verify` comes from `T3CODE_THREAD_ID`. Without it, a marker approval doesn't count.
 
 ## Verification risks
