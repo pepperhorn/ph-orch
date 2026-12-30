@@ -1,6 +1,6 @@
 # Kit v14: autonomous merges by risk, and less edge-case chasing
 
-- **Status:** draft
+- **Status:** approved by the human on 2026-12-30, through a verified Mybuddy relay (alert `ady2`)
 - **Author:** lead (Claude) · **Date:** 2026-12-30
 - **Base:** kit v13, merged in #31 on 2026-12-30. This builds on `orch-merge`, `LEAD.md` and the autonomy levels
 - **Companion:** a change to `pepperhorn/mybuddy` (section F), specced and shipped there
@@ -221,7 +221,8 @@ Private repos run CI on Blacksmith, and public repos on GitHub's own runners.
 1. The 1,000-line stop doesn't apply to an item already approved to run on its own (`item` or `e2e`).
 2. `orch-merge`'s own test of the combined result is enough. No server-enforced freshness or merge queue.
 3. Private repos use Blacksmith and public repos use GitHub's runners.
+4. `scale-to-song` goes live first, once checked for automatic deploys. Checked on 2026-12-30: no webhooks, GitHub deployments, Pages or workflows, and it isn't among the Coolify apps. Check again just before it goes live. The human still confirms its `VERIFY_CMD` (typecheck, tests and build), because it has no CI. `new-rangesevents` can't be in the `first` stage, because Coolify deploys its main branch to production. `mybuddy` can't either, because it runs from its main checkout.
 
 ## Open questions
 
-1. Which repos go live first? Suggested: `scale-to-song`, once the human confirms its `VERIFY_CMD` (typecheck, tests and build) and that nothing deploys from it. It isn't among the Coolify apps. `new-rangesevents` can't be in the `first` stage: Coolify deploys its main branch to production automatically. `mybuddy` can't either, because it runs from its main checkout.
+None.
