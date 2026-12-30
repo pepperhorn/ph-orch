@@ -92,8 +92,8 @@ So `item` and `e2e` no longer mean "no line limit". They still decide planning, 
 
 **1. Conditions. Nobody can waive these, and human approval doesn't lift them.**
 
-1. **Review.** `approve` from a reviewer for the exact current head. Any new commit needs a review of the new head, however small. A later round reads only what changed.
-2. **Findings.** Every finding has an ID (`R1-2` is round 1, finding 2). The gate reads every review on the PR and refuses if a `blocker` lacks a later reviewer's `fixed` or `withdrawn`, if a review can't be parsed, or if a review thread is unresolved. The lead can't close a blocker itself.
+1. **Review.** `approve` from a reviewer for the exact current head. Any new commit needs a review of the new head, however small. A later round reads only what changed, but only for a reviewer vendor that has already covered the whole PR. When a PR grows into a band that needs two reviews, the new second reviewer reads all of it. Where two reviews are needed, both must approve the current head.
+2. **Findings.** Every finding has an ID (`R1-2` is round 1, finding 2). The gate reads every review on the PR and refuses if a `blocker` lacks a later reviewer's `fixed` or `withdrawn`, if a review can't be parsed, or if a review thread is unresolved. The lead can't close a blocker itself. A review that can't be parsed, such as a prose review on an adopted PR, is recovered by a fresh independent reviewer. They link the original, list each of its findings with a class and how it ended, and post a review that can be parsed. The original stays, and unresolved threads still block.
 3. **Tests.** Every required check passes, and so does `orch-merge`'s run on the combined result.
 4. **Base.** `orch-merge` tests the reviewed SHA merged into the current base, and starts again if the base moves. GitHub's branch protection is always respected.
 5. **Record.** The decision record below is posted.
@@ -127,7 +127,7 @@ The human also decides when any of these is true:
 - **Quick items** are added to any quick PR merged in the last 7 days that touches the same non-test file. The reviewer sees the list and can mark a PR unrelated, with a reason.
 - A PR split after hitting a limit is sized by the total of its parts.
 
-**The record** is one PR comment that holds readable text and one JSON block, and everything else reads it: `orch-merge`, the ledger log and Mybuddy. It has the decision (`allowed`, `human`, `not-ready` or `stopped`) with reasons, the SHA, size and exclusions, related PRs, door, risk, review links, findings and how each ended, deferred items, test evidence, any justification, any human approval, and the main branch's verify result once merged. The gate runs as soon as a review approves, **before** the lead asks for permission, so a request to the human always has a record behind it.
+**The record** is one PR comment that holds readable text and one JSON block, and everything else reads it: `orch-merge`, the ledger log and Mybuddy. It has the decision (`allowed`, `human`, `not-ready` or `stopped`) with reasons, the SHA, size and exclusions, related PRs, door, risk, review links, findings and how each ended, deferred items, test evidence, any justification, any human approval, and the main branch's verify result once merged. The gate runs as soon as a review approves, **before** the lead asks for permission, so a request to the human always has a record behind it. That first run reports the limits even while CI hasn't started or finished: the decision is `human` if a limit applies, with outstanding checks listed separately. `orch-merge` runs the gate again and enforces every condition.
 
 **When it goes wrong.** Each gate run looks at the last autonomous merge in the repo. If its record says the main branch failed verify, or has no result, the decision is `stopped`. That holds across sessions, machines and interrupted runs. Three autonomous merges reverted in 30 days also stop it. A revert PR names the PR it reverts, so the gate can count them. The human restarts it, and the lead records that in `AUTO_MERGE_RESUMED` with the PR it answers. After a failed verify the lead prepares a revert PR at once and asks.
 
@@ -187,7 +187,7 @@ Its sweep keeps running every 10 minutes and gains one job: get stalled PRs movi
 
 - Anything the gate can't read or prove goes to the human or stops the merge. It is never a pass.
 - All agents share one GitHub account, so a script can't prove who wrote a comment or that a human gave an instruction. This protects against mistakes, not against a hostile agent. The gate matches each review to the delegated review in the lead's log by SHA and URL.
-- **Known gap.** GitHub pins the PR's head at merge, not the base. If another commit lands in the seconds between `orch-merge`'s last check and the merge, the exact combination wasn't tested beforehand. The verify run on the main branch straight after catches it.
+- **Known gap.** GitHub pins the PR's head at merge, not the base. If another commit lands in the seconds between `orch-merge`'s last check and the merge, the exact combination wasn't tested beforehand. The verify run on the main branch straight after can detect a failure its tests cover, but it can't undo the merge.
 
 ## Acceptance criteria
 
