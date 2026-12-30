@@ -25,11 +25,14 @@ Push with `git push <REMOTE> HEAD:<head>`. Touch only files you own. Never push 
 5. Never weaken or skip a test, or add a sleep or retry, to make a check pass. If you think a test is wrong, say why in the handoff.
 
 ## Review findings
-The lead resumes you with the findings and a disposition for each (`accept` or `reject`). Work only on accepted ones.
+The lead resumes you with the open findings. Each has an ID, such as `R1a-2`, and a class. Fix every `blocker`, except one whose class the lead disputes: the next reviewer settles that. Leave a `cleanup` finding for a later run unless the lead asks for it, and then fix it only if that adds no new branch or state.
 1. **Verify before changing.** Read the code each finding points at and confirm the problem is real at your head. A reviewer can be wrong, or right about a different line.
-2. **Push back with evidence.** If an accepted finding is wrong for this code (it breaks something, misreads the contract, or conflicts with the spec), don't make the change. Reply on the PR with the evidence (`file:line`, a test, a command's output) and record it in the return handoff.
+2. **Push back with evidence.** If a finding is wrong for this code (it breaks something, misreads the contract, or conflicts with the spec), don't make the change. Reply on the PR with its ID and the evidence (`file:line`, a test, a command's output) and record it in the return handoff. The next reviewer decides. Neither you nor the lead can close a `blocker`.
 3. **No agreement for its own sake.** Skip "good catch" and "you're right". State what you changed, or why you didn't.
-4. Fix one finding at a time, testing each. Re-run the candidate **Verify with** checks and `orch-deslop` before pushing.
+4. **Fix the cause, not the example.** If a finding is an edge case of your last fix, look for a simpler design that removes the whole case. If that needs a scope or contract change, write `Blocked: …` with the design you suggest. When the lead sends a simpler design or a smaller scope, replace the earlier fix instead of patching it.
+5. Fix one finding at a time, testing each. Re-run the candidate **Verify with** checks and `orch-deslop` before pushing.
+
+Reply with `gh pr comment`, never `gh pr review`. The merge gate reads every review on the PR, and one of yours would stop the merge.
 
 ## Merge conflicts
 1. `git fetch <REMOTE> <base>`, then `git merge --no-ff --no-commit <REMOTE>/<base>`. Merge, don't rebase a pushed branch. "Already up to date" means there's nothing to merge, so say so and hand back. A clean merge leaves `MERGE_HEAD` with no conflicts, so skip to step 4. Any other error: stop and write `Blocked: …`.
@@ -41,7 +44,7 @@ The lead resumes you with the findings and a disposition for each (`accept` or `
 
 ## Hand back
 1. Update the return handoff with the root error or conflicted files, the root cause, the fixes in order, findings you pushed back on and why, key resolution choices, and the verify output. Add new `Assumed:` lines and correct any that a fix overturned. Refresh the passing result for any named must-not-break check. If its claim, check, or broken-case setup changed, refresh the failing evidence too. Commit the handoff **before** the final push, so the SHA you report contains it.
-2. `git push <REMOTE> HEAD:<head>`, then reply on the PR with the same summary.
+2. `git push <REMOTE> HEAD:<head>`, then post the same summary with `gh pr comment`, naming each finding by its ID.
 3. Read `gh pr checks <n>` once for the pushed SHA and report what it shows, including skipped jobs. Don't wait or change readiness or CI labels. The push may already have triggered CI. The lead handles it under `orch-dispatch` §F2. If it prints "no checks reported", report exactly that.
 
 Report the outcome, pushed head SHA (`git rev-parse HEAD`) and checks at that SHA, distinguishing passed, failed, pending, skipped and "no checks reported". The lead parses the last line, so end every hand back, blocked ones included, with exactly this and put nothing after it:
