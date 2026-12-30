@@ -8,7 +8,16 @@
 # Disable for one session with PH_ORCH_GUARD=0, or per repo with .git/ph-orch-noguard.
 . "$(dirname "$(readlink -f "$0")")/lib.sh" 2>/dev/null || exit 0
 ph_read_input
-ph_lead_context || exit 0
+
+# committed_context: ph_lead_context for a push while the working copy of .ph-orch.json is gone but git still has it
+committed_context() {
+  [[ "$PH_INPUT" == *push* && "${PH_ORCH_GUARD:-1}" != 0 && -n "$PH_ROOT" && ! -e "$PH_ROOT/.ph-orch.json" ]] || return 1
+  PH_COMMON="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && [ ! -e "$PH_COMMON/ph-orch-noguard" ] &&
+    [ "$(git rev-parse --path-format=absolute --git-dir)" = "$PH_COMMON" ] && PH_CFG="$(mktemp)" && trap 'rm -f "$PH_CFG"' EXIT || return 1
+  { git show HEAD:.ph-orch.json || git show '@{upstream}:.ph-orch.json'; } > "$PH_CFG" 2>/dev/null &&
+    [ "$(git branch --show-current)" = "$(ph_cfg MAIN_BRANCH main)" ]
+}
+ph_lead_context || committed_context || exit 0
 
 deny() { jq -n --arg r "$1" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'; exit 0; }
 
@@ -32,68 +41,33 @@ if ph_is_patch_tool; then
     sed -nE 's/^\*\*\* (Add|Update|Delete) File: (.*)$/\2/p; s/^\*\*\* Move to: (.*)$/\1/p')
 fi
 
-# without_text <command> → the command without heredoc bodies and commit messages, so words in them aren't read as commands.
-# A heredoc fed to a shell stays, and so does anything that isn't closed.
-without_text() {
-  printf '%s\n' "${1//$'\\\n'/ }" | awk '
-    { line[NR] = $0 }
-    END {
-      for (i = 1; i <= NR; i++) {
-        s = s line[i] "\n"
-        if (line[i] ~ /<<</ || !match(line[i], /<<-?[ \t]*["\047\\]?[A-Za-z_][A-Za-z0-9_]*/)) continue
-        tag = substr(line[i], RSTART, RLENGTH); sub(/^<<-?[ \t]*["\047\\]?/, "", tag)
-        if (line[i] ~ /(^|[^A-Za-z0-9_.-])(ba|da|z|k)?sh([ \t]|$)/) continue
-        for (j = i + 1; j <= NR; j++) { t = line[j]; gsub(/^[ \t]+|[ \t\r]+$/, "", t); if (t == tag) { i = j; break } }
-      }
-      while (match(s, /[ \t\n](-[A-Za-z]*m|--message)[= \t]*("([^"\\]|\\.)*"|\047[^\047]*\047|\\.)+/)) s = substr(s, 1, RSTART - 1) " MESSAGE" substr(s, RSTART + RLENGTH)
-      printf "%s", s
-    }' 2>/dev/null
-}
-
-# runs <git subcommands, as a regex> <command text>
-runs() { grep -qE "(^|[^[:alnum:]_.-])git[[:space:]]([^;|&]*[[:space:]])?($1)([][:space:];|&)\"'\`]|$)" <<< "$2"; }
-
-# Pushes and the gate settings. Only the commits can say whether the human agreed, so they have to exist first: a command
-# that makes or rewrites one and pushes it is refused when the settings are at stake.
-guard_settings() { # <command>
-  local text ref sha bad=() why="" split tips=(HEAD)
-  text="$(without_text "$1")"; [ -n "$text" ] || text="$1"
-  text="$(sed -E 's/stash[[:space:]]+push/stash/g' <<< "$text")"
-  runs push "$text" || return 0
-  . "$(dirname "$(readlink -f "$0")")/gate-settings.sh" 2>/dev/null
-  if ! declare -F ph_settings_unconfirmed >/dev/null; then
-    [ -z "$(git -C "$PH_ROOT" log -1 --format=%h "$(ph_remote_main || echo HEAD)..HEAD" -- .ph-orch.json 2>/dev/null)" ] ||
-      deny "ph-orch: not pushing. Unpushed commits change .ph-orch.json, and the kit's hooks/gate-settings.sh, which checks them, can't be loaded. Run the kit's install.sh again."
-    return 0
-  fi
-  ref="$(ph_remote_main)"
-
-  # The commits the command names, in a refspec or for a merge, are published too.
-  while read -r sha; do tips+=("$sha"); done < <(tr -s "[:space:];|&()\"'\`:+" '\n' <<< "$text" | sed 's/\.\.\.*/\n/g' | sed -n '/^[^-]/s/$/^{commit}/p' | sort -u |
-    git -C "$PH_ROOT" cat-file --batch-check='%(objectname) %(objecttype)' 2>/dev/null | sed -n 's/ commit$//p' | sort -u)
-  mapfile -t bad < <(ph_settings_unconfirmed "$ref" "${tips[@]}")
-  if [ "${#bad[@]}" -gt 0 ]; then
-    deny "ph-orch: not pushing. This would publish a looser merge-gate setting in .ph-orch.json without the human's instruction: $(ph_settings_names "${bad[@]}"). If the human asked for it, add a line with their exact words to that commit's message (\`git commit --amend\` for the latest, or \`git reset --soft ${ref:-<base>}\` and commit again): Human: \"<their words>\". If they didn't, undo the change or ask them. Then push in a separate command. Making a setting stricter needs no quote."
-  fi
-
-  split="Commit first, then push in a separate command, so that a looser setting can be checked for the human's instruction."
-  if runs 'commit|commit-tree' "$text"; then
-    if ! why="$(git -C "$PH_ROOT" status --porcelain --untracked-files=all -- .ph-orch.json 2>/dev/null)" || [ -n "$why" ]; then
-      deny "ph-orch: not pushing. This command commits and pushes together while .ph-orch.json has changes. $split"
-    elif [[ "$text" == *ph-orch.json* ]]; then
-      deny "ph-orch: not pushing. This command names .ph-orch.json, and it commits and pushes together. $split"
-    elif [[ "$text" =~ (--amend|--fixup|--squash|[[:space:]]reset[[:space:]]) ]] && [ -n "$(ph_settings_touched "$ref" HEAD)" ]; then
-      deny "ph-orch: not pushing. This command rewrites unpushed commits that change .ph-orch.json, and pushes them. $split"
-    fi
-  fi
-  if runs am "$text"; then
-    deny "ph-orch: not pushing. This command applies patches and pushes them together. $split"
-  elif runs 'revert|cherry-pick' "$text"; then
-    if [[ "$text" =~ [^[:space:]/]\.\.[^[:space:]/] ]] || { [ "${#tips[@]}" -gt 1 ] &&
-      [ -n "$(git -C "$PH_ROOT" show -m --format= --name-only "${tips[@]:1}" -- .ph-orch.json 2>/dev/null)" ]; }; then
-      deny "ph-orch: not pushing. This command reverts or copies commits that may change .ph-orch.json, and pushes the result. $split"
-    fi
-  fi
+# guard_settings <command>: refuse a push of main that has an unconfirmed loosening, or that also commits a changed
+# .ph-orch.json. Plain cases only, and what it can't read goes through: orch-gate checks the base branch's history too.
+guard_settings() {
+  local main ref line spec src tip bad tips args committed=""
+  main="$(ph_cfg MAIN_BRANCH main)"; ref="$(ph_remote_main)"; [ -n "$ref" ] || return 0
+  . "$(dirname "$(readlink -f "$0")")/gate-settings.sh" 2>/dev/null; declare -F ph_settings_unconfirmed >/dev/null || return 0
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[[:space:]]*([A-Za-z_]+=[^[:space:]]*[[:space:]]+)*git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+(commit|push)([[:space:]].*)?$ ]] || continue
+    [ "${BASH_REMATCH[3]}" = push ] || { committed=1; continue; }
+    read -ra args <<< "${BASH_REMATCH[4]}"
+    tips=(); set --
+    for spec in "${args[@]}"; do [[ "$spec" == -* ]] || set -- "$@" "${spec#+}"; done
+    [ $# -gt 1 ] || tips=(HEAD)   # no refs named, only a remote at most
+    for spec in "${@:2}"; do
+      src="${spec%%:*}"
+      case ":${src#refs/heads/}:${spec##*:}:" in ::*) ;; *":$main:"*|*":refs/heads/$main:"*|*:HEAD:*|*:@:*) tips+=("$src") ;; esac
+    done
+    [ "${#tips[@]}" -gt 0 ] || continue
+    [ -z "$committed" ] || [ -z "$(git -C "$PH_ROOT" status --porcelain -- .ph-orch.json 2>/dev/null)" ] ||
+      deny "ph-orch: not pushing. This command commits and pushes together while .ph-orch.json has changes. Commit first, then push in a separate command, so that a looser setting can be checked for the human's instruction."
+    for tip in "${tips[@]}"; do
+      mapfile -t bad < <(ph_settings_unconfirmed "$ref" "$tip")
+      [ "${#bad[@]}" -eq 0 ] || deny "ph-orch: not pushing. This would publish a looser merge-gate setting in .ph-orch.json without the human's instruction: $(ph_settings_names "${bad[@]}"). If the human asked for it, add a line with their exact words to that commit's message (\`git commit --amend\` for the latest, or \`git reset --soft $ref\` and commit again): Human: \"<their words>\". If they didn't, undo the change or ask them. Then push in a separate command. Making a setting stricter needs no quote."
+    done
+  done < <(# one command per line: quoted text becomes Q, and redirections, comments and all that follows a heredoc's first line go
+    sed -zE "s/\\\\\n/ /g; s/(['\"])([^][:space:]'\"\\\\;&|<>()#]*)\1/\2/g; s/\"([^\"\\\\]|\\\\.)*\"|'[^']*'/Q/g
+      s/(<<-?[[:space:]]*[A-Za-z_][^\n]*\n).*/\1/; s/(^|[[:space:]])#[^\n]*/\1/g; s/&?[0-9]*[<>]+[&|]?[[:space:]]*[^[:space:];&|<>()]*/ /g; s/[;&|()]+/\n/g" <<< "$1" 2>/dev/null)
 }
 
 bad=()
@@ -107,7 +81,7 @@ if ph_is_shell_tool || ph_is_patch_tool; then
 fi
 
 if ph_is_shell_tool; then
-  cmd="$(printf '%s' "$PH_INPUT" | jq -r '.tool_input.command | if type == "array" then join(" ") else tostring end' 2>/dev/null)"
+  cmd="$(printf '%s' "$PH_INPUT" | jq -r '.tool_input.command | if type != "array" then tostring elif (.[1] // "" | test("^-[a-z]*c$")) then .[2] else join(" ") end' 2>/dev/null)"
   if printf '%s' "$cmd" | grep -qE '(^|[^[:alnum:]_.-])git[[:space:]](.*[[:space:]])?push([[:space:]]|$)'; then
     mapfile -t up < <(ph_bad_unpushed)
     if [ "${#up[@]}" -gt 0 ]; then

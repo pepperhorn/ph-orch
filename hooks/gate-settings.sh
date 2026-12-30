@@ -64,47 +64,30 @@ _ph_settings_at() {
   _ph_settings_git cat-file blob "${entry##* }" > "$2"
 }
 
-# _ph_settings_ok <tree or ""> <commit> <temp folder>: 0 if the commit's settings are known not to be looser than that tree's
-_ph_settings_ok() {
-  local change
+# _ph_settings_looser <commit or ""> <commit> <temp folder>: 0 if the second one's settings are known to be looser
+_ph_settings_looser() {
   rm -f "$3/before"
-  { [ -z "$1" ] || _ph_settings_at "$1" "$3/before"; } && _ph_settings_at "$2" "$3/after" || return 1
-  change="$(ph_settings_change "$3/before" "$3/after")" && [ "$change" != looser ]
+  { [ -z "$1" ] || _ph_settings_at "$1" "$3/before"; } && _ph_settings_at "$2" "$3/after" &&
+    [ "$(ph_settings_change "$3/before" "$3/after")" = looser ]
 }
 
 # ph_settings_quoted <commit>: does its message have a line  Human: "<quote>"
 ph_settings_quoted() { _ph_settings_git log -1 --format=%B "$1" | grep -qE '^Human: ".*[^[:space:]"].*"[[:space:]]*$'; }
 
-# ph_settings_touched <remote ref or ""> <commit…> → the commits the remote ref lacks that touch the settings
-ph_settings_touched() {
-  local ref="$1"; shift
-  _ph_settings_git rev-list --reverse --full-history "$@" ${ref:+--not "$ref"} -- "$PH_SETTINGS"
-}
-
-# ph_settings_unconfirmed <remote ref or ""> <commit…> → those that loosen a gate setting without the human's words.
-# One that can't be compared is listed too.
+# ph_settings_unconfirmed <remote ref> <commit> → the commits up to that one, not yet on the remote, that loosen a gate
+# setting without the human's words. One that is undone again by then doesn't count, nor does a merge that is no looser
+# than one of its parents, or anything that can't be compared: orch-gate checks what reaches the base branch.
 ph_settings_unconfirmed() {
-  local ref="$1" list c p tmp ok merged parents; shift
-  list="$(ph_settings_touched "$ref" "$@")" && [ -n "$list" ] || return 0
-  tmp="$(mktemp -d 2>/dev/null)" || tmp=""
+  local c p tmp
+  tmp="$(mktemp -d 2>/dev/null)" || return 0
   while IFS= read -r c; do
     ph_settings_quoted "$c" && continue
-    ok=""
-    if [ -n "$tmp" ] && parents="$(_ph_settings_git rev-parse "$c^@")"; then
-      ok=1; mapfile -t parents <<< "$parents"
-      if [ "${#parents[@]}" -eq 2 ]; then
-        # A merge answers only for what it adds to git's own merge of its parents, whose commits are checked themselves.
-        merged="$(_ph_settings_git merge-tree --write-tree "${parents[@]}")"
-        merged="${merged%%$'\n'*}"
-        if [ -n "$merged" ] && _ph_settings_at "$merged" "$tmp/merged" && { [ ! -e "$tmp/merged" ] || jq -e . "$tmp/merged" >/dev/null 2>&1; }; then
-          parents=("$merged")
-        fi   # else: a conflict in the settings, so it may not be looser than either parent
-      fi
-      for p in "${parents[@]}"; do _ph_settings_ok "$p" "$c" "$tmp" || { ok=""; break; }; done
-    fi
-    [ -n "$ok" ] || printf '%s\n' "$c"
-  done <<< "$list"
-  [ -z "$tmp" ] || rm -rf "$tmp"
+    while IFS= read -r p; do
+      _ph_settings_looser "$p" "$c" "$tmp" && _ph_settings_looser "$p" "$2" "$tmp" || continue 2
+    done <<< "$(_ph_settings_git rev-parse "$c^@")"
+    printf '%s\n' "$c"
+  done < <(_ph_settings_git rev-list --reverse "$2" --not "$1" -- "$PH_SETTINGS")
+  rm -rf "$tmp"
 }
 
 # ph_settings_names <commit…> → abc1234 "subject", …

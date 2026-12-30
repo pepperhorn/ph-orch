@@ -12,7 +12,8 @@
 #                        nothing is proposed, when the repo needs Blacksmith and the app isn't known to be installed:
 #                        its jobs would wait forever
 #   unresolved           [{file, line, runner}]: names that can't be worked out or aren't either kind, such as a
-#                        self-hosted runner, an input, an expression, or a reusable workflow in another repo
+#                        self-hosted runner, an input, an expression, a matrix that excludes some of its runners, or a
+#                        reusable workflow in another repo
 # line is where the name is written: the matrix entry, for a runner that comes from a matrix.
 # Exit: 0 done, whatever it found; 1 error, as {"error": "…"}.
 set +e -uo pipefail
@@ -31,7 +32,7 @@ name="$(jq -r .repo <<< "$repo")"; owner="$(jq -r .owner <<< "$repo")"
 # Every installation has to be listed before "not there" means anything.
 installed="$(gh api --paginate "orgs/$owner/installations?per_page=100" 2>/dev/null | jq -cse '
   [.[].installations[]] as $all | if length == 0 or ($all | length) < .[0].total_count then error("incomplete") else . end
-  | [$all[] | select(.app_slug | test("^blacksmith"))]
+  | [$all[] | select(.app_slug == "blacksmith-sh")]
   | if length == 0 or all(.[]; .suspended_at != null) then false
     elif any(.[]; .suspended_at == null and .repository_selection == "all") then true else "unknown" end' 2>/dev/null)"
 case "$installed" in true|false) ;; *) installed='"unknown"' ;; esac
@@ -158,8 +159,10 @@ jq -cs --argjson repo "$repo" --argjson installed "$installed" --argjson vars "$
       [$nodes[] | select(.file == $n.file and (.path == $m + $keys or .path == $m + ["include"] + $keys) and .value != "")] as $found |
       # part of the matrix may itself be worked out when the workflow runs
       [$nodes[] | select(.file == $n.file and (.path == $m or .path == $m + ["include"] or (.path != $m + $keys and .path == $m + $keys[:1])) and (.value | test("\\$\\{\\{")))] as $open |
-      (if $found == [] or $open != [] then $n | {file, line, name: .value, unknown: true} else empty end),
-      ($found[] | names($job; $depth + 1))
+      if any($nodes[]; .file == $n.file and (.path[:($m | length) + 2] == $m + ["exclude", $keys[0]]
+          or (.path == $m + ["exclude"] and .value != ""))) then $n | {file, line, name: .value, unknown: true}   # some may never run
+      else (if $found == [] or $open != [] then $n | {file, line, name: .value, unknown: true} else empty end),
+      ($found[] | names($job; $depth + 1)) end
     elif $e | test("^vars\\.[A-Za-z0-9_]+(\\s*\\|\\|\\s*\u0027[^\u0027]*\u0027)?$") then
       ($e | capture("^vars\\.(?<n>[A-Za-z0-9_]+)(\\s*\\|\\|\\s*\u0027(?<or>[^\u0027]*)\u0027)?$")) as $v |
       variable($v.n | ascii_downcase; $v.or) as $got |

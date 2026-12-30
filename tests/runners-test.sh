@@ -53,6 +53,7 @@ vis INTERNAL; run; is "internal counts as private" '.visibility == "internal" an
 # --- is the app installed? --------------------------------------------------------
 NOTHING='(.mismatches | map([.runner, .expected])) == [["ubuntu-latest",null]]'
 vis PRIVATE; app "$NO"; run; is "app not installed: flagged, nothing proposed" ".blacksmithInstalled == false and $NOTHING"
+app "${BS/-sh/-helper}"; run; is "another app with a similar name isn't Blacksmith" ".blacksmithInstalled == false and $NOTHING"
 rm "$FAKE/installations"; run; is "app state unreadable: unknown, nothing proposed" ".blacksmithInstalled == \"unknown\" and $NOTHING"
 app "${BS/all/selected}"; run; is "app limited to selected repos: unknown" ".blacksmithInstalled == \"unknown\" and $NOTHING"
 app "${BS/null/\"2026-01-01T00:00:00Z\"}"; run; is "suspended app counts as not installed" ".blacksmithInstalled == false and $NOTHING"
@@ -176,6 +177,32 @@ jobs:
 Y
 finds "matrix values, by job, at the line that names them" "6:ubuntu-latest;9:windows-2022;12:macos-15;18:ubuntu-24.04;19:macos-14;32:ubuntu-22.04" \
   "6:custom;24:\${{ matrix.os }};28:\${{ matrix.os }};34:\${{ matrix.os }}"
+
+wf <<'Y'
+jobs:
+  some-excluded:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, blacksmith-2vcpu-ubuntu-2404]
+        node: [18, 20]
+        exclude:
+          - os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+  other-key:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04]
+        node: [18, 20]
+        exclude: [{ node: 18, x: 1 }]
+    runs-on: ${{ matrix.os }}
+  computed:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04]
+        exclude: ${{ fromJSON(needs.x.outputs.m) }}
+    runs-on: ${{ matrix.os }}
+Y
+finds "a matrix that excludes runners is unresolved" "13:ubuntu-22.04" "9:\${{ matrix.os }};22:\${{ matrix.os }}"
 
 # --- variables ------------------------------------------------------------------------
 wf <<'Y'
