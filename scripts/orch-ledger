@@ -9,6 +9,9 @@
 # Threat model: this protects against mistakes, races with other agents and failed commands, not against a hostile
 # local checkout. Any inspection that fails or returns something malformed means: don't push, and say so.
 #
+# After a wait on the human, "notify" says who told them: sent (this script did), mybuddy (left to Mybuddy's own merge
+# alert), failed or absent.
+#
 # Exit: 0 done, 1 error, 2 refused. Once a push was tried, an error carries commit and pushed: true, false or "unknown".
 set +e -uo pipefail   # every status is checked where it matters, also under bash -e
 . "$(dirname "$(readlink -f "$0")")/../hooks/lib.sh" || { echo '{"outcome":"error","error":"hooks/lib.sh could not be loaded"}'; exit 1; }
@@ -220,6 +223,27 @@ publish() {
   exec 9>&-   # release the lock
 }
 
+# mybuddy_asks <waiting on> <PR cell>: is this a wait for a merge decision that Mybuddy alerts the human to itself, from
+# the gate's record for the PR's current head? That alert can be approved by replying to it, so a second one from here
+# would only get in the way. Only the exact text "human: approve merge of <PR URL>" counts, on a row with just that PR.
+# Any other text, or anything that can't be read in time, is a no: two alerts are better than none.
+mybuddy_asks() {
+  local home="$HOME/.t3/projects/mybuddy" limit="${PH_ORCH_LOOKUP_WAIT:-5}" url pr
+  [[ "$1" =~ ^human:\ approve\ merge\ of\ (https://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+/pull/([1-9][0-9]*))$ ]] || return 1
+  url="${BASH_REMATCH[1]}" pr="${BASH_REMATCH[2]}"
+  [ "$2" = "$url" ] || [ "$2" = "#$pr" ] || return 1   # a bare number is this repo's PR, whose URL is compared below
+  (cd "$home" && timeout -k 1 "$limit" ./bin/buddy supports merge-records) >/dev/null 2>&1 </dev/null || return 1
+  ph_look timeout -k 1 "$limit" gh pr view "$pr" --json number,url,state,headRefOid,comments </dev/null || return 1
+  # orch-gate writes the record: one comment with this marker. Mybuddy asks the human only when it says human or stopped
+  ph_look jq -rs --argjson pr "$pr" --arg url "$url" '
+    if length == 1 then .[0] else error("not one PR") end | .headRefOid as $head |
+    [.comments[] | select(.viewerDidAuthor and (.body | startswith("<!-- ph-orch:gate v1 -->"))) | .body] as $records |
+    .number == $pr and .url == $url and .state == "OPEN" and ($head | test("^[0-9a-f]{40}$")) and ($records | length) == 1
+      and ($records[0] | gsub("\r"; "") | split("\n```json\n") | last | split("\n```") | first | fromjson |
+        .v == 1 and .repo == ($url | split("/")[3:5] | join("/")) and .pr == $pr and .sha == $head
+        and (.decision | IN("human", "stopped")) and (.input | type == "object"))' <<< "$GOT" && [ "$GOT" = true ]
+}
+
 # notify <text> → NOTIFY, and a WARNING if it wasn't sent. Never fails the update.
 notify() {
   local home="$HOME/.t3/projects/mybuddy" out why
@@ -233,7 +257,7 @@ notify() {
 }
 
 cmd_set() {
-  local K="${1:-}" key note="" change line old="" new="" title="" i prefix="" field
+  local K="${1:-}" key note="" change line old="" new="" title="" pr="" i prefix="" field
   local -A opt=()
   case "$K" in ""|-*) fail "usage: orch-ledger set <K> [--status S] [--waiting W] [--autonomy A] [--pr URL] [--log note] [--gbrain slugs|none|pending]" ;; esac
   shift
@@ -277,6 +301,7 @@ cmd_set() {
       i="$(col "waiting on")" || refuse "$LEDGER has no 'waiting on' column; upgrade it with orch-init"
       blank "${CELLS[$i]}" && refuse "a status change needs Waiting on; pass --waiting"
     fi
+    i="$(col pr)" && pr="${CELLS[$i]}"
     if [ "$new" = closed ]; then close_row "$K"
     else LINES[ROW_AT]="$(render "${CELLS[@]}")"; fi
   else
@@ -302,7 +327,8 @@ cmd_set() {
   publish "docs(ledger): $change" "$LEDGER_MODE" "$LEDGER" "$PH_TMP/ledger"
   case "${opt[waiting]:-}" in human:*)
     PH_STEP="notifying Mybuddy; $COMMIT is pushed"
-    notify "$(basename "$PH_ROOT") $K${title:+ $title}: $(clean "${opt[waiting]#human:}")" ;;
+    if mybuddy_asks "${opt[waiting]}" "$pr"; then NOTIFY=mybuddy
+    else notify "$(basename "$PH_ROOT") $K${title:+ $title}: $(clean "${opt[waiting]#human:}")"; fi ;;
   esac
   ph_cli_report updated 0 --arg k "$K" --arg c "$COMMIT" --arg l "$line" --arg n "$NOTIFY" --arg w "$WARNING" \
     '{outcome:"updated",k:$k,commit:$c,log:$l,notify:($n|select(.!="")//null),warning:($w|select(.!="")//null)}'
