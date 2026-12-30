@@ -272,4 +272,4 @@ Two v13 leftovers don't belong in this release. They go in their own small PR to
 - `share-gbrain.sh`, `README.md` and `tests/template-test.sh` still name the old GBrain address on make-1.
 - `codex plugin list` can hang for minutes on make-1 during `install.sh`. Give each `codex` and `claude` plugin call a 30-second limit, and carry on with a warning.
 
-It merges before T6 starts, because both touch `install.sh` and `README.md`, and `kit-v14-int` then takes in `main`.
+T6 also touches `install.sh` and `README.md`, so the reviewed PR (#38) was merged into `kit-v14-int` before T6 started. It can still go to `main` first, on its own.
