@@ -180,12 +180,12 @@ if part retry; then   # an upgrade that stopped halfway, redone with the command
     printf '#!/usr/bin/env bash\n%q "$@" || exit 1\n[ "${@: -1}" != %q ] || { kill -KILL "$PPID"; sleep 1; }\n' "$REAL_MV" "$1" > "$T/fault/mv"; chmod +x "$T/fault/mv"
     { O="$(cd "$R" && PATH="$T/fault:$PATH" bash "$KIT/skills/orch-init/upgrade.sh")"; } 2>/dev/null
   }
-  redo() { # the skill's two commands, with the files git reports
-    local c f changed added; mapfile -t changed < <(git diff HEAD --name-only); mapfile -t added < <(git ls-files --others --exclude-standard)
-    for f in 'git restore --staged --worktree -- <changed files>' 'rm -- <new files>'; do
-      c="$(sed 's/^ *//' "$I" | grep -xF -- "$f")" || { bad "retry: orch-init has the command: $f"; return; }
-      if [[ "$f" == git* ]]; then f="${changed[*]:-}"; else f="${added[*]:-}"; fi; [ -z "$f" ] || eval "${c/<*>/$f}"
-    done
+  redo() { # <name>: the skill's two commands, as written there
+    local c="git stash push --include-untracked -m \"ph-orch interrupted upgrade <date>\"" s="git stash show --include-untracked --stat" l had
+    for l in "$c" "$s"; do sed 's/^ *//' "$I" | grep -qxF -- "$l" || { bad "$1: orch-init has the command: $l"; return; }; done
+    had="$( (git diff HEAD --name-only; git ls-files --others --exclude-standard) | sort)"; eval "${c/<date>/2026-12-30}" >/dev/null; STAT="$(eval "$s")"
+    same "$1: everything is as committed" "$(git status --porcelain -uall)" ""
+    same "$1: and all of it is in the stash" "$( (git diff --name-only 'stash@{0}^1' 'stash@{0}'; git ls-tree -r --name-only 'stash@{0}^3' 2>/dev/null) | sort)" "$had"
   }
   finished() { # <name>: commit exactly what the script lists, as orch-init says, and look at the commit
     json "$1: the redone upgrade is done" "$O" '.outcome == "done" and .from == "v12" and .gateSettings == "same" and (.written | index(".ph-orch.json"))'
@@ -196,10 +196,14 @@ if part retry; then   # an upgrade that stopped halfway, redone with the command
   rendered "$V12" "$T/was/.ph-orch.json" "$T/then"
   for at in AGENTS.md docs/LEAD.md .ph-orch.json; do
     NAME="retry, killed at $at"; cfg '.REQUIRED_CHECKS = null'; stops_at "$at"; [ -z "$O" ] && [ -n "$(git status --porcelain)" ] || bad "FIXTURE: $NAME" "$O"
-    redo; same "$NAME: everything is as committed" "$(git status --porcelain -uall)" ""; cfg '.REQUIRED_CHECKS = null'; upgrade; finished "$NAME"
+    redo "$NAME"; cfg '.REQUIRED_CHECKS = null'; upgrade; finished "$NAME"
   done
   NAME="retry, a gate answer too early"; cfg '.REQUIRED_CHECKS = null | .MERGE_DEPLOYS = "no"'; upgrade; json "$NAME: it shows" "$O" '.outcome == "done" and .gateSettings == "looser"'
-  redo; cfg '.REQUIRED_CHECKS = null'; upgrade; finished "$NAME"
+  redo "$NAME"; cfg '.REQUIRED_CHECKS = null'; upgrade; finished "$NAME"
+  NAME="retry, a new file edited in between"; cfg '.REQUIRED_CHECKS = null'; stops_at .ph-orch.json; [ -f docs/PRODUCT.md ] && ! git ls-files --error-unmatch docs/PRODUCT.md >/dev/null 2>&1 || bad "FIXTURE: $NAME"
+  echo "a note from the human" >> docs/PRODUCT.md; cp docs/PRODUCT.md "$T/edited"; n="$(git stash list | wc -l)"
+  redo "$NAME"; [[ "$STAT" == *docs/PRODUCT.md* ]] && ok "$NAME: the list for the human names it" || bad "$NAME: the list for the human names it" "$STAT"
+  cfg '.REQUIRED_CHECKS = null'; upgrade; finished "$NAME"; same "$NAME: the edit is still in the stash" "$(git show 'stash@{0}^3:docs/PRODUCT.md')" "$(cat "$T/edited")"; same "$NAME: one stash more" "$(git stash list | wc -l)" "$((n + 1))"
 fi
 if part v3; then   # tests/fixtures/v3-config.json is the config of a real project: pinned models, few routes, prose in WORKTREE_SETUP, no CI
   project "$V3" "$KIT/tests/fixtures/v3-config.json"; upgrade
@@ -266,6 +270,10 @@ if part wording; then
   says "wording: orch-init answers none of them itself" "$I" "Never write one without the user's answer, whatever you found."
   says "wording: only post-merge jobs are for the human to decide" "$I" '**If post-merge jobs are all there is**, leave `null`, which refuses every merge as well, and ask the user to decide on CI'
   says "wording: a redo never discards someone's change" "$I" "If the tree had changes before you started, or you don't know, stop and ask the user."
+  says "wording: without a stash, a redo stops" "$I" "If it can't stash, as in a repo without a commit, stop and ask the user."
+  says "wording: the stash is the human's" "$I" "Tell the user that the stash exists and what is in it. Never drop or pop it yourself."
+  o="$(sed -n '/\*\*Redo the upgrade\*\* from/,/^3\. /p' "$I" | grep -E 'git (restore|checkout|clean|reset)|(^| )rm ')"; same "wording: a redo deletes nothing" "$o" ""
+  says "wording: the README says what [] means" "$KIT/README.md" "\`[]\` means you decided that no checks are required on the PR's head"
   for w in 'at stage `full` the lead may still merge low-risk PRs up to 250 lines without asking, and each one deploys' 'from stage `first` on, once you set `REQUIRED_CHECKS` to `[]` and confirmed that `VERIFY_CMD` runs real tests' 'only low-risk PRs up to 250 lines, and only with `MERGE_DEPLOYS: no`'; do says "wording: the README tells what the gate allows: ${w:0:60}…" "$KIT/README.md" "$w"; done
   says "wording: orch-init leaves AUTO_MERGE" "$I" 'Leave `AUTO_MERGE` as it is'
   says "wording: orch-init never moves the stage" "$I" '**Never write `AUTO_MERGE_STAGE` or `AUTO_MERGE_RESUMED`** unless the user tells you to.'

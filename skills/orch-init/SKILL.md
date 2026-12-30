@@ -109,13 +109,15 @@ Offer `latest:fable` for UI where it resolves. For long perf runs, offer `persis
    - `done`: `written` is what to commit. The script stages nothing, so step 5 does that. Handle `customised` in step 3. `gateSettings` compares the gate settings with the last commit: `looser` means this commit needs the user's words. On an upgrade it has to be `same`. If it isn't, redo the upgrade without your change to the gate settings.
 
    **Redo the upgrade** from the committed files, never from half-written ones: a retry on top leaves what the first run wrote, `.ph-orch.json` included, out of `written` and so out of the commit.
-   1. If the tree had changes before you started, or you don't know, stop and ask the user. Also stop if `git status` or `git diff` shows an edit that neither you nor the script made. Never discard a change that isn't yours.
-   2. Restore every file the upgrade changed, `.ph-orch.json` included, and delete the ones it added, with any `.ph-orch-upgrade.*` file it left behind. On a new setup `.ph-orch.json` is itself a new file:
+   1. If the tree had changes before you started, or you don't know, stop and ask the user.
+   2. Put everything aside. Delete and restore nothing, because someone may have edited a file since:
       ```bash
-      git restore --staged --worktree -- <changed files>
-      rm -- <new files>
+      git stash push --include-untracked -m "ph-orch interrupted upgrade <date>"
+      git stash show --include-untracked --stat
       ```
-   3. `git status --short` has to show what it did before you started. Write the settings again (1 above) and run the script.
+      If git says there is nothing to save, go on, there is no stash to report. If it can't stash, as in a repo without a commit, stop and ask the user.
+   3. Write the settings again (1 above) and run the script from the clean tree.
+   4. Tell the user that the stash exists and what is in it. Never drop or pop it yourself.
 3. **With the user's OK**, after the commit in step 5:
    - **`customised`** files differ from every kit version. Render the current templates with `bash "$KIT/skills/orch-init/upgrade.sh" --render <new folder outside the project>`, show the user the `diff` for each, and merge the kit's changes into their version. Skip a file whose diff shows only their own edits. Implementers and reviewers need the `Assumed:`, `Self-check:`, `RESULT` and `REVIEW` parts, so recommend those.
    - **Archive**: offer `orch-ledger archive`, which moves Done rows and Log lines older than 30 days to `LEDGER-archive.md` and pushes its own commit. Everything else must be committed and pushed first.

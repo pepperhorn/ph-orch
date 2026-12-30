@@ -157,7 +157,7 @@ Turn the guard hooks off for one repo with `.git/ph-orch-noguard`, or for one se
 - **Always needed**, whatever you say: an approval of the exact head, no open `blocker` or review thread, and passing checks. Above 500 lines, two reviews.
 - **Without asking you**, the lead may merge low-risk PRs up to 1,000 lines (more for an item you set to `item` or `e2e`) and medium-risk ones up to 250, with more proof the bigger they are. Docs, lockfiles, generated files and added tests don't count.
 - **A repo that deploys on merge** (`MERGE_DEPLOYS: yes`): at stage `full` the lead may still merge low-risk PRs up to 250 lines without asking, and each one deploys. If you don't want that, stay on `shadow` or `first`, or set `AUTO_MERGE` to `off`.
-- **A repo without CI**: the lead may merge without asking, from stage `first` on, once you set `REQUIRED_CHECKS` to `[]` and confirmed that `VERIFY_CMD` runs real tests. That command is then the only test.
+- **A repo without checks on PRs**: the lead may merge without asking, from stage `first` on, once you set `REQUIRED_CHECKS` to `[]` and confirmed that `VERIFY_CMD` runs real tests. That command is then the only test.
 - **You decide** everything else, such as high risk, changes that can't be undone, protected paths, work outside the scope, a reviewer from the implementer's vendor, no relevant tests, or a repo where nobody said whether a merge deploys. Your approval covers one PR at one SHA.
 - **It stops itself** when verify on the main branch fails or doesn't finish after a merge you didn't approve, or when three such merges are reverted in 30 days, until you clear it.
 
@@ -175,6 +175,6 @@ You control it in `.ph-orch.json`. Loosening a setting needs your words in the c
 - All agents share one GitHub account, which can't approve its own PR, so verdicts are posted as review comments.
 - GBrain: only the lead reads and writes it (a spec author may search it), and secrets never go in. The lead puts what a child needs in its handoff. Closing a row records what was written back, or that it's still owed.
 - Routing lives in `.ph-orch.json` and `LEAD.md`. `Kind` picks `impl`, `ui`, `arch`, or `perf`, and an explicit `Route` takes precedence. The lead resolves `latest:<family>` against `orchestrator_capabilities` and records the model id. Pinned ids and saved routing still work. Default review routes use Sonnet for OpenAI work and Sol for Anthropic work, both at high effort. Use `EXTRA_REVIEW_*` to add another vendor.
-- `REQUIRED_CHECKS` in `.ph-orch.json` lists the CI checks a merge needs. `[]` means you confirmed that the repo has no CI, so `VERIFY_CMD` is the only test before a merge. Unset or `null` means at least one check must report and all must pass.
+- `REQUIRED_CHECKS` in `.ph-orch.json` lists the CI checks a merge needs. `[]` means you decided that no checks are required on the PR's head, so `VERIFY_CMD` is the only test before a merge. Unset or `null` means at least one check must report and all must pass.
 - Swarms run on request or with your OK. The one exception is an item you set to `e2e`, where the lead may start one unasked if the criteria hold. `SWARM_MAX` caps running implementers at 4 by default; reviewers don't count.
 - Turn on GitHub's "Automatically delete head branches": the kit never deletes a remote branch it can't prove is merged.
