@@ -121,8 +121,9 @@ Pick the tier and the route from `LEAD.md` §Review routing and tiers, and log t
 {"key": "<K>", "kind": "<planned|quick|adopted>", "autonomy": "<gated|item|e2e>", "implementer": {"vendor": "<vendor>", "thread": "<childThreadId>"},
  "group": [], "splitFrom": null, "unrelated": [], "justification": null,
  "reviews": [{"round": <N>, "seat": "<a|b>", "coverage": "<full|delta>", "thread": "<childThreadId>", "vendor": "<vendor>", "sha": "<full sha>", "url": "<review url>"}],
- "humanApproval": {"source": "<literal word thread or [mybuddy #id]>", "quote": "<their exact words>", "pr": <n>, "sha": "<full sha>"}}
+ "humanApproval": {"source": "thread", "quote": "<their exact words>", "pr": <n>, "sha": "<full sha>"}}
 ```
+- For `humanApproval.source`, use the literal word `thread` or the Mybuddy marker, for example `[mybuddy #id]`.
 - `kind` follows the row's title: `[quick]` is `quick`, `[pr]` is `adopted`, the rest `planned`. `autonomy` is the lower of row and spec header, or `gated` if not `planned`. `implementer` is `null` if an adopted PR's author is unknown.
 - **More than one vendor wrote it** (a replacement, a swarm's tasks): `implementer` is the latest thread with vendor `unknown`, so the human decides. First log it under the input's `key`: `orch-ledger set <K> --log "implementer: thread <childThreadId>, unknown; written by <vendors>"`. Prefer reviewers from other vendors.
 - `group`: the tasks this one only works with (the plan's **Stands alone** lines), as `{"task": "T2", "pr": 41}`. Its own row must name that PR first (D). No PR yet: `{"task": "T2", "pr": null, "lines": <estimate>}`.

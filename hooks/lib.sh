@@ -178,6 +178,7 @@ ph_ledger_pr_refs() {
 }
 
 # ph_open_prs → PH_OPEN_PRS (cached JSON list), PH_PR_WARNING (a one-line diagnostic).
+# shellcheck disable=SC2034
 ph_open_prs() {
   PH_OPEN_PRS="" PH_PR_WARNING=""
   [ "$(ph_cfg SWEEP_PRS true)" = false ] && return 0

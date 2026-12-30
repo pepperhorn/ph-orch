@@ -121,13 +121,13 @@ report_block() {
 
 # block <template path> <project path>: put it in the file's managed block, or on top if the file has none
 block() {
-  local new="$PH_TMP/out/$1" version="" path="$2" cur="$PH_TMP/cur/$2" line b=0 e=0 on="" imported="" import='^@(\./)?AGENTS\.md[[:space:]]*$'
+  local new="$PH_TMP/out/$1" version="" path="$2" cur="$PH_TMP/cur/$2" line begin_count=0 e=0 on="" imported="" import='^@(\./)?AGENTS\.md[[:space:]]*$'
   local fresh=() before=() after=() inside=()
   if [ ! -e "$cur" ]; then plan "$new" "$path"; return; fi
   read_lines "$cur"
   for line in ${LINES[@]+"${LINES[@]}"}; do
     if [[ "$line" == "$BEGIN"* ]]; then
-      b=$((b + 1)); [ "$e" = 0 ] || on=wrong; on="${on:-1}"
+      begin_count=$((begin_count + 1)); [ "$e" = 0 ] || on=wrong; on="${on:-1}"
       read -r version _ <<< "${line#"$BEGIN"}"
       continue
     fi
@@ -136,9 +136,9 @@ block() {
     ! [[ "${line%$'\n'}" =~ $import ]] || imported=1
     if [ "$e" = 0 ]; then before+=("$line"); else after+=("$line"); fi
   done
-  [ "$b $e" = "0 0" ] || [ "$b $e" = "1 1" ] || refuse "$path has $b ph-orch:begin and $e ph-orch:end lines; leave exactly one block" "$path"
+  [ "$begin_count $e" = "0 0" ] || [ "$begin_count $e" = "1 1" ] || refuse "$path has $begin_count ph-orch:begin and $e ph-orch:end lines; leave exactly one block" "$path"
   [ -z "$on" ] || refuse "the ph-orch markers in $path are out of order" "$path"
-  if [ "$b" = 1 ]; then
+  if [ "$begin_count" = 1 ]; then
     printf '%s' "${inside[@]}" > "$PH_TMP/block" || fail "can't read the old block in $path"
     report_block "$1" "$path" "${version:-unknown}"
   fi
@@ -146,7 +146,7 @@ block() {
   for line in "${LINES[@]}"; do   # an import the project already has outside the block isn't repeated inside it
     [ -n "$imported" ] && [[ "${line%$'\n'}" =~ $import ]] || fresh+=("$line")
   done
-  [ "$b" = 1 ] || { after=($'\n' ${before[@]+"${before[@]}"}); before=(); }
+  [ "$begin_count" = 1 ] || { after=($'\n' ${before[@]+"${before[@]}"}); before=(); }
   printf '%s' ${before[@]+"${before[@]}"} "${fresh[@]}" ${after[@]+"${after[@]}"} > "$PH_TMP/merged" || fail "can't merge $path"
   plan "$PH_TMP/merged" "$path"
 }
@@ -405,11 +405,11 @@ done
 ph_look jq -n --slurpfile a "$PH_TMP/config" --slurpfile b "$PH_TMP/next" '$a == $b' || fail "can't compare the settings"
 [ "$GOT" = true ] || plan "$PH_TMP/next" .ph-orch.json
 
-dropped="$(printf '%s\n' "${DROPPED_RULES[@]}" | jq -cs .)" || fail "can't build the dropped rules report"
+printf '%s\n' "${DROPPED_RULES[@]}" | jq -cs . > "$PH_TMP/dropped.json" || fail "can't build the dropped rules report"
 PH_STEP="writing the files"
 publish
 lists="$(jq -nc --args '$ARGS.positional' -- ${PLANNED[@]+"${PLANNED[@]}"} &&
   jq -nc --args '$ARGS.positional' -- ${CUSTOMISED[@]+"${CUSTOMISED[@]}"})" || fail "everything is written, but the report could not be built"
 mapfile -t lists <<< "$lists"
-ph_cli_report done 0 --arg from "$FROM" --arg to "$TO" --arg l "$LEDGER_STATE" --arg g "$GATE" --argjson w "${lists[0]}" --argjson c "${lists[1]}" --argjson d "$dropped" \
-  '{outcome:"done",from:$from,to:$to,written:$w,customised:$c,ledger:$l,gateSettings:$g,droppedRules:$d}'
+ph_cli_report done 0 --arg from "$FROM" --arg to "$TO" --arg l "$LEDGER_STATE" --arg g "$GATE" --argjson w "${lists[0]}" --argjson c "${lists[1]}" --slurpfile d "$PH_TMP/dropped.json" \
+  '{outcome:"done",from:$from,to:$to,written:$w,customised:$c,ledger:$l,gateSettings:$g,droppedRules:$d[0]}'

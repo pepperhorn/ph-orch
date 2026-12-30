@@ -111,7 +111,7 @@ INPUT_JSON="$(quoted orch-dispatch '{"key": "<K>"')"
 [ -n "$INPUT_JSON" ] || bad "QUOTE: orch-dispatch shows the gate's input"
 input_json() { # <round> <seat> <coverage> <thread> <vendor> <quote>: the skill's block, filled in
   fill "$INPUT_JSON" '<K>' "$K" '<planned|quick|adopted>' "${KIND:-planned}" '<gated|item|e2e>' "${LEVEL:-gated}" '<N>' "$1" '<a|b>' "$2" '<full|delta>' "$3" '<childThreadId>' "$4" '<vendor>' "$5" \
-    '<full sha>' "$SHA" '<review url>' "${RURL:-}" '<thread, or [mybuddy #id]>' "${SOURCE:-thread}" '<their exact words>' "$6" '<n>' 1
+    '<full sha>' "$SHA" '<review url>' "${RURL:-}" '"source": "thread"' "\"source\": \"${SOURCE:-thread}\"" '<their exact words>' "$6" '<n>' 1
 }
 recorded_pr() { play orch-dispatch 'orch-ledger set <K> --pr' '<K>' "$1" '<url>' "$2"; is 0 '.outcome == "updated"' || bad "D: record the PR of $1" "$O"; }
 launched() { # [thread] [vendor]: the implementer is dispatched and opens PR 1, both recorded as in C and D
