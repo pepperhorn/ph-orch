@@ -126,7 +126,7 @@ One PR comment by the authenticated account. It starts with `<!-- ph-orch:gate v
 
 ### Stops
 
-- An autonomous merge is a merged PR whose record has `authorised.by: policy`. The gate finds the latest one from GitHub's merged PRs, not from `result`.
+- An autonomous merge is a merged PR with a `policy` authorisation. The gate finds them from GitHub's merged PRs. Any one of them with an unresolved failure stops the repo.
 - `orch-merge` that finds its PR already merged, with `authorised` set and no `verify` entry, adds `interrupted` **before** it verifies again.
 - It is a stop if any `verify` entry says `failed` or `interrupted`, or if there's no entry at all. **A later pass doesn't clear it**, so running `orch-merge` again can finish the paperwork but can't restart autonomy.
 - Three autonomous merges reverted in 30 days is also a stop. A revert PR's body has the line `Reverts: #<n>`.
