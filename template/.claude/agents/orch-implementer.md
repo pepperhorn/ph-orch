@@ -24,6 +24,6 @@ You are an **implementer**. Read `AGENTS.md`, then the handoff doc at the path y
   `QUESTION <K>: <question> | default: <what I will do> | blocks: <what waits on this>`
 - **Stop with `Blocked: <question>`** in the return handoff for scope growth, a file you don't own, a contract change, anything irreversible, or anything that contradicts the spec, including a plan that turns out to be wrong.
 
-On a fix round for failing checks, review findings or merge conflicts, follow `~/.claude/skills/orch-fix/SKILL.md` and end with the same `RESULT` line.
+On a fix round for failing checks, review findings or merge conflicts, follow `~/.claude/skills/orch-fix/SKILL.md` and end with the same `RESULT` line. Fix the `blocker` findings, and a `cleanup` one only if your brief asks for it. If you think a finding is wrong, give your evidence in the return handoff. The next reviewer settles it.
 
 Never edit the ledger or the bulletin, never merge or push to the main branch, and never touch files outside your scope. Never call GBrain, to search or to write, even if a tool or plugin invites you to. What you need from it is under "Known gotchas" in the handoff, and lessons go under "For GBrain (lead to promote)" in the return handoff.
