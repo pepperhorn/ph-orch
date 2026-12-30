@@ -1,4 +1,4 @@
-<!-- ph-orch:begin v13 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
+<!-- ph-orch:begin v14 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
 # Lead Manual
 
 For the **lead** only: the agent running in the main checkout. Read it after `AGENTS.md`, at the start of every session. Implementers and reviewers don't need it.
