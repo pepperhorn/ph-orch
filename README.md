@@ -2,13 +2,47 @@
 
 # ph-orch
 
-A kit for working with several agents in T3 Code. A **lead** (Claude Opus *or* Codex) works out the spec with you, writes the plan, owns the ledger, and is the only one who writes to GBrain (a spec author may search it). **Implementers** each work in their own T3 worktree and open PRs. A **reviewer** from a different vendor checks the work where available, then the lead merges it.
+A kit for running software projects with several coding agents in [T3 Code](https://github.com/pingdotgg/t3code): Claude Code and Codex, with Gemini CLI as an optional extra. It gives them roles, shared files and a few strict scripts, so that work moves from an idea to a merged PR without one long, overloaded chat.
+
+- **You** describe what you want, approve specs, and decide the merges that matter.
+- The **lead** (Claude or Codex) works out the spec with you, writes the plan, keeps the ledger of work in progress, and merges.
+- **Implementers** each build one task in their own git worktree and open a draft PR.
+- **Reviewers** are fresh sessions, from a different vendor than the implementer where one is available.
+
+Everything agents need to agree on is a committed file: specs, plans, handoffs, decisions and the ledger. Hooks keep the lead from editing code directly, and a [merge gate](#merge-gate) decides which PRs need you.
+
+**Status:** kit v14, used daily by its author and changing often. It is opinionated, and some defaults fit the author's setup (see [Requirements](#requirements)). The merge gate is new: until you change its stage, it only records what it would have decided, and every merge waits for you.
+
+**Contents:** [Requirements](#requirements) · [Install](#install) · [First project](#first-project) · [Updates](#updates) · [Skills](#skills) · [Lead scripts](#lead-scripts) · [Flow](#flow) · [Hooks](#hooks) · [Autonomy](#quick-lane-and-autonomy) · [Merge gate](#merge-gate) · [Tests](#tests)
+
+## Requirements
+- Linux or WSL. macOS isn't tested.
+- T3 Code, with Claude Code, Codex or both signed in. Reviews by a different vendor need both.
+- `git`, `bash`, `jq`, Python 3.11 or later, and the GitHub CLI `gh`, signed in. Projects need a GitHub remote.
+
+Optional:
+- **GBrain**, a shared memory server. Without it the kit works, but lessons aren't kept across projects. See [Shared GBrain](#shared-gbrain).
+- **[Mybuddy](https://github.com/pepperhorn/mybuddy)**, which sends you Telegram alerts when a project waits on you.
+- **Blacksmith** CI runners. `orch-runners` expects them in private repos. It only reports, so you can ignore it.
 
 ## Install
+**Before you install:** the kit [updates itself](#updates) from the `main` branch of the repo you cloned, and those updates run on your machine. Fork it and clone your fork if you want to decide when that happens.
+
 ```bash
+git clone https://github.com/pepperhorn/ph-orch.git && cd ph-orch
 ./install.sh   # skills into ~/.claude/skills, ~/.codex/skills and, if ~/.gemini exists, ~/.gemini/skills
 ```
 It links the lead's scripts (`orch-ledger`, `orch-gate`, `orch-merge`, `orch-cleanup`, `orch-runners`) into `~/.local/bin` (change it with `PH_ORCH_BIN_DIR`), which has to be on PATH. It also registers four hooks (SessionStart, PreToolUse, PostToolUse, and Stop) in `~/.claude/settings.json` and `~/.codex/hooks.json`. It's idempotent, so re-run it after pulling kit updates. Codex asks you to trust each new hook the first time it runs. See [Hooks](#hooks). Gemini CLI gets the skills and a `GEMINI.md` pointer, and no hooks.
+
+It also installs the third-party [TokenEconomizer](#tokeneconomizer) plugin.
+
+## First project
+1. Open the project in T3 Code and start a Claude or Codex thread.
+2. Accept the offer to set up orchestration, or run `/orch-init` in Claude (`$orch-init` in Codex). It looks at the repo, asks what it can't work out, and commits the setup once you agree. See [What a project gets](#what-a-project-gets).
+3. Describe a feature. The lead questions you about it, writes the spec, and asks you to approve it.
+4. Say `dispatch 0001`, or use `/orch-dispatch 0001`. [Flow](#flow) describes what happens next.
+
+For something small, say "quick fix: …" and it skips the spec and plan.
 
 ## Updates
 Every machine keeps itself current. At session start (Claude or Codex) the SessionStart hook runs `update.sh --auto` in the background, at most once an hour. It fast-forwards the kit checkout from `origin` and re-runs `install.sh` unless it already succeeded at that commit, so a merge to `main` reaches every machine on its next session. Skills are symlinks into the checkout, so a pull changes them immediately; open sessions pick up new skill text after a restart.
@@ -17,7 +51,7 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
 ./update.sh            # update now
 ```
 - Only fast-forwards, and only when the checkout is on the default branch with no tracked local changes. A checkout on another branch or with edits is left alone. Unpushed commits on the default branch are never overwritten, but if `origin` has nothing newer, `install.sh` still runs on the checkout as it is, those commits included.
-- Each machine needs read access to the repo (`gh auth login` then `gh auth setup-git` for a private repo).
+- Each machine needs read access to the repo it was cloned from. For a private fork, run `gh auth login`, then `gh auth setup-git`.
 - New hooks need trusting again in Codex on each machine.
 - Opt out on one machine with `.git/ph-orch-noupdate`; turn off the automatic run with `PH_ORCH_AUTOUPDATE=0`; change the interval with `PH_ORCH_UPDATE_INTERVAL` (seconds). Log: `~/.cache/ph-orch/update.log`.
 
@@ -55,11 +89,11 @@ In ph-orch repos it recommends turning off the superpowers plugin, whose brainst
 Claude can prune plugins, skills, MCP servers, and signed-in claude.ai connectors (project `deniedMcpServers` removes them). In a trusted Codex project, MCP and plugin overrides work. Standalone Codex skills are inventory-only: Codex 0.166.0 loaded project skill overrides but still included the disabled fixture skill in its model prompt. The helper uses Bash, jq, and Python 3.11+ for TOML. See [the verification notes](tests/context-verification.md).
 
 ## Shared GBrain
-One brain serves every box, over one client: the HTTP MCP server named `gbrain`, registered for Claude (user scope), Codex (`[mcp_servers.gbrain]`) and Gemini. The server runs on the Hetzner Coolify box (coolify-hz) and is reachable only on the tailnet, never from the public internet.
+Optional. [GBrain](https://github.com/garrytan/gbrain) is a knowledge server you host yourself. One brain serves every machine, over one client: the HTTP MCP server named `gbrain`, registered for Claude (user scope), Codex (`[mcp_servers.gbrain]`) and Gemini. Keep it on a private network, not on the public internet.
 
 Run this once per box, on a machine whose `gbrain` CLI uses the server's database:
 ```bash
-export GBRAIN_SHARED_URL=https://<gbrain server>/mcp   # optional; the script has a default
+export GBRAIN_SHARED_URL=https://<gbrain server>/mcp   # set this: the default is the author's private server
 ./share-gbrain.sh user@host      # mints a read+write token, writes ~/.config/ph-orch/gbrain.env there, runs install.sh
 ./share-gbrain.sh --local        # the same for this machine
 ```
@@ -187,3 +221,13 @@ You control it in `.ph-orch.json`. Loosening a setting needs your words in the c
 - `REQUIRED_CHECKS` in `.ph-orch.json` lists the CI checks a merge needs. `[]` means you decided that no checks are required on the PR's head, so `VERIFY_CMD` is the only test before a merge. Unset or `null` means at least one check must report and all must pass.
 - Swarms run on request or with your OK. The one exception is an item you set to `e2e`, where the lead may start one unasked if the criteria hold. `SWARM_MAX` caps running implementers at 4 by default; reviewers don't count.
 - Turn on GitHub's "Automatically delete head branches": the kit never deletes a remote branch it can't prove is merged.
+
+## Tests
+The suites are plain bash and run from the repo root. They use temporary folders and a fake `gh`, so they don't touch your GitHub account.
+```bash
+for t in hooks context scripts template gate runners playbooks install; do bash "tests/$t-test.sh"; done
+```
+Some take several minutes. They can run at the same time.
+
+## License
+[MIT](LICENSE). Parts adapted from other projects keep their own licenses, in [`licenses/`](licenses/).
