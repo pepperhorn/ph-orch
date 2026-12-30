@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# Run on the brain host. Mints a GBrain bearer token for one box, writes it to that box's ~/.config/ph-orch/gbrain.env
-# (or PH_ORCH_GBRAIN_ENV, if set there; the token is never printed), then runs the kit's install.sh there, which registers the `gbrain` MCP server.
+# Run on a machine whose `gbrain` CLI uses the shared server's database. Mints a GBrain bearer token for one box, writes it to
+# that box's ~/.config/ph-orch/gbrain.env (or PH_ORCH_GBRAIN_ENV, if set there; the token is never printed), then runs the kit's
+# install.sh there, which registers the `gbrain` MCP server.
 #   ./share-gbrain.sh user@host [name]      another box, over SSH
-#   ./share-gbrain.sh --local [name]        this machine: the brain host uses the same HTTP client as every other box
-# The server is GBRAIN_SHARED_URL. To move the brain, set it to the new URL and run this once per box. The box's old env
-# file is kept beside the new one. Exits nonzero if the box isn't connected at the end.
+#   ./share-gbrain.sh --local [name]        this machine, which uses the same HTTP client as every other box
+# The server is GBRAIN_SHARED_URL, reachable only on the tailnet. To move the brain, set it to the new URL and run this once per
+# box. The box's old env file is kept beside the new one. Exits nonzero if the box isn't connected at the end.
 # Revoke a box later with: gbrain auth revoke <name>
 set -euo pipefail
 target="${1:?usage: share-gbrain.sh user@host|--local [token-name]}"
 if [ "$target" = --local ]; then host="$(hostname -s)"; else host="${target#*@}"; fi
 name="${2:-ph-orch-$host}"
-url="${GBRAIN_SHARED_URL:-https://make-1.piranha-bitterling.ts.net:8448/mcp}"
+url="${GBRAIN_SHARED_URL:-https://gbrain.piranha-bitterling.ts.net/mcp}"
 [[ "$url" =~ ^https?://[A-Za-z0-9._~:/%+,-]+$ ]] || { echo "GBRAIN_SHARED_URL has to be a plain http(s) address, without a user name, password or query" >&2; exit 1; }
-command -v gbrain >/dev/null || { echo "gbrain isn't installed here; run this on the brain host" >&2; exit 1; }
+command -v gbrain >/dev/null || { echo "gbrain isn't installed here; run this on a machine whose gbrain CLI uses the shared server's database" >&2; exit 1; }
 out="$(gbrain auth create "$name" --scopes read,write 2>/dev/null)" || { echo "'gbrain auth create $name' failed (is the name taken? revoke it or pass another)" >&2; exit 1; }
 # The token is the one line that holds nothing else, with or without a "token:" label.
 tokens="$(sed -nE 's/^[[:space:]]*([Tt]oken:[[:space:]]*)?(gbrain_[A-Za-z0-9_-]+)[[:space:]]*$/\2/p' <<< "$out")" &&

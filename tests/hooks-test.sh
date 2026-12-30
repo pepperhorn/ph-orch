@@ -468,6 +468,30 @@ grep -qx "plugin marketplace add $TE" "$T/codex.log" && grep -qx "plugin add tok
 o="$(HOME="$FH" PATH="$T/tebin:$PATH" PH_ORCH_TOKENECONOMIZER=1 PH_ORCH_TE_DIR="$R/src" bash "$KIT/install.sh" 2>&1)"; rc=$?
 [[ "$o" == *"isn't a git clone"* || "$o" == *"isn't a microsoft"* ]] && [ "$rc" = 0 ] && ok "install: bad TokenEconomizer dir warns, install still ok" || bad "install: bad TokenEconomizer dir warns, install still ok" "$rc $o"
 
+# A claude or codex plugin call that hangs is stopped and only warns. The fake `timeout` logs its arguments and waits 1 second,
+# not 30. The hanging codex ignores TERM.
+mkdir -p "$T/hang" "$T/short" "$T/notimeout"
+for a in claude codex; do printf '#!/usr/bin/env bash\nif [[ "$*" =~ ^($TE_HANG)$ ]]; then echo "$*" >> "%s/%s.log"; [ %s = claude ] || trap "" TERM; sleep 60; exit 1; fi\nexec "%s/tebin/%s" "$@"\n' "$T" "$a" "$a" "$T" "$a" > "$T/hang/$a"; done
+printf '#!/usr/bin/env bash\necho "$*" >> "%s/timeout.log"\n[ "$1" = -k ] || exec %q "$@"\nshift 3; exec %q -k 1 1 "$@"\n' "$T" "$(command -v timeout)" "$(command -v timeout)" > "$T/short/timeout"
+chmod +x "$T"/hang/* "$T/short/timeout"
+teh() { : > "$T/claude.log"; : > "$T/codex.log"; : > "$T/timeout.log"; TE_HANG="$1" HOME="$FH" PATH="$T/hang:${2:-$T/short:$PATH}" PH_ORCH_TOKENECONOMIZER=1 PH_ORCH_TE_DIR="$TE" bash "$KIT/install.sh" 2>&1; }
+id=tokeneconomizer@tokeneconomizer
+o="$(teh 'plugin list')"; rc=$?
+[ "$rc" = 0 ] && [[ "$o" == *"claude plugin list timed out"*"codex plugin list timed out"* && "$o" != *"installed TokenEconomizer"* && "$o" != *"already installed for"* ]] && ! grep -qE '^plugin (install|add)' "$T/claude.log" "$T/codex.log" \
+  && ok "install: a plugin list that hangs warns and installs nothing" || bad "install: a plugin list that hangs warns and installs nothing" "$rc $o"
+o="$(teh 'plugin marketplace list')"; rc=$?
+[ "$rc" = 0 ] && [[ "$o" == *"claude plugin marketplace list timed out"*"already installed for Claude"*"codex plugin marketplace list timed out"*"already installed for Codex"* ]] && ! grep -q 'marketplace add' "$T/claude.log" "$T/codex.log" \
+  && ok "install: a marketplace list that hangs warns and adds no marketplace" || bad "install: a marketplace list that hangs warns and adds no marketplace" "$rc $o"
+rm "$T/claude.installed" "$T/codex.installed"; o="$(teh 'plugin (marketplace add|install|add) .*')"; rc=$?
+[ "$rc" = 0 ] && [[ "$o" == *"claude plugin marketplace add failed"*"claude plugin install failed"*"codex plugin marketplace add failed"*"codex plugin add failed"* ]] \
+  && ok "install: an add that hangs only warns" || bad "install: an add that hangs only warns" "$rc $o"
+o=""; for c in "claude plugin marketplace list" "claude plugin marketplace add $TE" "claude plugin list" "claude plugin install $id" "codex plugin marketplace list" "codex plugin marketplace add $TE" "codex plugin list" "codex plugin add $id"; do grep -qxF -- "-k 5 30 $c" "$T/timeout.log" || o+="$c; "; done
+[ -z "$o" ] && ok "install: every plugin call gets 30 seconds" || bad "install: every plugin call gets 30 seconds" "$o"
+IFS=: read -ra dirs <<< "$PATH"; for d in "${dirs[@]}"; do ln -s "$d"/* "$T/notimeout/" 2>/dev/null; done; rm -f "$T/notimeout/timeout"
+o="$(teh none "$T/notimeout")"; rc=$?
+[ "$rc" = 0 ] && [[ "$o" == *"installed TokenEconomizer for Claude"*"installed TokenEconomizer for Codex"* && "$o" != *"TokenEconomizer: c"* ]] && [ ! -s "$T/timeout.log" ] \
+  && ok "install: without timeout the plugin calls run as they are" || bad "install: without timeout the plugin calls run as they are" "$rc $o"
+
 # Shared GBrain client: env file -> claude mcp add + Codex [mcp_servers.gbrain], once.
 cat > "$T/tebin/claude" <<FAKE
 #!/usr/bin/env bash
