@@ -56,6 +56,9 @@ Every PR review ends its findings with:
 ```
 Door: two-way | one-way — <how it would be undone>
 Risk: <chance 1-3> x <impact 1-3> = <score> — <the most likely way this goes wrong>
+Tests: relevant | not enough — <the tests that would fail if this change broke>
+Scope: inside | outside — <what is outside>
+Protected: none | <subsystem>
 ```
 
 **Door.** Two-way means reverting the commit, and redeploying if needed, restores the earlier behaviour with nothing lost and nobody outside affected. Otherwise it is one-way. These are always one-way: production data or schema changes, deleting data, publishing a package, breaking an API with outside consumers, sending email or messages, taking payments, rotating credentials.
