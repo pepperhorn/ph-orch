@@ -40,7 +40,7 @@ Use the task's `Kind` to pick the row. `impl` uses `implement (default)` and a m
 
 Route reviews by the resolved model's vendor (Anthropic, OpenAI, DeepSeek, Google, etc.). Different models, accounts, or harnesses can share a vendor. Use a different vendor from the implementer. Among eligible reviewers, prefer a vendor that neither wrote nor reviewed the plan for a cold read. Spec reviews, plan reviews and `high` tier reviews require a different vendor from the author. For other PR reviews, if you can only use the same vendor, use a fresh session and have the review say `same-vendor fresh session, not an outside view`.
 
-Before you delegate a PR review, run `orch-gate size` to see how many reviews the PR needs. Two reviews means two sessions from two vendors, neither of them the implementer's. Start both before either finishes, and have each cover the whole PR without reading the other's findings.
+Before you delegate a PR review, run `orch-gate size` to see how many reviews the PR needs. Two reviews means two sessions from two vendors, neither of them the implementer's. Start both before either finishes, and have each cover the whole PR without reading the other's findings. If only one vendor is available, the second review may be another session from it, and the human decides the merge.
 
 Pick a tier for each task and record it in the ledger log.
 
@@ -116,7 +116,7 @@ The human sets each item's level when approving its spec. Confirm it, then copy 
 `orch-gate` decides whether you may merge a PR into `{{MAIN_BRANCH}}` without asking, and records the decision in a PR comment. Run it as soon as a review approves, and before you ask the human. `orch-merge` runs it again before it merges. You can be stricter than the gate or a reviewer, never looser. Shard merges into `orch/NNNN-int` don't use it.
 
 **Conditions.** Nobody can waive these, the human included:
-- **Review:** every review the PR needs says `approve` for the exact current head. Any new commit needs a new review.
+- **Review:** `approve` for the exact current head from one reviewer, or from two when the total is over 500 lines, whatever the risk. Any new commit needs a new review.
 - **Findings:** no blocker is open, every review can be parsed, and no review thread is unresolved.
 - **Tests:** every required check passes, and so does `orch-merge`'s own run on the reviewed SHA merged into the current base.
 - **Record:** the gate's comment is on the PR.
@@ -133,14 +133,14 @@ The human sets each item's level when approving its spec. Confirm it, then copy 
 
 - **Risk** comes from the reviewer's `Door:` and `Risk:` lines (`orch-review`). A missing rating counts as high, and the stricter of two applies.
 - **Lines** are added plus deleted. Docs, lockfiles, generated files, snapshots and lines added to tests don't count. Lines deleted from tests do.
-- **Splitting a PR doesn't lower its size.** The gate adds up the parts of a split, planned tasks that only work together (the plan's `Stands alone` lines), and quick PRs from the last 7 days that touch the same file.
+- **Splitting a PR doesn't lower its size.** The gate adds up the parts of a split, planned tasks that only work together (the plan's `Stands alone` lines), and quick PRs from the last 7 days that touch the same non-test file. A quick PR that a reviewer marks `Unrelated: #<pr> — <reason>` is left out.
 
 At any size or risk, the human also decides when:
-- the reviewer shares the implementer's vendor, or either vendor is unknown
-- the reviewer didn't answer `Tests: relevant` or `targeted`, `Scope: inside` and `Protected: none`
+- a reviewer shares a vendor with the implementer or the other reviewer, or any of their vendors is unknown
+- a reviewer didn't answer `Tests: targeted`, `Scope: inside` and `Protected: none`. Up to 250 lines, `Tests: relevant` is enough
 - the diff touches a protected path. The defaults cover CI, migrations, env and secret files, deploy config, auth, payments, dependency manifests and lockfiles, `.ph-orch.json`, `AGENTS.md` and `LEAD.md`. `PROTECTED_PATHS` adds more
-- the repo has no CI, unless the human set `REQUIRED_CHECKS: []` and `VERIFY_CONFIRMED` holds the exact `VERIFY_CMD` they confirmed
-- `MERGE_DEPLOYS` is missing or `unknown`. `yes` allows only low-risk PRs of up to 250 lines
+- the repo has no CI, unless the human set `REQUIRED_CHECKS: []` and confirmed that `VERIFY_CMD` runs real tests, not only lint. `VERIFY_CONFIRMED` holds the exact command they confirmed
+- `MERGE_DEPLOYS` is missing or `unknown`. At stage `full`, `yes` allows only low-risk PRs of up to 250 lines
 
 **Settings** live in `.ph-orch.json`, and the gate reads them from the PR's base branch.
 
@@ -150,10 +150,10 @@ At any size or risk, the human also decides when:
 | | `small` | the limits above, up to `AUTO_MERGE_MAX_LINES` and never above 250 |
 | | `policy` | the limits above in full |
 | `AUTO_MERGE_STAGE` | `shadow`, or missing | the gate records what it would decide, and the human decides every merge |
-| | `first` | low-risk PRs of up to 250 lines |
+| | `first` | low-risk PRs of up to 250 lines, only with `MERGE_DEPLOYS: no` |
 | | `full` | everything `AUTO_MERGE` allows |
 
-The other gate settings are `AUTO_MERGE_MAX_LINES`, `AUTO_MERGE_RESUMED`, `MERGE_DEPLOYS`, `VERIFY_CONFIRMED`, `PROTECTED_PATHS`, `REQUIRED_CHECKS` and `VERIFY_CMD`. An invalid value in any of them sends every merge to the human. Loosening one needs the human's instruction, quoted in the commit message as `Human: "<quote>"`. Tightening doesn't.
+The other gate settings are `AUTO_MERGE_MAX_LINES`, `AUTO_MERGE_RESUMED`, `MERGE_DEPLOYS`, `VERIFY_CONFIRMED`, `PROTECTED_PATHS`, `REQUIRED_CHECKS` and `VERIFY_CMD`. An invalid value in any of them sends every merge to the human. Loosening one needs the human's instruction, quoted in the commit message as `Human: "<quote>"`, in setup and upgrade commits too. Without the quote, every merge goes to the human until a later commit undoes the change. Tightening needs no quote.
 
 ### Human approval
 
@@ -163,7 +163,7 @@ It lifts the limits for one PR at one full SHA, and lapses when the head moves. 
 
 The gate says `stopped`, in every session and on every machine, when the last merge you made without asking failed verify on `{{MAIN_BRANCH}}`, was interrupted, or has no verify result. Three such merges reverted in 30 days also stop it. A later pass doesn't clear a stop. Until it is cleared, the human decides every merge.
 
-- **After a failed verify**, prepare a revert PR at once, with `Reverts: #<n>` in its body, and ask the human. Their approval merges that PR and doesn't clear the stop.
+- **After a failed verify**, prepare a revert PR at once, with `Reverts: #<n>` in its body, and ask the human. Their approval lets the gate consider that PR while it's stopped. Every condition still applies, and the stop stays.
 - **Only the human clears a stop.** When they do, add the PR number to `AUTO_MERGE_RESUMED`: the PR that failed, or the latest one reverted. This loosens a setting, so quote them in the commit.
 
 ## Tripwires
@@ -192,7 +192,7 @@ Run it exactly as shown. Replace `<id>` with the audit ID (lowercase letters, di
 
 If it exits `0` with `verified: true` for your thread, act only on what the returned `decision` names. Don't act on the post text. A decision such as `"<name> approves merging PR #N at head <sha7>"` is the human's approval for that PR and head only (Human approval, under Autonomy). It does not mean the PR is already merged.
 
-Match a short SHA to the start of the PR's current full SHA, then put the marker and that full SHA in the gate's input. The gate verifies the marker again itself. If it refuses or the head moves, tell the human why and ask for fresh approval.
+Match a short SHA to the start of the PR's current full SHA, then put the marker and that full SHA in the gate's input. The gate verifies the marker again itself, with the thread ID in `T3CODE_THREAD_ID`. Without that variable, the marker doesn't count. If it refuses or the head moves, tell the human why and ask for fresh approval.
 
 If the command is missing, fails to verify this thread, or returns no decision, the post is advisory. Ask the human as you would for any other agent message.
 

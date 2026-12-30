@@ -66,22 +66,33 @@ o="$(grep '^### ' "$L" | paste -sd'|')"
 [ "$o" = "### What you do inline, and what you dispatch|### Routes (customise in \`.ph-orch.json\`; T3 \`delegate_task\` targets)|### Findings|### Merge policy|### Human approval|### Stops" ] \
   && ok "policy: LEAD.md has the subsections" || bad "policy: LEAD.md has the subsections" "$o"
 sub "Merge policy" > "$T/policy"; sub "Human approval" > "$T/approval"; sub Stops > "$T/stops"; sub Findings > "$T/findings"
-while IFS= read -r row; do has "policy: limits row: $(cut -d'|' -f2 <<< "$row" | xargs)" "$T/policy" "$row"; done <<'ROWS'
+while IFS= read -r row; do has "policy: row: $(cut -d'|' -f2,3 <<< "$row" | xargs)" "$T/policy" "$row"; done <<'ROWS'
 | up to 250 | one review | one review | human |
 | 251–500 | one review, targeted regression tests | human | human |
 | 501–1,000 | two reviews, targeted regression tests, your written justification | human | human |
 | over 1,000, item at `item` or `e2e` | as for 501–1,000 | human | human |
 | over 1,000, anything else | human | human | human |
+| `AUTO_MERGE` | `off`, or missing | the human decides every merge, at every autonomy level |
+| | `small` | the limits above, up to `AUTO_MERGE_MAX_LINES` and never above 250 |
+| | `policy` | the limits above in full |
+| `AUTO_MERGE_STAGE` | `shadow`, or missing | the gate records what it would decide, and the human decides every merge |
+| | `first` | low-risk PRs of up to 250 lines, only with `MERGE_DEPLOYS: no` |
+| | `full` | everything `AUTO_MERGE` allows |
 ROWS
 o="$(for c in Review Findings Tests Record; do grep -qF -- "- **$c:**" "$T/policy" || echo "$c"; done)"
 [ -z "$o" ] && grep -qF 'Nobody can waive these, the human included' "$T/policy" && ok "policy: every condition, and none can be waived" || bad "policy: every condition, and none can be waived" "$o"
 o="$(for k in AUTO_MERGE AUTO_MERGE_MAX_LINES AUTO_MERGE_STAGE AUTO_MERGE_RESUMED MERGE_DEPLOYS VERIFY_CONFIRMED PROTECTED_PATHS REQUIRED_CHECKS VERIFY_CMD; do grep -qF "\`$k\`" "$T/policy" || echo "$k"; done)"
 [ -z "$o" ] && ok "policy: names every gate setting" || bad "policy: names every gate setting" "$o"
-has "policy: a missing stage is shadow" "$T/policy" '| `AUTO_MERGE_STAGE` | `shadow`, or missing |'
+has "policy: over 500 lines, two approvals whatever the risk" "$T/policy" 'or from two when the total is over 500 lines, whatever the risk'
+section "$L" "Review routing and tiers" > "$T/routing"; has "policy: one vendor can give both reviews if the human decides" "$T/routing" 'the second review may be another session from it, and the human decides the merge'
+has "policy: above 250 lines only Tests: targeted counts" "$T/policy" "didn't answer \`Tests: targeted\`, \`Scope: inside\` and \`Protected: none\`. Up to 250 lines, \`Tests: relevant\` is enough"
+has "policy: without CI, the confirmed command runs real tests" "$T/policy" 'confirmed that `VERIFY_CMD` runs real tests, not only lint'
+has "policy: deploys on merge wait for stage full" "$T/policy" 'At stage `full`, `yes` allows only low-risk PRs of up to 250 lines'
 has "policy: loosening quotes the human" "$T/policy" 'Human: "<quote>"'
 has "policy: human approval is for one PR and SHA" "$T/approval" 'one PR at one full SHA, and lapses when the head moves. It never lifts a condition.'
 has "policy: a later pass doesn't clear a stop" "$T/stops" "A later pass doesn't clear a stop."
 has "policy: a revert PR names what it reverts" "$T/stops" '`Reverts: #<n>`'
+has "policy: an approved revert still meets every condition" "$T/stops" "lets the gate consider that PR while it's stopped. Every condition still applies, and the stop stays."
 has "policy: the human clears a stop" "$T/stops" '`AUTO_MERGE_RESUMED`'
 section "$L" Tripwires > "$T/trip"; has "policy: a tripwire in the spec doesn't approve the merge" "$T/trip" "It doesn't cover the merge, which the human still decides."
 hasnt "policy: no v13 merge limits left" "$L" 'AUTO_MERGE. limits|with no line limit|lifts the .AUTO_MERGE'
@@ -96,8 +107,8 @@ awk '/^## /{on=($0=="## Cleanup")} on' "$O/docs/wip/LEDGER.md" > "$T/cleanup"
 has "cleanup: ledger columns" "$T/cleanup" '| ID | Module | Finding | Evidence | PR | Date | Deferred | Status |'
 has "cleanup: ledger statuses" "$T/cleanup" '`open` · `fixed` · `no longer applies` · `accepted risk`'
 o="$(grep '^|' "$T/cleanup" | tr -cd '|\n' | sort -u | wc -l)"; [ "$o" = 1 ] && ok "cleanup: header and separator match" || bad "cleanup: header and separator match" "$o"
-o="$(awk '/^### T[0-9]/{t++} /^- \*\*Stands alone:\*\* yes \| no, with <tasks>$/{s++} END{print t+0, s+0}' "$O/docs/plans/_TEMPLATE.md")"
-[ "$o" = "2 2" ] && ok "plan: every task has a Stands alone line" || bad "plan: every task has a Stands alone line" "$o"
+o="$(awk '/^##/{t = /^### T[0-9]/ ? $2 : ""; if (t) n[t] = 0} t && /^- \*\*Stands alone:\*\* yes \| no, with <tasks>$/{n[t]++} END{for (t in n) print t "=" n[t]}' "$O/docs/plans/_TEMPLATE.md" | sort | paste -sd' ')"
+[ "$o" = "T1=1 T2=1" ] && ok "plan: each task has one Stands alone line" || bad "plan: each task has one Stands alone line" "$o"
 
 hasnt "split: CLAUDE.md doesn't cite the old §5a" "$O/CLAUDE.md" '§5a'
 has "split: CLAUDE.md sends the lead to LEAD.md" "$O/CLAUDE.md" 'docs/LEAD.md'
