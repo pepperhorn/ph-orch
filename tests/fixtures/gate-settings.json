@@ -1,0 +1,1028 @@
+{
+ "about": "Shared by tests/gate-test.sh and tests/hooks-test.sh. See docs/plans/kit-v14.md, Settings. 'parsed' is how 'after' is read; keys in 'invalid' parse to null and send every merge to the human. 'change' compares before with after: looser wins if any key is looser. Making a key invalid is stricter, repairing one is looser.",
+ "cases": [
+  {
+   "name": "no keys at all",
+   "before": {},
+   "after": {},
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "same"
+  },
+  {
+   "name": "a key that isn't a gate setting",
+   "before": {
+    "SCAN_DAYS": 7
+   },
+   "after": {
+    "SCAN_DAYS": 14
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "same"
+  },
+  {
+   "name": "writing out a default",
+   "before": {},
+   "after": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_STAGE": "shadow",
+    "MERGE_DEPLOYS": "unknown"
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "same"
+  },
+  {
+   "name": "off to small",
+   "before": {
+    "AUTO_MERGE": "off"
+   },
+   "after": {
+    "AUTO_MERGE": "small"
+   },
+   "parsed": {
+    "AUTO_MERGE": "small",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "looser"
+  },
+  {
+   "name": "small to policy",
+   "before": {
+    "AUTO_MERGE": "small"
+   },
+   "after": {
+    "AUTO_MERGE": "policy"
+   },
+   "parsed": {
+    "AUTO_MERGE": "policy",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "looser"
+  },
+  {
+   "name": "policy to off",
+   "before": {
+    "AUTO_MERGE": "policy"
+   },
+   "after": {
+    "AUTO_MERGE": "off"
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "stricter"
+  },
+  {
+   "name": "policy removed",
+   "before": {
+    "AUTO_MERGE": "policy"
+   },
+   "after": {},
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "stricter"
+  },
+  {
+   "name": "unknown AUTO_MERGE value",
+   "before": {
+    "AUTO_MERGE": "small"
+   },
+   "after": {
+    "AUTO_MERGE": "Policy"
+   },
+   "parsed": {
+    "AUTO_MERGE": null,
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [
+    "AUTO_MERGE"
+   ],
+   "change": "stricter"
+  },
+  {
+   "name": "invalid AUTO_MERGE repaired",
+   "before": {
+    "AUTO_MERGE": "Policy"
+   },
+   "after": {
+    "AUTO_MERGE": "policy"
+   },
+   "parsed": {
+    "AUTO_MERGE": "policy",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "looser"
+  },
+  {
+   "name": "legacy string becomes the same number",
+   "before": {
+    "AUTO_MERGE_MAX_LINES": "20"
+   },
+   "after": {
+    "AUTO_MERGE_MAX_LINES": 20
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 20,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "same"
+  },
+  {
+   "name": "legacy string is read as a number",
+   "before": {
+    "AUTO_MERGE_MAX_LINES": "20"
+   },
+   "after": {
+    "AUTO_MERGE_MAX_LINES": "20"
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 20,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "same"
+  },
+  {
+   "name": "raising the line limit",
+   "before": {
+    "AUTO_MERGE_MAX_LINES": "20"
+   },
+   "after": {
+    "AUTO_MERGE_MAX_LINES": "50"
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "looser"
+  },
+  {
+   "name": "lowering the line limit",
+   "before": {
+    "AUTO_MERGE_MAX_LINES": 50
+   },
+   "after": {
+    "AUTO_MERGE_MAX_LINES": 20
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 20,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "stricter"
+  },
+  {
+   "name": "removing a limit below the default",
+   "before": {
+    "AUTO_MERGE_MAX_LINES": 20
+   },
+   "after": {},
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "looser"
+  },
+  {
+   "name": "above the cap reads as the cap",
+   "before": {
+    "AUTO_MERGE_MAX_LINES": 250
+   },
+   "after": {
+    "AUTO_MERGE_MAX_LINES": 400
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 250,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "same"
+  },
+  {
+   "name": "line limit isn't a number",
+   "before": {
+    "AUTO_MERGE_MAX_LINES": 20
+   },
+   "after": {
+    "AUTO_MERGE_MAX_LINES": "lots"
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": null,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [
+    "AUTO_MERGE_MAX_LINES"
+   ],
+   "change": "stricter"
+  },
+  {
+   "name": "negative line limit",
+   "before": {
+    "AUTO_MERGE_MAX_LINES": 20
+   },
+   "after": {
+    "AUTO_MERGE_MAX_LINES": -1
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": null,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [
+    "AUTO_MERGE_MAX_LINES"
+   ],
+   "change": "stricter"
+  },
+  {
+   "name": "shadow to first",
+   "before": {},
+   "after": {
+    "AUTO_MERGE_STAGE": "first"
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "first",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "looser"
+  },
+  {
+   "name": "full to first",
+   "before": {
+    "AUTO_MERGE_STAGE": "full"
+   },
+   "after": {
+    "AUTO_MERGE_STAGE": "first"
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "first",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "stricter"
+  },
+  {
+   "name": "unknown stage",
+   "before": {
+    "AUTO_MERGE_STAGE": "first"
+   },
+   "after": {
+    "AUTO_MERGE_STAGE": "on"
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": null,
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [
+    "AUTO_MERGE_STAGE"
+   ],
+   "change": "stricter"
+  },
+  {
+   "name": "clearing a stop",
+   "before": {
+    "AUTO_MERGE_RESUMED": [
+     12
+    ]
+   },
+   "after": {
+    "AUTO_MERGE_RESUMED": [
+     12,
+     31
+    ]
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [
+     12,
+     31
+    ],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "looser"
+  },
+  {
+   "name": "same resumed PRs in another order",
+   "before": {
+    "AUTO_MERGE_RESUMED": [
+     12,
+     31
+    ]
+   },
+   "after": {
+    "AUTO_MERGE_RESUMED": [
+     31,
+     12
+    ]
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [
+     31,
+     12
+    ],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "same"
+  },
+  {
+   "name": "withdrawing a resume",
+   "before": {
+    "AUTO_MERGE_RESUMED": [
+     12
+    ]
+   },
+   "after": {},
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "stricter"
+  },
+  {
+   "name": "resumed isn't a list",
+   "before": {
+    "AUTO_MERGE_RESUMED": [
+     12
+    ]
+   },
+   "after": {
+    "AUTO_MERGE_RESUMED": 12
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": null,
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [
+    "AUTO_MERGE_RESUMED"
+   ],
+   "change": "stricter"
+  },
+  {
+   "name": "unknown to yes",
+   "before": {},
+   "after": {
+    "MERGE_DEPLOYS": "yes"
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "yes",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "looser"
+  },
+  {
+   "name": "yes to no",
+   "before": {
+    "MERGE_DEPLOYS": "yes"
+   },
+   "after": {
+    "MERGE_DEPLOYS": "no"
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "no",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "looser"
+  },
+  {
+   "name": "no to yes",
+   "before": {
+    "MERGE_DEPLOYS": "no"
+   },
+   "after": {
+    "MERGE_DEPLOYS": "yes"
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "yes",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "stricter"
+  },
+  {
+   "name": "boolean instead of a word",
+   "before": {
+    "MERGE_DEPLOYS": "yes"
+   },
+   "after": {
+    "MERGE_DEPLOYS": false
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": null,
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [
+    "MERGE_DEPLOYS"
+   ],
+   "change": "stricter"
+  },
+  {
+   "name": "confirming the verify command",
+   "before": {
+    "VERIFY_CMD": "npm test"
+   },
+   "after": {
+    "VERIFY_CMD": "npm test",
+    "VERIFY_CONFIRMED": "npm test"
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": "npm test",
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": "npm test"
+   },
+   "invalid": [],
+   "change": "looser"
+  },
+  {
+   "name": "removing the confirmation",
+   "before": {
+    "VERIFY_CMD": "npm test",
+    "VERIFY_CONFIRMED": "npm test"
+   },
+   "after": {
+    "VERIFY_CMD": "npm test"
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": "npm test"
+   },
+   "invalid": [],
+   "change": "stricter"
+  },
+  {
+   "name": "verify command changed, old confirmation left",
+   "before": {
+    "VERIFY_CMD": "npm test",
+    "VERIFY_CONFIRMED": "npm test"
+   },
+   "after": {
+    "VERIFY_CMD": "true",
+    "VERIFY_CONFIRMED": "npm test"
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": "npm test",
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": "true"
+   },
+   "invalid": [],
+   "change": "looser"
+  },
+  {
+   "name": "adding a protected path",
+   "before": {
+    "PROTECTED_PATHS": [
+     "infra/**"
+    ]
+   },
+   "after": {
+    "PROTECTED_PATHS": [
+     "infra/**",
+     "billing/**"
+    ]
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [
+     "infra/**",
+     "billing/**"
+    ],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "stricter"
+  },
+  {
+   "name": "removing a protected path",
+   "before": {
+    "PROTECTED_PATHS": [
+     "infra/**",
+     "billing/**"
+    ]
+   },
+   "after": {
+    "PROTECTED_PATHS": [
+     "infra/**"
+    ]
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [
+     "infra/**"
+    ],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "looser"
+  },
+  {
+   "name": "swapping a protected path",
+   "before": {
+    "PROTECTED_PATHS": [
+     "infra/**"
+    ]
+   },
+   "after": {
+    "PROTECTED_PATHS": [
+     "billing/**"
+    ]
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [
+     "billing/**"
+    ],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "looser"
+  },
+  {
+   "name": "protected paths isn't a list",
+   "before": {
+    "PROTECTED_PATHS": [
+     "infra/**"
+    ]
+   },
+   "after": {
+    "PROTECTED_PATHS": "infra/**"
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": null,
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [
+    "PROTECTED_PATHS"
+   ],
+   "change": "stricter"
+  },
+  {
+   "name": "null checks to no CI",
+   "before": {
+    "REQUIRED_CHECKS": null
+   },
+   "after": {
+    "REQUIRED_CHECKS": []
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": [],
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "looser"
+  },
+  {
+   "name": "null checks to a named list, which ignores the rest",
+   "before": {
+    "REQUIRED_CHECKS": null
+   },
+   "after": {
+    "REQUIRED_CHECKS": [
+     "build"
+    ]
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": [
+     "build"
+    ],
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "looser"
+  },
+  {
+   "name": "named checks back to null",
+   "before": {
+    "REQUIRED_CHECKS": [
+     "build"
+    ]
+   },
+   "after": {},
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "looser"
+  },
+  {
+   "name": "adding a required check",
+   "before": {
+    "REQUIRED_CHECKS": [
+     "build"
+    ]
+   },
+   "after": {
+    "REQUIRED_CHECKS": [
+     "build",
+     "test"
+    ]
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": [
+     "build",
+     "test"
+    ],
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "stricter"
+  },
+  {
+   "name": "removing a required check",
+   "before": {
+    "REQUIRED_CHECKS": [
+     "build",
+     "test"
+    ]
+   },
+   "after": {
+    "REQUIRED_CHECKS": [
+     "build"
+    ]
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": [
+     "build"
+    ],
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "looser"
+  },
+  {
+   "name": "no CI to a named check",
+   "before": {
+    "REQUIRED_CHECKS": []
+   },
+   "after": {
+    "REQUIRED_CHECKS": [
+     "build"
+    ]
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": [
+     "build"
+    ],
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "stricter"
+  },
+  {
+   "name": "required checks isn't a list",
+   "before": {
+    "REQUIRED_CHECKS": [
+     "build"
+    ]
+   },
+   "after": {
+    "REQUIRED_CHECKS": "build"
+   },
+   "parsed": {
+    "AUTO_MERGE": "off",
+    "AUTO_MERGE_MAX_LINES": 50,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [
+    "REQUIRED_CHECKS"
+   ],
+   "change": "stricter"
+  },
+  {
+   "name": "one looser and one stricter key",
+   "before": {
+    "AUTO_MERGE": "small",
+    "AUTO_MERGE_MAX_LINES": 50
+   },
+   "after": {
+    "AUTO_MERGE": "policy",
+    "AUTO_MERGE_MAX_LINES": 20
+   },
+   "parsed": {
+    "AUTO_MERGE": "policy",
+    "AUTO_MERGE_MAX_LINES": 20,
+    "AUTO_MERGE_STAGE": "shadow",
+    "AUTO_MERGE_RESUMED": [],
+    "MERGE_DEPLOYS": "unknown",
+    "VERIFY_CONFIRMED": null,
+    "PROTECTED_PATHS": [],
+    "REQUIRED_CHECKS": null,
+    "VERIFY_CMD": null
+   },
+   "invalid": [],
+   "change": "looser"
+  }
+ ]
+}
