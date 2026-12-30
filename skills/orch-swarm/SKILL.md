@@ -65,7 +65,7 @@ A **wave** is the shards at one dependency level, including any fix or interface
   ```
   - It needs an `approve` verdict for the current head and a passing shard Verify, with one `--verify` per command. The logged acceptance (or confirmed `e2e`) stands in for the merge gate, which shards don't use, so check for yourself that no blocker is open. Tripwires still stop you.
   - On this base `orch-merge` waives required check names, but a **reported** check that is pending or failed still stops the merge. Handle every outcome as in "F. Merge". Don't add a CI label to a shard PR.
-  - On `merged`, a merge that `orch-sweep` recovers included, skip the item verification and closing in "F. Merge": both wait for the final PR. Run `orch-ledger set <K> --status merged --waiting "deps: final PR" --log "<PR url> merged into orch/NNNN-int"`.
+  - On `merged`, a merge that `orch-sweep` recovers included, skip the closing in "F. Merge": it waits for the final PR. Run `orch-ledger set <K> --status merged --waiting "deps: final PR" --log "<PR url> merged into orch/NNNN-int"`.
   - `kept` may list the `t3/…` branch the worktree started on, because it sits on docs commits that only `$MAIN` has. The final PR can do the same. Remove it with `orch-dispatch` "Safe removal": `orch-cleanup --safe $REMOTE/$MAIN --branch <t3/… branch>`.
   - Update a shard branch from `orch/NNNN-int` only on `conflict`, or when it needs a contract merged since it started. The new head needs a review.
 - **Verify the wave** yourself, in the turn its last shard merges. If you can't, set the integration row to `--waiting "lead: verify wave <n>"`. Run one command per step and check its result before the next. Steps 4 and 5 run in the scratch worktree, the rest in your main checkout:

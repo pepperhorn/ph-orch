@@ -169,6 +169,7 @@ lines() { change "seq_lines 1000 $((999 + $1)) > src/new.js"; }   # PR 1 becomes
 
 gate() { O="$("$T/kit/scripts/orch-gate" "$@" 2>"$T/stderr")"; RC=$?; }
 check() { gate check 1 --input "$IN"; }
+merge() { O="$("$T/kit/scripts/orch-merge" 1 --sha "$SHA" "$@" 2>"$T/stderr")"; RC=$?; }
 is() { [ "$RC" = "$1" ] && jq -es "length == 1 and (.[0] | $2)" >/dev/null 2>&1 <<< "$O"; }
 want() { if is "$2" "$3"; then ok "$1"; else bad "$1" "rc=$RC $(jq -c '{outcome,by,would,reasons,size,error}' <<< "$O" 2>/dev/null || echo "$O") $(head -c 600 "$T/stderr")"; fi; }
 yes() { check; want "$1" 0 '.outcome == "allowed" and .by == "policy" and .reasons == []'; }
@@ -355,6 +356,31 @@ if part findings-prose; then
   approved; edit_pr 1 '.reviews += [{url:"u", state:"CHANGES_REQUESTED", body:"", submittedAt:"2026-12-01T00:00:00Z", commit:null}]'; only "findings: an empty request for changes" not-ready review-unparsed
   approved; edit_pr 1 '.threads = [range(130) | {isResolved:(. != 120)}]'; only "findings: an unresolved thread on the second page" not-ready threads-unresolved
   approved; edit_pr 1 '.threads = [{isResolved:true}]'; echo threads > "$FAKE/cut"; only "findings: an incomplete list of threads" not-ready evidence-unreadable
+  # a review from before v14: a verdict, and numbered prose
+  V13="Verdict: changes-requested
+
+1. src/new.js:3 crashes on an empty list. Return early.
+2. The helper duplicates src/shared.js.
+
+**Coverage**: the whole diff"
+  v13() { fresh; post "$V13"; P="$RURL"; change 'echo fix >> src/new.js'; }
+  v13; review a 1 Anthropic; only "findings: a v13 review that requests changes blocks" not-ready review-unparsed
+  input --arg s "$SHA" '.humanApproval = {source:"thread", quote:"merge it", pr:1, sha:$s}'; no "findings: also with the human's approval" not-ready review-unparsed
+  fresh; post "$V13"; listed a 1 Anthropic full; no "findings: listed, it is no approval either" not-ready review-not-approved
+  check; want "findings: and the gate says to recover it" 2 'any(.reasons[]; .code == "review-invalid" and (.detail | test("recovered")))'
+  v13; review a 1 Anthropic "Recovers: $P"; no "findings: a bare recovery of it doesn't lose its findings" not-ready recovery-invalid
+  v13; review a 1 Anthropic "Recovers: $P
+- [R1a-1] blocker — app — src/new.js:3 — crashes on an empty list
+- [R1a-2] cleanup — app — src/new.js:9 — a duplicate helper" changes-requested; no "findings: recovered, its open blocker still blocks" not-ready blocker-open
+  review a 2 Anthropic "- [R1a-1] fixed — returns early"; yes "findings: until a later review closes it"
+  v13; review a 1 Anthropic "Recovers: $P
+- [R1a-1] blocker — app — src/new.js:3 — crashes on an empty list
+- [R1a-1] fixed — returns early at this head
+- [R1a-2] cleanup — app — src/new.js:9 — a duplicate helper"; yes "findings: or it is recovered with its fix in one review"
+  check; merge; want "findings: and then it merges" 0 '.outcome == "merged" and .evidence.gate.by == "policy"'
+  # from v14 on, such a review only repeats a blocker that is still open. In the input it stays readable
+  approved; review a 2 Anthropic "- [R2a-1] blocker — app — x:1 — y" changes-requested; review a 3 Anthropic "" changes-requested; check; want "findings: a round that only repeats an open blocker needs no recovery" 2 '.outcome == "not-ready" and ([.reasons[].code] | unique) == ["blocker-open","review-not-approved"]'
+  review a 4 Anthropic "- [R2a-1] fixed — yes"; yes "findings: and the next one closes it"
   # the example that reviewers copy
   sed -n '/<!-- example:begin -->/,/<!-- example:end -->/p' "$KIT/skills/orch-review/SKILL.md" | sed '1d;$d' > "$T/example"
   if [ -s "$T/example" ]; then
@@ -387,6 +413,22 @@ if part limits-stages; then
   fresh; settings '.AUTO_MERGE_STAGE = "first"'; lines 251; review a 1 Anthropic; check; want "limits: stage first, 251 lines" 2 '.outcome == "human" and .would == "allowed" and [.reasons[].code] == ["stage-first"]'
   fresh; settings '.AUTO_MERGE_STAGE = "first"'; RISK="2 x 2 = 4 — x" review a 1 Anthropic; only "limits: stage first, medium risk" human stage-first
   approved; settings '.AUTO_MERGE_STAGE = "first" | .MERGE_DEPLOYS = "yes"'; only "limits: stage first, where merges deploy" human stage-first
+  # the kit's own cap, over every repo's stage
+  G="$T/kit/scripts/orch-gate"; cp "$G" "$T/shipped"
+  if [ "$(head -n 60 "$G" | grep -c '^MAX_STAGE=full$')" = 1 ]; then ok "cap: shipped as full, in one line near the top"; else bad "cap: shipped as full, in one line near the top" "$(grep -n MAX_STAGE "$G")"; fi
+  cap() { sed "s/^MAX_STAGE=full\$/$1/" "$T/shipped" > "$G"; }
+  capped() { approved; settings ".AUTO_MERGE_STAGE = \"$1\""; }
+  for v in full first; do cap "MAX_STAGE=$v"; capped full; yes "cap: $v lets a small low-risk PR merge"; capped shadow; only "cap: $v doesn't raise a repo's shadow" human stage-shadow; done
+  for v in full first; do
+    cap "MAX_STAGE=$v"; fresh; lines 251; review a 1 Anthropic
+    if [ "$v" = full ]; then yes "cap: full leaves stage full alone"; settings '.AUTO_MERGE_STAGE = "first"'; only "cap: and stage first" human stage-first; else only "cap: first holds stage full to first" human stage-first; fi
+  done
+  while IFS='|' read -r name line; do
+    cap "$line"; for s in full first; do capped "$s"; check; want "cap: $name sends stage $s to the human" 2 '.outcome == "human" and .would == "allowed" and [.reasons[].code] == ["stage-shadow"] and (.reasons[0].detail | test("MAX_STAGE"))'; done
+  done <<< $'shadow|MAX_STAGE=shadow\nempty|MAX_STAGE=\nmissing|\nunknown|MAX_STAGE=on\nanother case|MAX_STAGE=Full'
+  cap MAX_STAGE=shadow; capped full; input --arg s "$SHA" '.humanApproval = {source:"thread", quote:"yes", pr:1, sha:$s}'; check; want "cap: the human can still approve" 0 '.by == "human"'
+  cp "$T/shipped" "$G"; approved; check; cap MAX_STAGE=shadow; gate final 1 --sha "$SHA"; want "cap: it holds for a PR that was allowed before" 2 '.outcome == "human" and .authorised == null'
+  cp "$T/shipped" "$G"
   # deploys
   approved; settings 'del(.MERGE_DEPLOYS)'; only "limits: nobody said whether a merge deploys" human deploys-unknown
   approved; settings '.MERGE_DEPLOYS = "yes"'; yes "limits: a deploy, small and low"
@@ -460,6 +502,14 @@ if part related; then
   review a 2 Anthropic "Unrelated: #8 — another feature"; input --arg u "$RURL" '.unrelated[0].url = $u'; check; want "related: a reviewer can exclude one" 0 '.size.total == 102 and .size.related == [] and (.size.unrelated | length == 1 and .[0].pr == 8 and .[0].reason == "another feature")'
   input '.unrelated[0].reason = "same feature"'; check; recorded "related: with the reviewer's reason and not the lead's" '.input.unrelated[0] == {pr:8, url:.size.unrelated[0].url} and .size.unrelated[0].reason == "another feature"'
   onmain "sed -i 's/thread:rev-a2/thread:impl/' $L"; input '.reviews[1].thread = "thread:impl"'; no "related: the implementer can't exclude one" not-ready unrelated-invalid
+  # an exclusion holds for one head. PR 1 goes on to change a line that PR 8 brought in
+  quick 'seq_lines 700 899 >> src/shared.js'; change 'git fetch -q; git merge -q origin/main; sed -i "s/^line 1\$/x/" src/shared.js'; review a 1 Anthropic "Unrelated: #8 — another feature"; input --arg u "$RURL" '.unrelated = [{pr:8, url:$u}]'
+  settings '.AUTO_MERGE = "small" | .AUTO_MERGE_MAX_LINES = 100'; yes "related: excluded at this head"; gate size 1 --input "$IN"; want "related: also by size" 0 '.size.total == 12 and .size.related == []'
+  change 'sed -i "s/^line 800\$/x/" src/shared.js'; gate size 1 --input "$IN"; want "related: after a new commit, size counts it again, so the reviewer sees it" 0 '.size.total == 214 and .size.related[0].pr == 8'
+  review a 2 Anthropic; no "related: and an approval that doesn't repeat the line doesn't exclude it" not-ready unrelated-invalid
+  input 'del(.unrelated)'; only "related: without the old entry its lines count" human size-limit
+  review a 3 Anthropic "Unrelated: #8 — still another feature"; input --arg u "$RURL" '.unrelated = [{pr:8, url:$u}]'; yes "related: until an approval of the new head repeats it"
+  review a 4 Anthropic "Unrelated: #8 — x"$'\n'"- [R4a-1] blocker — app — x:1 — y" changes-requested; input --arg u "$RURL" '.unrelated[0].url = $u'; no "related: a review that requests changes can't exclude one" not-ready unrelated-invalid
   quick 'seq_lines 700 1300 >> src/shared.js'; change 'git fetch -q; git merge -q origin/main; echo x >> src/shared.js'; review a 1 Anthropic; input '.justification = "x"'; only "related: 611 lines need two reviews" not-ready reviews-needed
   edit_pr 8 '.mergeCommit = null'; only "related: also if GitHub doesn't say what was merged" not-ready evidence-unreadable
   quick 'seq_lines 700 899 >> src/shared.js'; onmain "sed -i '/^| 0008 /d' $L"; change 'git fetch -q; git merge -q origin/main; echo x >> src/shared.js'; review a 1 Anthropic; check; want "related: a PR that nothing calls quick" 0 '.size.total == 11'
@@ -654,7 +704,6 @@ if part record; then
   approved; printf '#!/bin/bash\ncd "%s" && echo z >> src/new.js && git commit -qam z && git push -qf origin HEAD:refs/pull/1/head\n' "$W" > "$FAKE/on-threads"; chmod +x "$FAKE/on-threads"; only "record: a head that moves while it is read" not-ready evidence-unreadable
 fi
 
-merge() { O="$("$T/kit/scripts/orch-merge" 1 --sha "$SHA" 2>"$T/stderr")"; RC=$?; }
 merges() { grep -c '^pr merge' "$FAKE/calls"; }
 unmerged() { if is 2 "$2 and .merged == false" && [ "$(merges)" = 0 ]; then ok "$1"; else bad "$1" "rc=$RC $O"; fi; }
 if part merge; then
@@ -712,6 +761,10 @@ if part recover; then
   settings '.VERIFY_CMD = "true"'; merge; want "recover: once it passes, the run finishes" 0 '.outcome == "merged"'
   happened "recover: the pass is added" '[.[].outcome | values] == ["failed","passed"]'
   next; want "recover: and a fresh session is still stopped" 2 '.outcome == "stopped" and .reasons[0].code == "main-verify-failed"'
+  # the item's last task: VERIFY_CMD passes on main, and the whole-item check passes only on the candidate
+  approved; check; merge --verify "git rev-parse -q --verify MERGE_HEAD"; want "recover: the whole-item check fails on main" 1 '.outcome == "main-verify-failed" and .merged == true'
+  happened "recover: and there is no pass before it" '[.[].outcome | values] == ["failed"]'
+  next; want "recover: so the next PR is stopped" 2 '.outcome == "stopped" and [.reasons[].code] == ["main-verify-failed"]'
   # killed between the merge and the result
   killed() { approved; check; settings ".VERIFY_CMD = \"if git rev-parse -q --verify MERGE_HEAD; then true; else touch '$FAKE/running'; sleep 20; fi\""; "$T/kit/scripts/orch-merge" 1 --sha "$SHA" > "$T/o1" 2>/dev/null & local pid=$!
     for _ in $(seq 400); do [ -e "$FAKE/running" ] && break; sleep 0.05; done; kill -TERM "$pid"; wait "$pid"; O="$(cat "$T/o1")"; settings '.VERIFY_CMD = "true"'; }

@@ -771,7 +771,10 @@ fi
 if part verify; then
 merge_repo; main_moves b two; merge --verify "echo task >> '$FAKE/task'; grep -q two b && grep -q feature a"
 check "verify: --verify runs on the merged candidate" "$RC $O" is 0 ".evidence.verified[0].commands | length == 2"
-check "verify: once, before the merge" "" [ "$(wc -l < "$FAKE/task") $(verifies)" = "1 2" ]
+check "verify: and again on main, like VERIFY_CMD" "$O" [ "$(wc -l < "$FAKE/task") $(verifies) $(jq '.evidence.verified[1].commands | length' <<< "$O")" = "2 2 2" ]
+merge_repo; merge --verify true --verify "git rev-parse -q --verify MERGE_HEAD"   # true before the merge, false after
+check "verify: a --verify that fails only on main is main-verify-failed" "$RC $O" is 1 '.outcome == "main-verify-failed" and .merged == true and .evidence.command == "git rev-parse -q --verify MERGE_HEAD" and .removed == []'
+check "verify: and the gate never hears that main passed" "$(cat "$FAKE/gate")" gate_calls "final 1 --sha $SHA" "result 1 --verify failed"
 merge_repo; merge --verify true --verify "echo nope; exit 3"; outcome "verify: a failing --verify stops the merge" 2 verify-failed '.command == "echo nope; exit 3" and .output == "nope\n"'
 merge_repo; git clone -q "$T/origin.git" "$T/w9"; (cd "$T/w9" && jq '.VERIFY_CMD="exit 1"' .ph-orch.json > .p && mv .p .ph-orch.json && git commit -qam strict && git push -q); merge
 outcome "verify: uses VERIFY_CMD from the fetched base" 2 verify-failed '.command == "exit 1"'
@@ -787,7 +790,7 @@ merge_repo; git clone -q "$T/origin.git" "$T/w9"
 policy --arg v "echo v >> '$FAKE/verified'; [ -e '$FAKE/once' ] || { touch '$FAKE/once'; cd '$T/w9' && git pull -q && echo three > b && git commit -qam three && git push -q; }" '.VERIFY_CMD=$v'
 merge --verify "echo t >> '$FAKE/task'"
 check "verify: a base that moves is verified again" "$RC $O" is 0 ".evidence.verified[1].commit == \"$(git -C "$T/w9" rev-parse HEAD)\""
-check "verify: both commands on both attempts, then main" "" [ "$(verifies) $(wc -l < "$FAKE/task")" = "3 2" ]
+check "verify: both commands on both attempts, then main" "" [ "$(verifies) $(wc -l < "$FAKE/task")" = "3 3" ]
 
 fi
 

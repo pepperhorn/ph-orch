@@ -34,6 +34,12 @@
 #   pending:   checks-pending. Also listed with a human decision, for checks that are still outstanding
 # A finding in the record has id, class, module, file ("path:line"), text, state and closedBy (a review URL, or null).
 set +e -uo pipefail
+
+# The kit's own cap on every repo's AUTO_MERGE_STAGE: full, first or shadow. Merged with shadow here, every merge in every
+# repo goes to the human from each machine's next kit update on. Anything else means shadow. See README, "Turning it off".
+MAX_STAGE=full
+
+case "${MAX_STAGE:-}" in full|first) ;; *) MAX_STAGE=shadow ;; esac
 KIT="$(dirname "$(readlink -f "$0")")/.."
 . "$KIT/hooks/lib.sh" || { echo '{"outcome":"error","error":"hooks/lib.sh could not be loaded"}'; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo '{"outcome":"error","error":"jq is not installed"}'; exit 1; }
@@ -420,7 +426,7 @@ decide() {
   jq -cn --slurpfile in "$PH_TMP/input.json" --slurpfile set "$PH_TMP/settings.json" --slurpfile base "$PH_TMP/base.json" --slurpfile own "$PH_TMP/own.json" \
     --slurpfile rel "$PH_TMP/related.json" --slurpfile reviews "$PH_TMP/reviews.json" --slurpfile threads "$PH_TMP/threads.json" --slurpfile scan "$PH_TMP/scan.json" \
     --slurpfile checks "$PH_TMP/verdict" --slurpfile all "$PH_TMP/checks" --slurpfile approval "$PH_TMP/approval.json" \
-    --argjson pr "$PR" --arg url "$URL" --arg head "$PR_HEAD" --arg tip "$TIP" --arg repo "$OWNER/$NAME" --arg history "$HISTORY" --arg band "$1" "$JQ$JQ_SIZE"'
+    --argjson pr "$PR" --arg url "$URL" --arg head "$PR_HEAD" --arg tip "$TIP" --arg repo "$OWNER/$NAME" --arg history "$HISTORY" --arg band "$1" --arg max "$MAX_STAGE" "$JQ$JQ_SIZE"'
     $in[0] as $in | $set[0] as $set | $set.parsed as $s | $base[0] as $base | $own[0] as $own | $rel[0] as $rel | $checks[0].evidence as $ci | $approval[0] as $approval |
     ($in.implementer // {}) as $impl |
     def vendor: (. // "" | ascii_downcase | gsub("^\\s+|\\s+$"; "")) as $v | if $v | IN("anthropic", "openai", "google", "deepseek", "xai", "mistral", "meta", "alibaba", "moonshot", "zhipu", "minimax") then $v else null end;
@@ -442,10 +448,14 @@ decide() {
       [$l[] | if test("^[\\s>*+-]*[*_`]*\\[?R[0-9]+[a-z]?-[0-9]+\\]") then
           (finding // null)
           // (capture("^- \\[(?<id>" + id + ")\\] (?<state>fixed|withdrawn) — (?<text>.+)$") // null) // {bad:.} else empty end] as $f |
-      {verdict: ([$first | capture("^Verdict: (?<v>approve|changes-requested)$").v][0]),
+      ([$first | capture("^Verdict: (?<v>approve|changes-requested)$").v][0]) as $verdict |
+      {verdict: $verdict,
+       # it asks for changes, but opens no finding that can be read, as reviews from before v14 do
+       prose: ($verdict == "changes-requested" and all($f[]; .class == null)),
        findings: [$f[] | select(.bad | not)],
        # what a recovery has to account for: every line that looks like a finding, with or without an id
-       tally: tally($l[] | capture("^[\\s>*+#0-9.)-]*[*_`]*(\\[?R[0-9]+[a-z]?-[0-9]+\\][^a-z]*(?<x>blocker|cleanup|note|fixed|withdrawn|)|[\\[(]?(?<y>blocker|cleanup)\\b)"; "i") | (.x // .y | ascii_downcase) | select(IN("fixed", "withdrawn") | not)),
+       tally: tally($l[] | capture("^[\\s>*+#0-9.)-]*[*_`]*(\\[?R[0-9]+[a-z]?-[0-9]+\\][^a-z]*(?<x>blocker|cleanup|note|fixed|withdrawn|)|[\\[(]?(?<y>blocker|cleanup)\\b)"; "i") | (.x // .y | ascii_downcase) | select(IN("fixed", "withdrawn") | not))
+         | if $verdict == "changes-requested" then .all |= ([., 1] | max) else . end,   # it has at least one, whatever it looks like
        recovers: (reduce $l[] as $x ([]; ($x | [capture("^Recovers: (?<u>\\S+)$").u][0]) as $u |
          if $u then . + [{url:$u, lines:[]}] elif . != [] then .[-1].lines += [$x] else . end) | map({url, tally:tally(.lines[] | finding.class)})),
        unrelated: [$l[] | capture("^Unrelated: #(?<n>[0-9]+) — (?<why>.+)$") | {pr:(.n | tonumber), why}],
@@ -466,8 +476,8 @@ decide() {
     # Only a session other than the implementer can close or recover a finding or exclude a PR, in a review that stands
     def independent: .thread != $impl.thread;
     def trusted: .on != null and independent and .on.state != "DISMISSED" and .on.p.bad == [];
-    # a recovery counts if it is later than the original, that cannot be parsed, and lists as many findings and blockers
-    [$mine[] | select(trusted) | .on as $r | $r.p.recovers[] | $by[.url] as $o | {url, ok:($o != null and $o.p.bad != [] and $o.at < $r.at and .tally.all >= $o.p.tally.all and .tally.blockers >= $o.p.tally.blockers)}]
+    # a recovery counts if it is later than the original, which cannot be read, and lists as many findings and blockers
+    [$mine[] | select(trusted) | .on as $r | $r.p.recovers[] | $by[.url] as $o | {url, ok:($o != null and ($o.p.bad != [] or $o.p.prose) and $o.at < $r.at and .tally.all >= $o.p.tally.all and .tally.blockers >= $o.p.tally.blockers)}]
       | group_by(.url) | map({url:.[0].url, ok:any(.[]; .ok)}) as $recovered |
 
     (reduce $mine[] as $e ({f:{}, bad:[], empty:[]}; reduce ($e.on.p.findings | to_entries[]) as {key:$i, value:$x} (.;
@@ -491,7 +501,9 @@ decide() {
     ([$says[].risk] | if . == [] or any(.[]; . == null) then null else max_by([(if .impact == 3 then 1 else 0 end), .score]) end) as $risk |
     (if $door == null or $risk == null or $door == "one-way" or $risk.impact == 3 or $risk.score >= 6 then "high" elif $risk.score >= 3 then "medium" else "low" end) as $rating |
 
-    [$in.unrelated // [] | .[] | . as $u | . + {reason:([$entries[] | select(.url == $u.url and trusted) | .on.p.unrelated[] | select(.pr == $u.pr) | .why][0])}] as $unrelated |
+    # an exclusion holds for one head: it has to be in a review that counts as an approval of this one
+    def approves: trusted and .sha == $head and .on.commit.oid == $head and .on.p.verdict == "approve" and (.on.state | IN("APPROVED", "COMMENTED"));
+    [$in.unrelated // [] | .[] | . as $u | . + {reason:([$seats[] | select(.url == $u.url and approves) | .on.p.unrelated[] | select(.pr == $u.pr) | .why][0])}] as $unrelated |
     sized($own; $rel; [$unrelated[] | select(.reason) | .pr]) as {$size, $reviewsNeeded} | $size.total as $total |
     ($s.VERIFY_CMD != null and $s.VERIFY_CONFIRMED == $s.VERIFY_CMD) as $confirmed |
     ([$all[0][] | select(.bucket == "pass") | .name | select($s.REQUIRED_CHECKS == null or (. as $n | $s.REQUIRED_CHECKS | index($n)))]) as $passed |
@@ -509,10 +521,11 @@ decide() {
         elif .on.p.bad != [] then reason("review-invalid"; "\(.url): \(.on.p.bad | join("; "))") else empty end),
       ($entries[] | select(logged(.) | not) | reason("review-unlogged"; "the log of \($in.key) needs a line with the round=, seat=, coverage=, thread, vendor, sha and url of \(.url), as in the input, and none that differs")),
       ($posted[] | .url as $u | select(any($entries[]; .url == $u) or any($recovered[]; .url == $u and .ok) | not)
-        | if .p.bad == [] then reason("review-unlisted"; "\($u) is not in the input") else reason("review-unparsed"; "\($u) needs a review that recovers it: \(.p.bad | join("; "))") end),
+        | if .p.bad == [] and .p.prose then reason("review-unparsed"; "\($u) requests changes, but opens no finding that can be read. It needs a review that recovers it, or a place in the input if it only repeats an earlier blocker")
+          elif .p.bad == [] then reason("review-unlisted"; "\($u) is not in the input") else reason("review-unparsed"; "\($u) needs a review that recovers it: \(.p.bad | join("; "))") end),
       ($recovered[] | select(.ok | not) | reason("recovery-invalid"; "\(.url) is not an earlier review here that cannot be parsed, or the recovery lists fewer findings or blockers than it has")),
-      ($fold.bad[] | reason("finding-invalid"; .)), ($fold.empty[] | reason("review-invalid"; "\(.) requests changes, but no blocker is open")),
-      ($unrelated[] | select(.reason | not) | reason("unrelated-invalid"; "\(.url) is not a reviewer saying that #\(.pr) is unrelated"))
+      ($fold.bad[] | reason("finding-invalid"; .)), ($fold.empty[] | reason("review-invalid"; "\(.) requests changes, but no blocker is open. If its findings are in prose, take it out of the input and have it recovered")),
+      ($unrelated[] | select(.reason | not) | reason("unrelated-invalid"; "\(.url) is not an approval of this head that says #\(.pr) is unrelated. Every new commit needs that line again"))
     ] as $evidence |
     [ ($seats[] | select(.sha != $head or (.on != null and .on.commit.oid != $head)) | reason("review-stale"; "seat \(.seat) reviewed \(.sha[:12]), and the head is \($head[:12])")),
       ($seats[] | select(.on != null and (.on.p.verdict != "approve" or (.on.state | IN("APPROVED", "COMMENTED") | not))) | reason("review-not-approved"; "the latest review of seat \(.seat) does not approve, or GitHub shows it as dismissed or requesting changes")),
@@ -544,7 +557,7 @@ decide() {
       ($set.invalid[] | reason("config-invalid"; "\(.) in .ph-orch.json is not a valid value")),
       (if $history != "" then reason("settings-unconfirmed"; $history) else empty end),
       (if $s.AUTO_MERGE == "off" then reason("auto-merge-off"; "AUTO_MERGE is off") else empty end),
-      (if $stage == "shadow" then reason("stage-shadow"; "AUTO_MERGE_STAGE is shadow") else empty end),
+      (if $stage == "shadow" then reason("stage-shadow"; if $max == "shadow" then "the kit has MAX_STAGE at shadow, for every repo" else "AUTO_MERGE_STAGE is shadow" end) else empty end),
       (if $stage == "first" and ($rating != "low" or $total == null or $total > 250 or $s.MERGE_DEPLOYS != "no") then reason("stage-first"; "stage first allows only low risk, up to 250 lines, where merges do not deploy") else empty end),
       $rel.limits[],
       (if $total == null then reason("size-unknown"; if $own.opaque != [] then "changed without readable lines: \($own.opaque | join(", "))" else "the size of a related PR is unknown" end)
@@ -571,7 +584,8 @@ decide() {
       elif $stops != [] and ($approval.valid | not) then "stopped"
       elif $limits != [] and ($approval.valid | not) then "human"
       elif $pending != [] then "not-ready" else "allowed" end;
-    limits($s.AUTO_MERGE_STAGE) as $limits | decision($limits) as $decision |
+    ($s.AUTO_MERGE_STAGE | if $max == "shadow" then $max elif $max == "first" and . == "full" then $max else . end) as $stage |
+    limits($stage) as $limits | decision($limits) as $decision |
     {v:1, repo:$repo, pr:$pr, sha:$head, base:$tip, at:(now | todate), decision:$decision,
      by:(if $decision != "allowed" then null elif $stops + $limits != [] then "human" else "policy" end),
      would:decision(limits("full")),
@@ -694,7 +708,8 @@ case "$CMD" in
     # the row may not name a PR yet, so only a group that is wrong stops this
     ph_look jq -r '[.problems[] | select(.code | IN("group-incomplete", "group-mismatch", "plan-task")) | .detail] | join("; ")' "$PH_TMP/related.json" || fail "can't read the related PRs"
     [ -z "$GOT" ] || unread "$GOT" group-incomplete
-    ph_look jq -cen --slurpfile own "$PH_TMP/own.json" --slurpfile rel "$PH_TMP/related.json" --slurpfile in "$PH_TMP/input.json" "$JQ_SIZE"'sized($own[0]; $rel[0]; [$in[0].unrelated // [] | .[].pr])' || fail "can't work out the size"
+    ph_look jq -cen --slurpfile own "$PH_TMP/own.json" --slurpfile rel "$PH_TMP/related.json" --slurpfile in "$PH_TMP/input.json" "$JQ_SIZE"'$in[0] as $in |
+      sized($own[0]; $rel[0]; [$in.unrelated // [] | .[] | select(.url as $u | any($in.reviews | arrays | .[] | objects; .url == $u and .sha == $head)) | .pr])' --arg head "$HEAD" || fail "can't work out the size"
     ph_cli_report sized 0 --argjson s "$GOT" '{outcome:"sized"} + $s' ;;
 
   check)

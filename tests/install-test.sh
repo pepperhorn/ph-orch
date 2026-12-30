@@ -63,6 +63,14 @@ if part update; then   # a machine on v13, when the release reaches main
   same "update: with every command" "$(linked "$C")" "$COMMANDS "
   cmp -s "$T/claude" "$HOME/.claude/settings.json" && cmp -s "$T/codex" "$HOME/.codex/hooks.json" && ok "update: and the hooks as they were, so Codex asks for no new trust" || bad "update: and the hooks as they were, so Codex asks for no new trust"
   same "update: once is enough" "$(up) $(last)" "0 up to date at $(git -C "$C" rev-parse HEAD | cut -c1-7)"
+  # turning it off, as the README says: when the switch reaches a machine, and how to see that it has
+  shown="$(sed -n '/^### Turning it off/,/^## /p' "$KIT/README.md" | grep -E '^ *grep ')"; cap() { PATH="$HOME/.local/bin:$PATH" bash -c "${shown:-false}"; }
+  same "off: the README's check finds the installed cap" "$(cap)" "MAX_STAGE=full"
+  sed -i 's/^MAX_STAGE=full$/MAX_STAGE=shadow/' "$T/release/scripts/orch-gate"; git -C "$T/release" commit -qam off; git -C "$T/release" push -q origin main
+  same "off: a session within the hour skips the update" "$(PH_ORCH_UPDATE_INTERVAL=3600 up) $(cap)" "0 MAX_STAGE=full"
+  touch "$C/.git/ph-orch-noupdate"; same "off: .git/ph-orch-noupdate stops the one at session start" "$(up) $(cap)" "0 MAX_STAGE=full"
+  same "off: and ./update.sh, which says so" "$(cd "$C" && ./update.sh) $(cap)" "skip: .git/ph-orch-noupdate MAX_STAGE=full"
+  rm "$C/.git/ph-orch-noupdate"; o="$(cd "$C" && PH_ORCH_UPDATE_INTERVAL=3600 ./update.sh)"; same "off: without that file, ./update.sh doesn't wait for the hour" "$? $(cap)" "0 MAX_STAGE=shadow"
   git init -q -b main "$T/p"; echo '{"kitVersion":"v13"}' > "$T/p/.ph-orch.json"
   o="$(jq -n --arg c "$T/p" '{cwd:$c,source:"startup"}' | PH_ORCH_AUTOUPDATE=0 bash "$C/hooks/session-start.sh")"
   [[ "$o" == *"set up with kit v13, and the installed kit is $NEW"*"run the orch-init skill to upgrade it"* ]] && ok "update: the next session upgrades a v13 repo" || bad "update: the next session upgrades a v13 repo" "$o"

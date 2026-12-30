@@ -133,7 +133,7 @@ The human sets each item's level when approving its spec. Confirm it, then copy 
 
 - **Risk** comes from the reviewer's `Door:` and `Risk:` lines (`orch-review`). A missing rating counts as high, and the stricter of two applies.
 - **Lines** are added plus deleted. Docs, lockfiles, generated files, snapshots and lines added to tests don't count. Lines deleted from tests do.
-- **Splitting a PR doesn't lower its size.** The gate adds up the parts of a split, planned tasks that only work together (the plan's `Stands alone` lines), and quick PRs from the last 7 days that touch the same non-test file. A quick PR that a reviewer marks `Unrelated: #<pr> — <reason>` is left out.
+- **Splitting a PR doesn't lower its size.** The gate adds up the parts of a split, planned tasks that only work together (the plan's `Stands alone` lines), and quick PRs from the last 7 days that touch the same non-test file. A quick PR is left out if an approval of the current head marks it `Unrelated: #<pr> — <reason>`.
 
 At any size or risk, the human also decides when:
 - a reviewer shares a vendor with the implementer or the other reviewer, or any of their vendors is unknown

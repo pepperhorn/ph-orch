@@ -139,7 +139,7 @@ sized()  { do_it "$(fill "$(quoted orch-dispatch 'orch-gate size <n> --input')" 
 ask()    { do_it "$(fill "$(quoted orch-dispatch 'human: approve merge of')" '<K>' "$K" '<PR url>' "$URL" '<outcome>' "$(jq -r .outcome <<< "$O")" '<full sha>' "$SHA" '<would>' "$(jq -r .would <<< "$O")" '<reason codes>' "$(jq -r '[.reasons[].code] | join(", ")' <<< "$O")")"; }
 ready()  { do_it "$(fill "$(quoted orch-dispatch 'gate allowed at')" '<K>' "$K" '<full sha>' "$SHA")"; }
 approve() { input --argjson h "$(input_json 1 a full t v "$1" | jq -c .humanApproval)" '.humanApproval = $h'; }   # <quote>
-merged() { do_it "$(fill "$(quoted orch-dispatch 'orch-merge <n> --sha')" '<n>' 1 '<full reviewed sha>' "$SHA" '<command>' true)"; }
+merged() { do_it "$(fill "$(quoted orch-dispatch 'orch-merge <n> --sha')" '<n>' 1 '<full reviewed sha>' "$SHA" '<command>' "${1:-true}")"; }   # [--verify command]
 code() { echo "any(.reasons[]; .code == \"$1\")"; }
 
 # --- the decisions, in the order of the plan's table
@@ -147,8 +147,8 @@ if part policy; then   # 7: nothing stands in the way
   item; sized; want "size: before any review, one is needed" 0 '.outcome == "sized" and .reviewsNeeded == 1 and .size.total == 10 and .size.related == []'
   seat a 1 Anthropic; gated; want "allowed: by the policy" 0 '.outcome == "allowed" and .by == "policy" and .reasons == []'
   ready; row_is "allowed: the row is ready to merge" "ready, lead: merge"
-  merged; want "allowed: the merge goes through and verifies" 0 '.outcome == "merged" and .evidence.gate.by == "policy" and (.evidence.verified | last.commands) == ["true"]'
-  do_it "$(fill "$(quoted orch-dispatch 'orch-ledger set <K> --status closed')" '<K>' "$K" '<slugs>|none|pending' none '<PR url>' "$URL" '<commands>' true '<last evidence.verified entry, item verification>' true '<rollout checks, or none>' none '<paths, or none>' none '<MAIN>' main)"
+  merged; want "allowed: the merge goes through and verifies" 0 '.outcome == "merged" and .evidence.gate.by == "policy" and (.evidence.verified | last.commands) == ["true","true"]'
+  do_it "$(fill "$(quoted orch-dispatch 'orch-ledger set <K> --status closed')" '<K>' "$K" '<slugs>|none|pending' none '<PR url>' "$URL" '<commands>' true '<last evidence.verified entry>' true '<rollout checks, or none>' none '<paths, or none>' none '<MAIN>' main)"
   want "allowed: and the row closes" 0 '.outcome == "updated"'; if sed -n '/^## Done/,/^## S/p' "$R/$L" | grep -q '^| 0007 |'; then ok "allowed: into Done"; else bad "allowed: into Done"; fi
 fi
 if part shadow; then   # 4 and 6: the human decides
@@ -241,6 +241,27 @@ if part revert; then   # the human approves every revert, also one the gate woul
   then ok "revert: so both E and Q send it to the human"; else bad "revert: so both E and Q send it to the human"; fi
   ask; want "revert: the request goes out" 0 '.outcome == "updated"'; row_is "revert: as a merge wait" "ready, human: approve merge of $URL"
   approve "revert it"; gated; want "revert: with their words, the gate still allows it" 0 '.outcome == "allowed"'; merged; want "revert: and it merges" 0 '.outcome == "merged"'
+  # a PR that brings its own test, breaks main, and is reverted. PR 1 becomes PR 9, so that the revert can be PR 1
+  item settings '.VERIFY_CMD = "[ ! -e src/new.js ] || git rev-parse -q --verify MERGE_HEAD"'; change 'echo "test -s src/new.js" > tests/regress.sh'; own="bash tests/regress.sh"
+  seat a 1 Anthropic; gated; merged "$own"; want "reverted: a PR with a test of its own breaks main" 1 '.outcome == "main-verify-failed" and .merged == true'
+  do_it "$(fill "$(quoted orch-dispatch 'fails verify after')" '<K>' "$K" '<PR url>' "$URL" '<MAIN>' main)"; was="$SHA"; MC="$(jq -r .mergeCommit "$FAKE/prs/1.json")"
+  OLD=https://github.com/o/r/pull/9; edit_pr 1 --arg u "$OLD" '.number = 9 | .url = $u | .comments |= map(.body |= sub("\"pr\":1,"; "\"pr\":9,"))'; mv "$FAKE/prs/1.json" "$FAKE/prs/9.json"; git -C "$T/origin.git" update-ref refs/pull/9/head "$was"; recorded_pr 0007 "$OLD"
+  git -C "$R" pull -q origin main; rm -rf "$W"; git clone -q "$T/origin.git" "$W"; git -C "$W" switch -qc orch/0008-x; new_pr 1 orch/0008-x; edit_pr 1 '.body = "Reverts: #9"'
+  (cd "$W" && git revert --no-edit "$MC" >/dev/null && git push -qf origin HEAD:refs/heads/orch/0008-x HEAD:refs/pull/1/head) || bad "FIXTURE: revert"; SHA="$(git -C "$W" rev-parse HEAD)"
+  K=0008; put_row 0008 "[quick] revert x"; KIND=quick; launched; seat a 1 Anthropic; gated; want "reverted: the stop sends the revert to the human" 2 '.outcome == "stopped"'
+  approve "revert it"; gated; merged; want "reverted: the revert merges, and main passes" 0 '.outcome == "merged" and .evidence.gate.by == "human"'
+  K=0007; KIND=""; do_it "$(fill "$(quoted orch-dispatch 'orch-merge <n> --sha')" '<n>' 9 '<full reviewed sha>' "$was" '<command>' "$own")"; want "reverted: an ordinary rerun of the original can't pass, as its test is gone" 1 ".outcome == \"main-verify-failed\" and .evidence.command == \"$own\""
+  play orch-dispatch 'orch-merge <reverted PR>' '<reverted PR>' 9 '<its full reviewed sha>' "$was"; want "reverted: without it, the original is finished" 0 '.outcome == "merged" and (.evidence.verified | last.commands | length) == 1'
+  note="$(quoted orch-dispatch 'reverted by <revert PR url>')"
+  do_it "$(fill "$(quoted orch-dispatch 'orch-ledger set <K> --status closed')" '--log "' "--log \"$note; " '<revert PR url>' "$URL" '<K>' 0007 '<slugs>|none|pending' none '<PR url>' "$OLD" '<commands>' "$own" '<last evidence.verified entry>' passed '<rollout checks, or none>' none '<paths, or none>' none '<MAIN>' main)"
+  want "reverted: its row closes" 0 '.outcome == "updated"'
+  same "reverted: into Done, and the log says reverted" "$(sed -n '/^## Done/,/^## S/p' "$R/$L" | grep -c '^| 0007 |') $(grep -c "0007.*closed.*reverted by $URL; $OLD merged" "$R/$L")" "1 1"
+  happened "reverted: the failures stay on its record" '[.[].outcome | values] | first == "failed" and last == "passed"' 9
+  # the next PR
+  mv "$FAKE/prs/1.json" "$FAKE/prs/8.json"; edit_pr 8 '.number = 8 | .url = "https://github.com/o/r/pull/8" | .comments |= map(.body |= sub("\"pr\":1,"; "\"pr\":8,"))'; git -C "$T/origin.git" update-ref refs/pull/8/head "$SHA"; recorded_pr 0008 https://github.com/o/r/pull/8
+  git -C "$R" pull -q origin main; rm -rf "$W"; git clone -q "$T/origin.git" "$W"; git -C "$W" switch -qc orch/0006-x; new_pr 1 orch/0006-x; change 'echo 1 > src/next.js'
+  K=0006; put_row 0006 "[quick] next"; KIND=quick; launched; seat a 1 Anthropic; gated; want "reverted: and the next PR is still stopped" 2 '.outcome == "stopped" and [.reasons[].code] == ["main-verify-failed"] and (.reasons[0].detail | test("#9"))'
+  settings '.AUTO_MERGE_RESUMED = [9]'; gated; want "reverted: until the human clears it" 0 '.outcome == "allowed" and .by == "policy"'
 fi
 
 # --- other routes through E and F
@@ -362,7 +383,7 @@ if part lead; then
   updated "lead: the item row is marked" 'orch-ledger set NNNN --waiting "lead: close"' NNNN 0007; row_is "lead: for a close" "dispatched, lead: close"
   updated "lead: a merged row that can't close yet" 'orch-ledger set <K> --pr' '<K>' 0007 '--pr <url>' "$(quoted orch-dispatch '--status merged --waiting "lead: close"')"; row_is "lead: stays with the lead" "merged, lead: close"
   updated "lead: a reused row goes quick" '--log "<why it went quick>"' NNNN 0007 '<why it went quick>" ' "small\" $(quoted orch-dispatch '--autonomy gated') " '<why it went quick>"' "small\" $(quoted orch-dispatch '--autonomy gated')"; row_is "lead: at gated" "dispatched, lead: delegate"
-  play orch-dispatch 'orch-ledger set <K> --status closed' '<K>' 0007 '<slugs>|none|pending' pending '<PR url>' "$URL" '<commands>' true '<last evidence.verified entry, item verification>' true '<rollout checks, or none>' none '<paths, or none>' none '<MAIN>' main
+  play orch-dispatch 'orch-ledger set <K> --status closed' '<K>' 0007 '<slugs>|none|pending' pending '<PR url>' "$URL" '<commands>' true '<last evidence.verified entry>' true '<rollout checks, or none>' none '<paths, or none>' none '<MAIN>' main
   gives "sweep: a pending write-back is owed" 0007 orch-sweep 'GBrain: *['; updated "lead: it is settled later" 'orch-ledger set <K> --gbrain' '<K>' 0007 '<slugs>' projects/x; gives "sweep: and then it isn't" "" orch-sweep 'GBrain: *['
   git -C "$R" worktree add -q -b t3/review "$T/rev" "$HEAD"; git -C "$R" branch orch/old "$HEAD"; git -C "$R" push -q origin orch/old
   use() { fill "$(quoted orch-dispatch 'orch-cleanup --safe <sha>')" '<sha>|$REMOTE/$MAIN' "$1" '[--worktree <path>]' "$2" '[--branch <name>]…' "$3" '[--remote-branch <name>]…' "$4"; }
@@ -490,6 +511,8 @@ if part wording; then
   brief="$(sed -n '/^You are the reviewer for K/,/^REVIEW K/p' "$D")"
   same "wording: the review brief has what a reviewer needs" "$(missing "$(printf '%s\n' 'round <N>, seat <a|b>' 'one of two reviews of this head' 'Coverage: <full|delta>' 'Previously reviewed SHA:' 'Earlier rounds covered:' 'Open findings:' 'any class I dispute' '`Door:`, `Risk:`, `Tests:`, `Scope:`, `Protected:`' 'Raise only a blocker that isn'"'"'t fixed, something the fix broke, or a new blocker. Everything else is `cleanup`' 'Related PRs, counted in the size:' 'Recover:')" "$brief")" ""
   same "wording: checks still to come go through F step 1, and CI that starts is watched" "$(grep -c '`checks-pending` to fix.*then F step 1' <<< "$E") $(section F | grep -c 'act on `checks-pending`') $(section F | grep -c '^   | `checks-pending` .*`ci`, call `watch_pull_request`')" "1 2 1"
+  if grep -qF 'After any new commit, empty `unrelated`' <<< "$E" && grep -qF 'It counts only in an approving review of the current head' "$SK/orch-review/SKILL.md"; then ok "wording: lead and reviewer both know that an exclusion ends with the head"; else bad "wording: lead and reviewer both know that an exclusion ends with the head"; fi
+  same "wording: the whole-item check goes through orch-merge, and nothing verifies the item after it" "$(section F | grep -c 'last PR into `$MAIN` adds the plan.s whole-item verification') $(section F | grep -n '' | sed -n '/^[0-9]*:5\. /,$p' | grep -ciE 'whole-item|item verification')" "1 0"
   old="$(grep -nE 'Suggestions \(non-blocking\)|`accept` or `reject`|whatever its size|under the `AUTO_MERGE` limits|write down the threat model|stay under `AUTO_MERGE`' "$SK"/orch-{dispatch,sweep,swarm,spec,grill}/SKILL.md)"; same "wording: nothing is left of v13's rules" "$old" ""
   heads="$(grep -hE '^#{2,3} ' "$KIT/template/docs/LEAD.md" | sed 's/^#* //')"
   cited="$(grep -ohE 'LEAD\.md` §[A-Z][A-Za-z ]+' "$SK"/orch-{dispatch,sweep,swarm,spec,grill}/SKILL.md | sed 's/.*§//' | sort -u)"; o=""

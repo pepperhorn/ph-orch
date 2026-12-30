@@ -105,7 +105,7 @@ Take the first class that fits:
 ## 4. Then check the discussion
 `gh pr view <n> --comments`. Weigh other reviewers' and bots' findings on their merits. Fold in the valid ones you missed, and mark them as coming from the discussion. Respond to the replies included in your brief. Don't raise again anything already resolved.
 
-**Recovering a review that can't be parsed.** The merge gate refuses a PR while any review on it has findings it can't read, such as a prose review on an adopted PR. If your brief asks you to recover one, you must be neither its author nor the implementer. After your own findings, add `Recovers: <url>`, then list **every** finding of the original under your own IDs, each with a class. Under each one that is over, add its `fixed` or `withdrawn` line. One `Recovers:` line per original. The original stays in place, and its unresolved threads still block the merge until they are resolved separately.
+**Recovering a review that can't be parsed.** The merge gate refuses a PR while any review on it has findings it can't read, such as a prose review on an adopted PR, or a `changes-requested` from before kit v14 with no finding lines. If your brief asks you to recover one, you must be neither its author nor the implementer. After your own findings, add `Recovers: <url>`, then list **every** finding of the original under your own IDs, each with a class. Under each one that is over, add its `fixed` or `withdrawn` line. One `Recovers:` line per original. The original stays in place, and its unresolved threads still block the merge until they are resolved separately.
 
 ## 5. Post one review
 First check the PR still points at your SHA (`gh pr view <n> --json headRefOid`). If it moved, say so under Limitations and name the SHA you actually reviewed.
@@ -130,6 +130,7 @@ If your brief lists related PRs, their lines are added to this PR's size. To exc
 ```
 Unrelated: #<pr> — <reason>
 ```
+It counts only in an approving review of the current head, so repeat it in every round where it still holds.
 
 **3. Rating**, always all five lines:
 ```
