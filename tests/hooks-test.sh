@@ -250,6 +250,185 @@ in="$(cmd 'git push' "$R2")"; o="$(guard "$in")"; [ -z "$o" ] && ok "guard: push
 in="$(cmd 'sed' "$R2")"; guard "$in" >/dev/null; echo t > "$R2/src/a.js"; o="$(post "$in")"
 blocked "$o" && ok "post: no remote still flags shell code edits" || bad "post: no remote still flags shell code edits" "$o"
 
+# --- gate settings (.ph-orch.json) ------------------------------------------------
+. "$H/gate-settings.sh"; . "$H/lib.sh"
+S="$T/settings"; mkdir -p "$S"; n=0; wrong=""
+while IFS= read -r c; do
+  jq .before <<< "$c" > "$S/b"; jq .after <<< "$c" > "$S/a"; n=$((n + 1))
+  o="$(ph_settings_change "$S/b" "$S/a")"; [ "$o" = "$(jq -r .change <<< "$c")" ] || wrong+="$(jq -r .name <<< "$c"): $o; "
+done < <(jq -c '.cases[]' "$KIT/tests/fixtures/gate-settings.json")
+[ "$n" -gt 0 ] && [ "$n" = "$(jq '.cases | length' "$KIT/tests/fixtures/gate-settings.json")" ] && [ -z "$wrong" ] \
+  && ok "settings: all $n shared cases" || bad "settings: all shared cases" "$n run; $wrong"
+change() { # <name> <want> <before JSON, or - for no file> <after JSON, or ->
+  local o; rm -f "$S/b" "$S/a"
+  [ "$3" = - ] || printf '%s' "$3" > "$S/b"; [ "$4" = - ] || printf '%s' "$4" > "$S/a"
+  o="$(ph_settings_change "$S/b" "$S/a")"; [ "$o" = "$2" ] && ok "settings: $1" || bad "settings: $1" "$o"
+}
+change "a new file that allows merges is looser" looser - '{"AUTO_MERGE":"small"}'
+change "a new file with the defaults is the same" same - '{"DOCS":"docs","AUTO_MERGE":"off"}'
+change "deleting a file with a low limit is looser" looser '{"AUTO_MERGE_MAX_LINES":20}' -
+change "two missing files are the same" same - -
+change "breaking the file is stricter" stricter '{"AUTO_MERGE":"policy"}' '{"AUTO_MERGE":'
+change "repairing the file is looser" looser '{"AUTO_MERGE":' '{}'
+change "an empty file is broken" stricter '{}' ''
+change "an array is broken" stricter '{}' '[]'
+change "two broken files are the same" same '{' 'nope'
+change "null isn't a merge level" stricter '{"AUTO_MERGE":"small"}' '{"AUTO_MERGE":null}'
+change "a fraction isn't a line limit" stricter '{"AUTO_MERGE_MAX_LINES":20}' '{"AUTO_MERGE_MAX_LINES":20.5}'
+change "changing the verify command is looser" looser '{"VERIFY_CMD":"npm test"}' '{"VERIFY_CMD":"npm run lint"}'
+change "swapping a required check is looser" looser '{"REQUIRED_CHECKS":["a"]}' '{"REQUIRED_CHECKS":["b"]}'
+change "no CI back to null is stricter" stricter '{"REQUIRED_CHECKS":[]}' '{"REQUIRED_CHECKS":null}'
+change "a list with an empty name is invalid" stricter '{"PROTECTED_PATHS":["a"]}' '{"PROTECTED_PATHS":["a",""]}'
+o="$(PATH=/nonexistent; ph_settings_change "$S/a" "$S/a")"; rc=$?
+[ "$rc" = 1 ] && [ -z "$o" ] && ok "settings: a failed comparison isn't an answer" || bad "settings: a failed comparison isn't an answer" "rc=$rc $o"
+
+# Real commits and pushes: the command runs only if the guard allows it, then the remote is checked.
+edits=0; edit_doc() { edits=$((edits + 1)); echo "edit $edits" > docs/a.md; }
+remote_at() { git -C "$T/origin.git" rev-parse "refs/heads/${1:-main}" 2>/dev/null; }
+conf() { jq "$1" .ph-orch.json > .p && mv .p .ph-orch.json; }
+conf_commit() { conf "$1"; git commit -q "${@:3}" -m "$2" -- .ph-orch.json; }
+back() { git switch -q main; git reset -q --hard "$SETBASE"; git push -q -f origin main 2>/dev/null; git clean -qfd; rm -f .git/ph-orch-dirty.*; }
+pushrun() { # <name> <deny|allow> <command> [text the refusal must have]
+  local o before; before="$(remote_at)"
+  o="$(guard "$(cmd "$3")")"
+  if [ "$2" = deny ]; then
+    denied "$o" || (cd "$R" && bash -c "$3") >/dev/null 2>&1
+    if denied "$o" && [ "$(remote_at)" = "$before" ] && [[ "$o" == *"${4:-settings}"* || "$o" == *"${4:-.ph-orch.json}"* ]]; then ok "$1"; else bad "$1" "$o"; fi
+  else
+    [ -n "$o" ] || (cd "$R" && bash -c "$3") >/dev/null 2>&1
+    if [ -z "$o" ] && [ "$(remote_at)" != "$before" ] && [ "$(remote_at)" = "$(git rev-parse main)" ]; then ok "$1"; else bad "$1" "$o"; fi
+  fi
+}
+SETBASE="$(git rev-parse HEAD)"; LOOSE='.AUTO_MERGE="policy"'; QUOTE='Human: "yes, turn it on"'
+
+conf_commit "$LOOSE" "settings"
+pushrun "settings: unconfirmed loosening isn't pushed" deny "git push origin main" "$(git rev-parse --short HEAD)"
+pushrun "settings: push followed by a semicolon is still a push" deny "git push; true"
+pushrun "settings: line-continued push refused" deny $'git -c core.pager=cat \\\n push'
+pushrun "settings: a redirection right after push refused" deny "git push>'$T/push.log' 2>&1"
+pushrun "settings: push of HEAD by refspec refused" deny "git push -q origin +HEAD:refs/heads/main"
+pushrun "settings: push of @ refused" deny "git push 2>&1 origin @ | tail -1"
+o="$(guard "$(j --arg c "$R" '{cwd:$c,session_id:"sp",tool_name:"shell",tool_input:{command:["bash","-lc","git push origin main"]}}')")"; denied "$o" && ok "settings: a Codex argument list is read too" || bad "settings: a Codex argument list is read too" "$o"
+expect_allow "settings: a push from another checkout with -C goes through" "$(cmd "git -C '$T/wt' push")"
+expect_allow "settings: … and with --git-dir" "$(cmd "git --git-dir='$T/wt/.git' push")"
+o="$(post "$(cmd 'git commit -m settings')")"; blocked "$o" && [[ "$o" == *Human:* ]] && ok "settings: post-hook asks for the quote right after the commit" || bad "settings: post-hook asks for the quote right after the commit" "$o"
+o="$(post "$(cmd 'npm test')")"; [ -z "$o" ] && ok "settings: post-hook ignores other commands" || bad "settings: post-hook ignores other commands" "$o"
+AMEND=$'git commit -q --amend -F - <<\'EOF\'\nsettings: before the first git push of the day\n\n'"$QUOTE"$'\nEOF'
+expect_allow "settings: amending in the quote is allowed, whatever the message says" "$(cmd "$AMEND")"
+expect_allow "settings: so is git commit -m with the word push" "$(cmd "git commit --amend -m \"let's push this\" -m '$QUOTE'")"
+bash -c "$AMEND"
+o="$(post "$(cmd "$AMEND")")"; [ -z "$o" ] && ok "settings: post-hook accepts the quote" || bad "settings: post-hook accepts the quote" "$o"
+pushrun "settings: confirmed loosening is pushed" allow "git push origin main"
+
+back; conf_commit "$LOOSE" "settings" -m "$QUOTE"
+git commit -q --amend -m "new message"
+pushrun "settings: an amended commit is judged as it is now" deny "git push"
+for m in 'Human: ""' 'Human: "  "' 'Human: yes' 'the Human: "yes"'; do
+  git commit -q --amend -m "x" -m "$m"; expect_deny "settings: not a quote: $m" "$(cmd 'git push')"
+done
+
+back; conf_commit '.AUTO_MERGE="off" | .PROTECTED_PATHS=["billing/**"]' "stricter"
+pushrun "settings: tightening needs no quote" allow "git push origin main"
+back; conf_commit '.SCAN_DAYS=14' "other key"
+pushrun "settings: another key needs no quote" allow "git push origin main"
+back; git rm -q .ph-orch.json; git commit -qm "remove"; git revert --no-edit HEAD >/dev/null
+pushrun "settings: removing and restoring a file with default settings is fine" allow "git push origin main"
+
+back; conf_commit '.AUTO_MERGE="small"' "one" -m "$QUOTE"; edit_doc; git commit -qam docs; conf_commit "$LOOSE" "two"; two="$(git rev-parse --short HEAD)"; edit_doc; git commit -qam docs2
+pushrun "settings: every unpushed commit is checked" deny "git push" "$two"
+o="$(guard "$(cmd 'git push')")"; [[ "$o" != *'"one"'* ]] && ok "settings: only the unconfirmed one is named" || bad "settings: only the unconfirmed one is named" "$o"
+back; conf_commit "$LOOSE" "loosen"; conf_commit '.AUTO_MERGE="off"' "and back"
+pushrun "settings: a loosening undone by a later commit is fine, as in the gate" allow "git push"
+back; conf_commit "$LOOSE" "loosen"; conf_commit '.AUTO_MERGE="small"' "half back"
+pushrun "settings: … unless it's only partly undone" deny "git push"
+undone() { back; conf_commit '.REQUIRED_CHECKS=["a","b"]' checks; git push -q origin main 2>/dev/null; conf_commit '.REQUIRED_CHECKS=["a"]' drop; git revert --no-edit HEAD >/dev/null; }
+undone; conf_commit '.REQUIRED_CHECKS=["a"]' "drop again" -m 'Human: "Drop build"'
+pushrun "settings: loosened, reverted, then loosened with a quote is pushed" allow "git push origin main"
+undone; conf_commit '.AUTO_MERGE_MAX_LINES=100' "another setting" -m 'Human: "100 lines"'
+pushrun "settings: … also when the quoted change is to another setting" allow "git push"
+undone; conf_commit '.REQUIRED_CHECKS=["a"]' "again, unquoted"; again="$(git rev-parse --short HEAD)"
+pushrun "settings: … but not when the second one has no quote" deny "git push" "$again"
+o="$(guard "$(cmd 'git push')")"; [[ "$o" != *'"drop"'* ]] && ok "settings: … and only that one is named" || bad "settings: … and only that one is named" "$o"
+back; conf_commit . "one key per line, so the branches don't conflict"; git push -q origin main 2>/dev/null
+git switch -qc other; git switch -q main; conf_commit "$LOOSE" "loosen"
+git switch -q other; GIT_COMMITTER_DATE="$(date -d '+1 hour' -R)" conf_commit '.STOP_MAX_BLOCKS=3' "beside it"; git switch -q main; git merge -q --no-edit other
+[ "$(jq -r '"\(.AUTO_MERGE) \(.STOP_MAX_BLOCKS)"' .ph-orch.json)" = "policy 3" ] || bad "fixture: parallel settings commits merged"
+pushrun "settings: a commit on a parallel branch undoes nothing" deny "git push"
+back; git branch -qD other
+
+# the command makes the commit itself
+back; conf "$LOOSE"
+pushrun "settings: commit and push together refused with unstaged changes" deny "git commit -am settings && git push"
+git add .ph-orch.json
+pushrun "settings: … with staged changes" deny "git commit -m settings && git push origin main"
+pushrun "settings: … on separate lines" deny $'git commit -m settings\ngit push'
+pushrun "settings: … with a heredoc message" deny $'git commit -m "$(cat <<\'EOF\'\nsettings\n\nHuman: "do it"\nEOF\n)" && git push'
+pushrun "settings: … even with a quote, which can't be read yet" deny "git commit -m settings -m '$QUOTE' && git push" "separate command"
+expect_allow "settings: the commit alone is allowed" "$(cmd "git commit -m 'explain the push rules'")"
+for m in 'git commit -m push' 'git commit -m "x; git push"' "git commit -m 'git push'" $'git commit -F - <<EOF\ngit push\nEOF' 'git commit -m x # git push' 'git commit -m x; echo git push' 'git commit -m x && git log --grep push' 'git commit -m x && git push-notes'; do
+  expect_allow "settings: not a push: ${m//$'\n'/ }" "$(cmd "$m")"
+done
+expect_allow "settings: committing and pushing a named feature branch allowed" "$(cmd "git commit -m settings && git push -u origin feature/docs")"
+expect_allow "settings: stash push isn't a push" "$(cmd "git stash push -- docs && git commit -m settings")"
+back; edit_doc
+pushrun "settings: commit and push of docs alone still allowed" allow "git commit -am 'docs: push notes' && git push origin main"
+back; conf "$LOOSE"; edit_doc; git add docs/a.md; git commit -qm docs
+pushrun "settings: uncommitted changes don't stop a plain push" allow "git push origin main"
+
+# commits that come from elsewhere
+back; git switch -qc other; conf_commit "$LOOSE" "on a branch"; git switch -q main; edit_doc; git commit -qam docs
+pushrun "settings: pushing another branch to main refused" deny "git push -f origin other:main"
+expect_deny "settings: pushing another commit to main refused" "$(cmd "git push origin +$(git rev-parse other):refs/heads/main")"
+git merge -q --no-edit other
+pushrun "settings: … and once that branch is merged" deny "git push"
+git switch -q other; git commit -q --amend -m "on a branch" -m "$QUOTE"; git switch -q main; git reset -q --hard HEAD~1; git merge -q --no-edit other
+pushrun "settings: merging a confirmed branch needs no second quote" allow "git push"
+back; git branch -qD other; git switch -qc other; echo z > docs/z.md; git add docs; git commit -qm z; git switch -q main
+edit_doc; git commit -qam docs; git merge -q --no-ff --no-commit other >/dev/null; conf "$LOOSE"; git add .ph-orch.json; git commit -qm "merge other"
+pushrun "settings: a loosening made in the merge commit itself is caught" deny "git push"
+back; git branch -qD other; git switch -qc other; echo z > docs/z.md; git add docs; git commit -qm z; git switch -q main; conf_commit '.MERGE_DEPLOYS="yes"' yes -m "$QUOTE"; conf_commit '.MERGE_DEPLOYS="unknown"' "stricter"; git push -q origin main 2>/dev/null
+git switch -q other; conf_commit '.MERGE_DEPLOYS="yes"' "yes" -m "$QUOTE"; git switch -q main
+git merge -q -s ours --no-edit other
+pushrun "settings: a merge that keeps ours is fine" allow "git push"
+back; git branch -qD other; conf_commit '.REQUIRED_CHECKS=["a","b"]' checks; git push -q origin main 2>/dev/null
+# only main has the unconfirmed change; a feature branch and the remote's other branches aren't its business
+git switch -qc feature/docs; edit_doc; git commit -qam feature; git switch -q main; conf_commit '.REQUIRED_CHECKS=["a"]' "drop a check"
+branchrun() { # <name> <command> <branch> <commit it must be at on the remote, or "">
+  local o before; before="$(remote_at)"; o="$(guard "$(cmd "$2")")"
+  [ -n "$o" ] || (cd "$R" && bash -c "$2") >/dev/null 2>&1
+  [ -z "$o" ] && [ "$(remote_at)" = "$before" ] && [ "$(git ls-remote origin "refs/heads/$3" | cut -f1)" = "$4" ] && ok "$1" || bad "$1" "$o"
+}
+branchrun "settings: a clean feature branch is pushed past an unconfirmed main" "git push origin feature/docs" feature/docs "$(git rev-parse feature/docs)"
+branchrun "settings: … and deleted, with --delete" "git push origin --delete feature/docs" feature/docs ""
+git push -q origin feature/docs 2>/dev/null
+branchrun "settings: … and with an empty source" "git push origin :feature/docs" feature/docs ""
+pushrun "settings: main among other refs refused" deny "git push origin feature/docs main"
+pushrun "settings: main pushed under another name refused" deny "git push origin main:backup"
+pushrun "settings: main is still refused" deny "git push>'$T/push.log' 2>&1"
+git branch -qD feature/docs
+
+# .ph-orch.json gone from the working folder, but not from git
+rm .ph-orch.json
+pushrun "settings: deleting the working copy doesn't lift the guard" deny "git push origin main"
+expect_allow "settings: … nor touch other commands" "$(cmd 'git status')"
+touch .git/ph-orch-noguard; expect_allow "settings: … and ph-orch-noguard still counts" "$(cmd 'git push')"; rm .git/ph-orch-noguard
+git checkout -q -- .ph-orch.json; git reset -q --hard origin/main; conf_commit '.AUTO_MERGE_MAX_LINES=20' low; git push -q origin main 2>/dev/null
+git rm -q .ph-orch.json; git commit -qm "remove the settings"
+pushrun "settings: a commit that removes a stricter file is checked against main's" deny "git push"
+git reset -q --hard origin/main
+expect_allow "settings: a repo that never had the file stays silent" "$(cmd 'git push origin main' "$U")"
+
+# what the guard can't read, and what it leaves alone
+back; conf_commit "$LOOSE" "settings"
+o="$(TMPDIR=/nonexistent guard "$(cmd 'git push')")"; [ -z "$o" ] && ok "settings: a comparison that can't run doesn't block" || bad "settings: a comparison that can't run doesn't block" "$o"
+K2="$T/kit-part"; mkdir -p "$K2"; cp "$H/lib.sh" "$H/lead-guard.sh" "$H/lead-post.sh" "$K2/"
+o="$(printf '%s' "$(cmd 'git push')" | bash "$K2/lead-guard.sh" 2>&1)"; [ -z "$o" ] && ok "settings: nor does a missing gate-settings.sh" || bad "settings: nor does a missing gate-settings.sh" "$o"
+o="$(printf '%s' "$(cmd 'git commit')" | bash "$K2/lead-post.sh" 2>&1)"; [ -z "$o" ] && ok "settings: post-hook stays quiet without it" || bad "settings: post-hook stays quiet without it" "$o"
+o="$(PH_ORCH_GUARD=0 guard "$(cmd 'git push')")"; [ -z "$o" ] && ok "settings: PH_ORCH_GUARD=0 silent" || bad "settings: PH_ORCH_GUARD=0 silent" "$o"
+back
+echo '{"MAIN_BRANCH":"main","AUTO_MERGE":"small"}' > "$R2/.ph-orch.json"; git -C "$R2" add .ph-orch.json; git -C "$R2" commit -qm config 2>/dev/null
+expect_allow "settings: nothing to compare with before the first push" "$(cmd 'git push' "$R2")"
+
 # patch text inside written content is not a patch (review r1)
 expect_allow "guard: Write docs containing a patch example allowed" "$(j --arg c "$R" --arg p "$P_SRC" '{cwd:$c,tool_name:"Write",tool_input:{file_path:"docs/a.md",content:$p}}')"
 expect_allow "guard: Edit docs with patch in new_string allowed" "$(j --arg c "$R" --arg p "$P_SRC" '{cwd:$c,tool_name:"Edit",tool_input:{file_path:"docs/a.md",old_string:"d",new_string:$p}}')"
