@@ -161,6 +161,8 @@ A commit that loosens a gate setting has a `Human: "<quote>"` line in its messag
 - **Approvals:** a dismissed review, or one GitHub shows as `CHANGES_REQUESTED`, never counts as an approval. Its findings still count. Only a reviewer who is independent of the implementer can close a finding.
 - **A stop is any unresolved failure, not only the latest merge.** The repo is stopped while any merged PR that has a `policy` authorisation also has a failed, interrupted or missing verify, and isn't in `AUTO_MERGE_RESUMED`. This replaces "the latest one" under Stops. If a PR has both a `policy` and a `human` authorisation, it counts as autonomous here, which can only add a stop.
 - **Lint-only CI** goes to the human, unless `REQUIRED_CHECKS` is `[]` and `VERIFY_CMD` is confirmed. The human has then said that the tests are in `VERIFY_CMD`, which `orch-merge` runs on every merge, so a lint job beside it changes nothing.
+- **From the release review:** an `Unrelated:` line counts only in an approving review of the current head. `orch-merge` runs `VERIFY_CMD` and every `--verify` on the candidate and again on main, before it writes the one verify event. A review that asks for changes but opens no readable finding needs a `Recovers:` review.
+- **`MAX_STAGE`** in `scripts/orch-gate` caps every repo's stage. Setting it to `shadow` in a kit PR sends every merge to the human. It is how v14 is turned off, because a plain revert would leave upgraded projects on scripts without the gate.
 - **The lead's thread id** for `buddy-verify` comes from `T3CODE_THREAD_ID`. Without it, a marker approval doesn't count.
 
 ## Verification risks
