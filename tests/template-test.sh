@@ -713,8 +713,8 @@ rm -f "$UH/.claude.json"; o="$(FAKE_FAIL=add two work/kit/install.sh)$(PH_ORCH_G
 [ "$(stat -c %a "$UH/.cache/ph-orch/update.log")" = 600 ] && ! grep -qE 'gbrain_FAKE|two\.example' "$UH/.cache/ph-orch/update.log" && ok "update: the log is private, with no token or address" || bad "update: the log is private, with no token or address"
 
 # --- wording that has to match across the kit ----------------------------------------------------
-o="$(cd "$KIT" && grep -rnE 'ts\.net|:8448' README.md install.sh update.sh share-gbrain.sh skills template hooks scripts | grep -v '^share-gbrain.sh:[0-9]*:url="${GBRAIN_SHARED_URL:-')"
-[ -z "$o" ] && ok "kit: the brain's URL is only a default GBRAIN_SHARED_URL overrides" || bad "kit: the brain's URL is only a default GBRAIN_SHARED_URL overrides" "$o"
+o="$(cd "$KIT" && grep -rnE 'ts\.net|:8448' README.md install.sh update.sh share-gbrain.sh skills template hooks scripts | grep -vE '^share-gbrain\.sh:[0-9]+:url="\$\{GBRAIN_SHARED_URL:-https://gbrain\.piranha-bitterling\.ts\.net/mcp\}"$')"
+[ -z "$o" ] && ok "kit: the brain's URL is only a default GBRAIN_SHARED_URL overrides, and the current one" || bad "kit: the brain's URL is only a default GBRAIN_SHARED_URL overrides, and the current one" "$o"
 SK="$KIT/skills"
 o="$(grep '^\*\*Scripts\*\*' "$SK/orch-dispatch/SKILL.md")"; [[ "$o" == *orch-ledger*orch-merge*orch-cleanup* ]] && ok "kit: orch-dispatch names the three scripts" || bad "kit: orch-dispatch names the three scripts" "$o"
 o="$(grep -rnE 'safe_remove|neither CI nor|8 (running )?children|children at 8' "$KIT/README.md" "$SK" "$KIT/template")"; [ -z "$o" ] && ok "kit: no stale wording" || bad "kit: no stale wording" "$o"

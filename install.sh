@@ -112,9 +112,16 @@ fi
 # Cloned to PH_ORCH_TE_DIR (default ~/TokenEconomizer) and installed as a Claude Code and Codex plugin from that clone.
 # Optional: problems here print a warning and never fail the kit install. Skip it with PH_ORCH_TOKENECONOMIZER=0.
 te_warn() { echo "TokenEconomizer: $*" >&2; }
+# te_cli <claude|codex> <args>: a plugin call can hang, so it gets 30 seconds where `timeout` exists. Returns 124 if it ran out.
+te_cli() {
+  local rc=0
+  if command -v timeout >/dev/null; then timeout -k 5 30 "$@" </dev/null || rc=$?; else "$@" </dev/null || rc=$?; fi
+  [ "$rc" != 137 ] || rc=124   # it ignored TERM and was killed
+  return "$rc"
+}
 install_tokeneconomizer() {
   local dir="${PH_ORCH_TE_DIR:-$HOME/TokenEconomizer}" url="https://github.com/microsoft/TokenEconomizer.git"
-  local id="tokeneconomizer@tokeneconomizer" to=() before="" after=""
+  local id="tokeneconomizer@tokeneconomizer" to=() before="" after="" list="" rc=0
   command -v timeout >/dev/null && to=(timeout 120)
   python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null \
     || { te_warn "needs Python 3.10+ on PATH, skipped"; return 0; }
@@ -131,23 +138,33 @@ install_tokeneconomizer() {
   fi
   after="$(git -C "$dir" rev-parse HEAD)"
   if command -v claude >/dev/null; then
-    claude plugin marketplace list 2>/dev/null | grep -q tokeneconomizer \
-      || claude plugin marketplace add "$dir" </dev/null >/dev/null || te_warn "claude plugin marketplace add failed"
-    if claude plugin list 2>/dev/null | grep -q "$id"; then
+    rc=0; list="$(te_cli claude plugin marketplace list 2>/dev/null)" || rc=$?
+    if [ "$rc" = 124 ]; then te_warn "claude plugin marketplace list timed out, so no marketplace was added"
+    elif ! grep -q tokeneconomizer <<< "$list"; then
+      te_cli claude plugin marketplace add "$dir" >/dev/null || te_warn "claude plugin marketplace add failed or timed out"
+    fi
+    rc=0; list="$(te_cli claude plugin list 2>/dev/null)" || rc=$?
+    if [ "$rc" = 124 ]; then te_warn "claude plugin list timed out, so the plugin was left as it is"
+    elif grep -q "$id" <<< "$list"; then
       echo "TokenEconomizer already installed for Claude"
-    elif claude plugin install "$id" </dev/null >/dev/null; then
+    elif te_cli claude plugin install "$id" >/dev/null; then
       echo "installed TokenEconomizer for Claude (run /tokeneconomizer:toolprune refresh-catalog once in a session)"
-    else te_warn "claude plugin install failed"; fi
+    else te_warn "claude plugin install failed or timed out"; fi
   fi
   if command -v codex >/dev/null; then
-    codex plugin marketplace list 2>/dev/null | grep -q tokeneconomizer \
-      || codex plugin marketplace add "$dir" </dev/null >/dev/null || te_warn "codex plugin marketplace add failed"
-    # Codex copies the plugin into its cache, so it needs `plugin add` again after every pull.
-    if [ "$before" = "$after" ] && codex plugin list 2>/dev/null | grep "$id" | grep -q installed; then
+    rc=0; list="$(te_cli codex plugin marketplace list 2>/dev/null)" || rc=$?
+    if [ "$rc" = 124 ]; then te_warn "codex plugin marketplace list timed out, so no marketplace was added"
+    elif ! grep -q tokeneconomizer <<< "$list"; then
+      te_cli codex plugin marketplace add "$dir" >/dev/null || te_warn "codex plugin marketplace add failed or timed out"
+    fi
+    # Codex copies the plugin into its cache, so it needs `plugin add` again after every pull, whatever the list says.
+    rc=0; list=""; [ "$before" != "$after" ] || list="$(te_cli codex plugin list 2>/dev/null)" || rc=$?
+    if [ "$rc" = 124 ]; then te_warn "codex plugin list timed out, so the plugin was left as it is"
+    elif grep "$id" <<< "$list" | grep -q installed; then
       echo "TokenEconomizer already installed for Codex"
-    elif codex plugin add "$id" </dev/null >/dev/null; then
+    elif te_cli codex plugin add "$id" >/dev/null; then
       echo "installed TokenEconomizer for Codex (approve its hooks when Codex asks)"
-    else te_warn "codex plugin add failed"; fi
+    else te_warn "codex plugin add failed or timed out. To finish, run: codex plugin add $id"; fi
   fi
 }
 [ "${PH_ORCH_TOKENECONOMIZER:-1}" = 0 ] || install_tokeneconomizer

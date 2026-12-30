@@ -49,13 +49,13 @@ In ph-orch repos it recommends turning off the superpowers plugin, whose brainst
 Claude can prune plugins, skills, MCP servers, and signed-in claude.ai connectors (project `deniedMcpServers` removes them). In a trusted Codex project, MCP and plugin overrides work. Standalone Codex skills are inventory-only: Codex 0.166.0 loaded project skill overrides but still included the disabled fixture skill in its model prompt. The helper uses Bash, jq, and Python 3.11+ for TOML. See [the verification notes](tests/context-verification.md).
 
 ## Shared GBrain
-One brain serves every box, over one client: the HTTP MCP server named `gbrain`, registered for Claude (user scope), Codex (`[mcp_servers.gbrain]`) and Gemini. The brain host uses the same client as every other box. The host runs `gbrain serve --http` bound to localhost, and `tailscale serve` exposes it to the tailnet only.
+One brain serves every box, over one client: the HTTP MCP server named `gbrain`, registered for Claude (user scope), Codex (`[mcp_servers.gbrain]`) and Gemini. The server runs on the Hetzner Coolify box (coolify-hz) and is reachable only on the tailnet, never from the public internet.
 
-Run this on the brain host, once per box:
+Run this once per box, on a machine whose `gbrain` CLI uses the server's database:
 ```bash
-export GBRAIN_SHARED_URL=https://<brain host>:<port>/mcp   # optional; the script has a default
+export GBRAIN_SHARED_URL=https://<gbrain server>/mcp   # optional; the script has a default
 ./share-gbrain.sh user@host      # mints a read+write token, writes ~/.config/ph-orch/gbrain.env there, runs install.sh
-./share-gbrain.sh --local        # the same for the brain host itself
+./share-gbrain.sh --local        # the same for this machine
 ```
 `install.sh` registers the server from that file (`GBRAIN_URL`, a plain address without a user name or query, and `GBRAIN_TOKEN`) and leaves a box without it alone. It follows `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GEMINI_CLI_HOME`, and a `gbrain` entry you disabled in Codex stays disabled. To move the brain, change the file on each box and re-run `install.sh`: it replaces a `gbrain` entry that differs, a local stdio one included. The old settings go to a private backup beside the file. If an entry can't be replaced, the old one stays and `install.sh` fails with the reason. This needs Python, 3.11 or later if Codex already has a config. Tokens are never printed. Revoke a box with `gbrain auth revoke ph-orch-<host>`.
 
