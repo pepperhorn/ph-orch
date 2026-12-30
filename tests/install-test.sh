@@ -7,7 +7,7 @@
 set -u
 KIT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-PARTS="links update small off v12 v3 setup ledger wording"; PART="${1:-}"
+PARTS="links update small off v12 v3 retry setup ledger wording"; PART="${1:-}"
 if [ -z "$PART" ]; then
   n=0; for p in $PARTS; do [ $((n += 1)) -le "$(nproc)" ] || wait -n; bash "$0" "$p" > "$T/$p.log" 2>&1 & done; wait
   for p in $PARTS; do cat "$T/$p.log"; done | grep -v '^TOTAL '
@@ -160,6 +160,8 @@ if part small || part off; then
   if part small; then
     keep; cfg '.AUTO_MERGE_STAGE = "first"'; commit $'chore: stage first\n\nHuman: "move it to first"' allowed; check; want "small: until the human moves the stage up" 0 '.outcome == "allowed" and .by == "policy"'
     back; cfg '.PROTECTED_PATHS += ["src/pay/**"]'; commit "chore: protect more" allowed; human_for "small: a stricter setting needs no quote" allowed '["stage-shadow"]'
+    keep; cfg '.REQUIRED_CHECKS = ["deploy"]'; commit $'chore: checks\n\nHuman: "use deploy"' allowed; input --arg s "$SHA" '.humanApproval = {source:"thread", quote:"merge it", pr:1, sha:$s}'
+    check; want "small: a job that only runs after a merge can't be required, not even with approval" 2 '.outcome == "not-ready" and ([.reasons[].code] | index("checks-pending"))'; back
     onmain "sed -i 's/\[quick\] x/x/' $L" title; input '.kind = "planned"'; human_for "small: a plan from before the upgrade has no size yet" human '["stage-shadow","size-unknown"]'
   fi
 fi
@@ -171,6 +173,33 @@ if part v12; then
   first_pr; human_for "v12: the upgrade leaves nothing unconfirmed" human '["stage-shadow","deploys-unknown"]'; keep
   cfg '.REQUIRED_CHECKS = ["test"]'; commit "chore: checks" deny; human_for "v12: naming the checks loosens, so it needs the human's words" human '["stage-shadow","deploys-unknown","settings-unconfirmed"]'; back
   cfg ".REQUIRED_CHECKS = [\"test\"] | $ANSWERS"; commit "chore: confirm the merge gate settings$SAID" allowed; human_for "v12: one quote covers the whole batch" allowed '["stage-shadow"]'
+fi
+if part retry; then   # an upgrade that stopped halfway, redone with the commands orch-init gives
+  I="$KIT/skills/orch-init/SKILL.md"; jq '. + {kitVersion:"v12",SWARM_MAX:8}' "$T/values.json" > "$T/v12.json"; project "$V12" "$T/v12.json"; REAL_MV="$(command -v mv)"; mkdir "$T/fault"
+  stops_at() { # <path>: the upgrade is killed right after it has put this file in place
+    printf '#!/usr/bin/env bash\n%q "$@" || exit 1\n[ "${@: -1}" != %q ] || { kill -KILL "$PPID"; sleep 1; }\n' "$REAL_MV" "$1" > "$T/fault/mv"; chmod +x "$T/fault/mv"
+    { O="$(cd "$R" && PATH="$T/fault:$PATH" bash "$KIT/skills/orch-init/upgrade.sh")"; } 2>/dev/null
+  }
+  redo() { # the skill's two commands, with the files git reports
+    local c f changed added; mapfile -t changed < <(git diff HEAD --name-only); mapfile -t added < <(git ls-files --others --exclude-standard)
+    for f in 'git restore --staged --worktree -- <changed files>' 'rm -- <new files>'; do
+      c="$(sed 's/^ *//' "$I" | grep -xF -- "$f")" || { bad "retry: orch-init has the command: $f"; return; }
+      if [[ "$f" == git* ]]; then f="${changed[*]:-}"; else f="${added[*]:-}"; fi; [ -z "$f" ] || eval "${c/<*>/$f}"
+    done
+  }
+  finished() { # <name>: commit exactly what the script lists, as orch-init says, and look at the commit
+    json "$1: the redone upgrade is done" "$O" '.outcome == "done" and .from == "v12" and .gateSettings == "same" and (.written | index(".ph-orch.json"))'
+    mapfile -t f < <(jq -r '.written[]' <<< "$O"); git add -- "${f[@]}"; git commit -qm "chore: upgrade ph-orch to $NEW"
+    same "$1: the commit is at $NEW, settings included, with nothing left over" "$(git show HEAD:.ph-orch.json | jq -r .kitVersion) $(git show HEAD:docs/LEAD.md | grep -c "ph-orch:begin $NEW ") $(git status --porcelain -uall)" "$NEW 1 "
+    CHANGED='["SWARM_MAX"]' kept v12; git reset -q --hard origin/main
+  }
+  rendered "$V12" "$T/was/.ph-orch.json" "$T/then"
+  for at in AGENTS.md docs/LEAD.md .ph-orch.json; do
+    NAME="retry, killed at $at"; cfg '.REQUIRED_CHECKS = null'; stops_at "$at"; [ -z "$O" ] && [ -n "$(git status --porcelain)" ] || bad "FIXTURE: $NAME" "$O"
+    redo; same "$NAME: everything is as committed" "$(git status --porcelain -uall)" ""; cfg '.REQUIRED_CHECKS = null'; upgrade; finished "$NAME"
+  done
+  NAME="retry, a gate answer too early"; cfg '.REQUIRED_CHECKS = null | .MERGE_DEPLOYS = "no"'; upgrade; json "$NAME: it shows" "$O" '.outcome == "done" and .gateSettings == "looser"'
+  redo; cfg '.REQUIRED_CHECKS = null'; upgrade; finished "$NAME"
 fi
 if part v3; then   # tests/fixtures/v3-config.json is the config of a real project: pinned models, few routes, prose in WORKTREE_SETUP, no CI
   project "$V3" "$KIT/tests/fixtures/v3-config.json"; upgrade
@@ -226,7 +255,18 @@ fi
 if part wording; then
   I="$KIT/skills/orch-init/SKILL.md"; says() { grep -qF -- "$3" "$2" && ok "$1" || bad "$1" "missing: $3"; }
   same "wording: one version everywhere" "$(grep -ohE 'ph-orch:begin v[0-9.]+' -r "$KIT/template" | sort | uniq -c | xargs) $(grep -oE 'VERSION. \(v[0-9.]+\)|upgrade ph-orch to v[0-9.]+' "$I" | grep -oE 'v[0-9.]+' | sort -u) $(grep -oE '^\*\*Kit v[0-9.]+\*\*$' "$KIT/README.md" | head -1)" "4 ph-orch:begin $NEW $NEW **Kit $NEW**"
-  for k in MERGE_DEPLOYS VERIFY_CONFIRMED PROTECTED_PATHS; do says "wording: orch-init asks for $k" "$I" "     - \`$k\`: "; done
+  rule() { # <key> <phrase>…: the one line of orch-init on that key has all of them
+    local l p out=""; l="$(grep -E "^ +- (\*\*)?\`$1\`(\*\*)?: " "$I")"; [ "$(grep -c . <<< "$l")" = 1 ] || out="not one line; "
+    for p in "${@:2}"; do [[ "$l" == *"$p"* ]] || out+="missing: $p; "; done; same "wording: orch-init asks for $1, and says what to do without an answer" "$out" ""
+  }
+  rule MERGE_DEPLOYS 'then ask with what you found' "Finding nothing doesn't show there is none" "Leave the key out if the user doesn't know" 'low-risk PRs up to 250 lines still merge, and so deploy, without asking'
+  rule VERIFY_CONFIRMED "ask whether it runs the project's real tests" 'On a yes, write exactly the text of `VERIFY_CMD`' 'On anything else, leave the key out' 'the only test before the lead merges without asking'
+  rule PROTECTED_PATHS 'propose globs' 'write the ones the user picks' 'Leave the key out if there are none'
+  rule REQUIRED_CHECKS 'write `null` and settle it with the user' "List only checks that can report on a PR's head" 'have the user confirm the list' 'Name jobs that only run after a merge separately' 'Never put one in the list'
+  says "wording: orch-init answers none of them itself" "$I" "Never write one without the user's answer, whatever you found."
+  says "wording: only post-merge jobs are for the human to decide" "$I" '**If post-merge jobs are all there is**, leave `null`, which refuses every merge as well, and ask the user to decide on CI'
+  says "wording: a redo never discards someone's change" "$I" "If the tree had changes before you started, or you don't know, stop and ask the user."
+  for w in 'at stage `full` the lead may still merge low-risk PRs up to 250 lines without asking, and each one deploys' 'from stage `first` on, once you set `REQUIRED_CHECKS` to `[]` and confirmed that `VERIFY_CMD` runs real tests' 'only low-risk PRs up to 250 lines, and only with `MERGE_DEPLOYS: no`'; do says "wording: the README tells what the gate allows: ${w:0:60}…" "$KIT/README.md" "$w"; done
   says "wording: orch-init leaves AUTO_MERGE" "$I" 'Leave `AUTO_MERGE` as it is'
   says "wording: orch-init never moves the stage" "$I" '**Never write `AUTO_MERGE_STAGE` or `AUTO_MERGE_RESUMED`** unless the user tells you to.'
   says "wording: orch-init says that every merge waits" "$I" '**every merge now waits for the user, small PRs included, until they move `AUTO_MERGE_STAGE` up**'

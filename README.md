@@ -154,17 +154,19 @@ Turn the guard hooks off for one repo with `.git/ph-orch-noguard`, or for one se
 ## Merge gate
 `orch-gate` decides on every merge into the main branch. `orch-merge` runs it again and refuses without its permission. The full policy is in each project's `docs/LEAD.md`, "Merge policy".
 
-- **Always needed**, whatever you say: an approval of the exact head, no open `blocker`, and passing checks. Above 500 lines, two reviews.
-- **Without asking you**, the lead may merge low-risk PRs of any size up to 1,000 lines and medium-risk ones up to 250, with more proof the bigger they are. Docs, lockfiles, generated files and added tests don't count.
-- **You decide** everything else, such as high risk, protected paths, changes that can't be undone, no CI, or a repo that deploys on merge. Your approval covers one PR at one SHA.
-- **It stops itself** when the main branch fails verify after a merge you didn't approve, or after three reverts in 30 days, until you clear it.
+- **Always needed**, whatever you say: an approval of the exact head, no open `blocker` or review thread, and passing checks. Above 500 lines, two reviews.
+- **Without asking you**, the lead may merge low-risk PRs up to 1,000 lines (more for an item you set to `item` or `e2e`) and medium-risk ones up to 250, with more proof the bigger they are. Docs, lockfiles, generated files and added tests don't count.
+- **A repo that deploys on merge** (`MERGE_DEPLOYS: yes`): at stage `full` the lead may still merge low-risk PRs up to 250 lines without asking, and each one deploys. If you don't want that, stay on `shadow` or `first`, or set `AUTO_MERGE` to `off`.
+- **A repo without CI**: the lead may merge without asking, from stage `first` on, once you set `REQUIRED_CHECKS` to `[]` and confirmed that `VERIFY_CMD` runs real tests. That command is then the only test.
+- **You decide** everything else, such as high risk, changes that can't be undone, protected paths, work outside the scope, a reviewer from the implementer's vendor, no relevant tests, or a repo where nobody said whether a merge deploys. Your approval covers one PR at one SHA.
+- **It stops itself** when verify on the main branch fails or doesn't finish after a merge you didn't approve, or when three such merges are reverted in 30 days, until you clear it.
 
 You control it in `.ph-orch.json`. Loosening a setting needs your words in the commit message, as `Human: "<quote>"`.
 
 | Setting | Values |
 |---|---|
 | `AUTO_MERGE` | `off`: you decide every merge. `small`: up to `AUTO_MERGE_MAX_LINES` (default 50, at most 250). `policy`: the limits above in full |
-| `AUTO_MERGE_STAGE` | `shadow` (default): the gate only records what it would decide, and you decide every merge. `first`: low-risk PRs up to 250 lines, in repos that don't deploy on merge. `full`: everything `AUTO_MERGE` allows. Only you move it up |
+| `AUTO_MERGE_STAGE` | `shadow` (default): the gate only records what it would decide, and you decide every merge. `first`: of what `AUTO_MERGE` allows, only low-risk PRs up to 250 lines, and only with `MERGE_DEPLOYS: no`. `full`: everything `AUTO_MERGE` allows, deploys as above included. Only you move it up |
 | `MERGE_DEPLOYS`, `VERIFY_CONFIRMED`, `PROTECTED_PATHS` | Whether a merge deploys, the verify command you confirmed runs real tests, and paths that always go to you. `orch-init` asks for them |
 
 ## Rules worth knowing
