@@ -64,30 +64,38 @@ _ph_settings_at() {
   _ph_settings_git cat-file blob "${entry##* }" > "$2"
 }
 
-# _ph_settings_looser <commit or ""> <commit> <temp folder>: 0 if the second one's settings are known to be looser
+# _ph_settings_looser <temp folder> <commit> [<earlier commit>…]: 0 if its settings are known to be looser than every
+# earlier one's, or than no settings at all if there is none
 _ph_settings_looser() {
-  rm -f "$3/before"
-  { [ -z "$1" ] || _ph_settings_at "$1" "$3/before"; } && _ph_settings_at "$2" "$3/after" &&
-    [ "$(ph_settings_change "$3/before" "$3/after")" = looser ]
+  local p; [ $# -gt 2 ] || set -- "$1" "$2" ""
+  _ph_settings_at "$2" "$1/after" || return 1
+  for p in "${@:3}"; do
+    rm -f "$1/before"
+    { [ -z "$p" ] || _ph_settings_at "$p" "$1/before"; } && [ "$(ph_settings_change "$1/before" "$1/after")" = looser ] || return 1
+  done
 }
 
 # ph_settings_quoted <commit>: does its message have a line  Human: "<quote>"
 ph_settings_quoted() { _ph_settings_git log -1 --format=%B "$1" | grep -qE '^Human: ".*[^[:space:]"].*"[[:space:]]*$'; }
 
 # ph_settings_unconfirmed <remote ref> <commit> → the commits up to that one, not yet on the remote, that loosen a gate
-# setting without the human's words. One that is undone again by then doesn't count, nor does a merge that is no looser
-# than one of its parents, or anything that can't be compared: orch-gate checks what reaches the base branch.
+# setting without the human's words. A later commit that is no looser than before such a change clears it for good. A
+# merge that is no looser than one of its parents doesn't count, nor does anything that can't be compared: orch-gate
+# checks what reaches the base branch.
 ph_settings_unconfirmed() {
-  local c p tmp
+  local c o tmp before
+  local -A open=()   # commit → its parents
   tmp="$(mktemp -d 2>/dev/null)" || return 0
+  # shellcheck disable=SC2086  # the parents are separate arguments
   while IFS= read -r c; do
-    ph_settings_quoted "$c" && continue
-    while IFS= read -r p; do
-      _ph_settings_looser "$p" "$c" "$tmp" && _ph_settings_looser "$p" "$2" "$tmp" || continue 2
-    done <<< "$(_ph_settings_git rev-parse "$c^@")"
-    printf '%s\n' "$c"
-  done < <(_ph_settings_git rev-list --reverse "$2" --not "$1" -- "$PH_SETTINGS")
+    for o in "${!open[@]}"; do
+      _ph_settings_looser "$tmp" "$c" ${open[$o]} || ! _ph_settings_git merge-base --is-ancestor "$o" "$c" || unset "open[$o]"
+    done
+    before="$(_ph_settings_git rev-parse "$c^@")"
+    ph_settings_quoted "$c" || ! _ph_settings_looser "$tmp" "$c" $before || open[$c]="$before"
+  done < <(_ph_settings_git rev-list --reverse --topo-order "$2" --not "$1" -- "$PH_SETTINGS")
   rm -rf "$tmp"
+  [ "${#open[@]}" -eq 0 ] || printf '%s\n' "${!open[@]}"
 }
 
 # ph_settings_names <commit…> → abc1234 "subject", …

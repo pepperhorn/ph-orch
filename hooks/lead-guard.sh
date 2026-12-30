@@ -50,6 +50,7 @@ guard_settings() {
   while IFS= read -r line; do
     [[ "$line" =~ ^[[:space:]]*([A-Za-z_]+=[^[:space:]]*[[:space:]]+)*git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+(commit|push)([[:space:]].*)?$ ]] || continue
     [ "${BASH_REMATCH[3]}" = push ] || { committed=1; continue; }
+    [[ "$line" != *[[:space:]]-C* && "$line" != *[[:space:]]--git-dir* ]] || continue   # perhaps another checkout
     read -ra args <<< "${BASH_REMATCH[4]}"
     tips=(); set --
     for spec in "${args[@]}"; do [[ "$spec" == -* ]] || set -- "$@" "${spec#+}"; done

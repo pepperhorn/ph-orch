@@ -309,7 +309,8 @@ pushrun "settings: a redirection right after push refused" deny "git push>'$T/pu
 pushrun "settings: push of HEAD by refspec refused" deny "git push -q origin +HEAD:refs/heads/main"
 pushrun "settings: push of @ refused" deny "git push 2>&1 origin @ | tail -1"
 o="$(guard "$(j --arg c "$R" '{cwd:$c,session_id:"sp",tool_name:"shell",tool_input:{command:["bash","-lc","git push origin main"]}}')")"; denied "$o" && ok "settings: a Codex argument list is read too" || bad "settings: a Codex argument list is read too" "$o"
-pushrun "settings: git -C with a quoted path refused" deny "git -C \"$R\" push"
+expect_allow "settings: a push from another checkout with -C goes through" "$(cmd "git -C '$T/wt' push")"
+expect_allow "settings: … and with --git-dir" "$(cmd "git --git-dir='$T/wt/.git' push")"
 o="$(post "$(cmd 'git commit -m settings')")"; blocked "$o" && [[ "$o" == *Human:* ]] && ok "settings: post-hook asks for the quote right after the commit" || bad "settings: post-hook asks for the quote right after the commit" "$o"
 o="$(post "$(cmd 'npm test')")"; [ -z "$o" ] && ok "settings: post-hook ignores other commands" || bad "settings: post-hook ignores other commands" "$o"
 AMEND=$'git commit -q --amend -F - <<\'EOF\'\nsettings: before the first git push of the day\n\n'"$QUOTE"$'\nEOF'
@@ -340,6 +341,20 @@ back; conf_commit "$LOOSE" "loosen"; conf_commit '.AUTO_MERGE="off"' "and back"
 pushrun "settings: a loosening undone by a later commit is fine, as in the gate" allow "git push"
 back; conf_commit "$LOOSE" "loosen"; conf_commit '.AUTO_MERGE="small"' "half back"
 pushrun "settings: … unless it's only partly undone" deny "git push"
+undone() { back; conf_commit '.REQUIRED_CHECKS=["a","b"]' checks; git push -q origin main 2>/dev/null; conf_commit '.REQUIRED_CHECKS=["a"]' drop; git revert --no-edit HEAD >/dev/null; }
+undone; conf_commit '.REQUIRED_CHECKS=["a"]' "drop again" -m 'Human: "Drop build"'
+pushrun "settings: loosened, reverted, then loosened with a quote is pushed" allow "git push origin main"
+undone; conf_commit '.AUTO_MERGE_MAX_LINES=100' "another setting" -m 'Human: "100 lines"'
+pushrun "settings: … also when the quoted change is to another setting" allow "git push"
+undone; conf_commit '.REQUIRED_CHECKS=["a"]' "again, unquoted"; again="$(git rev-parse --short HEAD)"
+pushrun "settings: … but not when the second one has no quote" deny "git push" "$again"
+o="$(guard "$(cmd 'git push')")"; [[ "$o" != *'"drop"'* ]] && ok "settings: … and only that one is named" || bad "settings: … and only that one is named" "$o"
+back; conf_commit . "one key per line, so the branches don't conflict"; git push -q origin main 2>/dev/null
+git switch -qc other; git switch -q main; conf_commit "$LOOSE" "loosen"
+git switch -q other; GIT_COMMITTER_DATE="$(date -d '+1 hour' -R)" conf_commit '.STOP_MAX_BLOCKS=3' "beside it"; git switch -q main; git merge -q --no-edit other
+[ "$(jq -r '"\(.AUTO_MERGE) \(.STOP_MAX_BLOCKS)"' .ph-orch.json)" = "policy 3" ] || bad "fixture: parallel settings commits merged"
+pushrun "settings: a commit on a parallel branch undoes nothing" deny "git push"
+back; git branch -qD other
 
 # the command makes the commit itself
 back; conf "$LOOSE"
