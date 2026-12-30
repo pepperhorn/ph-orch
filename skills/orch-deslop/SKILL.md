@@ -5,10 +5,10 @@ description: Implementer pre-push cleanup (Claude or Codex). Removes AI-generate
 
 # orch-deslop
 
-Run this after the candidate **Verify with** checks pass and before you push.
+Run this after the candidate **Verify with** checks pass and before you push. Before you first open the PR, do the self-check (`orch-review` §2, "Correctness and breakage") first, so the re-verify in step 2 covers its fixes too.
 
 ## 1. Code
-Read `git diff <main>...HEAD` plus uncommitted changes. Remove slop the branch introduced:
+Get the PR's real base with `gh pr view <n> --json baseRefName,headRefName`. Before there is a PR, it is the **PR base** in your handoff. Don't assume main: a swarm shard's base is its integration branch. Run `git fetch <REMOTE> <base>`, then read `git diff <REMOTE>/<base>...HEAD` plus uncommitted changes. Remove slop the branch introduced:
 - comments that restate the code, or that don't match the file's style
 - defensive checks or try/catch around trusted internal calls
 - casts to `any` (or the language's equivalent) used only to silence the type checker

@@ -1,0 +1,363 @@
+#!/usr/bin/env bash
+# orch-merge <PR> --sha <reviewed sha> [--base <branch>] [--verify "<cmd>"]…
+# The deterministic part of orch-dispatch §F. It merges the reviewed SHA into the current base in a scratch worktree,
+# verifies it there, checks CI, merges exactly that SHA, verifies the merged main branch in a clean scratch worktree,
+# then removes the task's worktrees and branches. It never changes PR readiness or labels.
+#
+# --base main (default): policy "main". CI must satisfy REQUIRED_CHECKS, and VERIFY_CMD and every --verify must pass.
+# --base orch/NNNN-int:  policy "integration", for the shards of a swarm. At least one --verify is required and all must
+#   pass. CI isn't required and VERIFY_CMD doesn't run: the integration task and the final PR cover those (§G1).
+# Settings come from .ph-orch.json at the fetched base tip, never from the PR or the checkout:
+#   VERIFY_CMD, WORKTREE_SETUP (empty: none needed), MERGE and
+#   REQUIRED_CHECKS: check names that must pass. []: CI isn't required. Absent: every reported check must pass, and
+#   there must be at least one.
+#
+# Threat model: this protects against mistakes, races with other agents and failed commands, not against a hostile
+# local checkout. Any inspection that fails or returns something malformed means: don't merge, keep the checkout, and
+# say so. Accepted: a worktree added on a branch in the instant before that branch is deleted, and anything that
+# changes between the final read and GitHub's own merge.
+#
+# Prints one JSON object: outcome, pr, sha, policy, merged (true, false or "unknown"), evidence, removed, kept and
+# absent (a remote branch that was already gone).
+# Exit: 0 merged; 2 not merged, or refused; 1 error, or merged but the main branch fails verify.
+set +e -uo pipefail   # every status is checked where it matters, also under bash -e
+. "$(dirname "$(readlink -f "$0")")/../hooks/lib.sh" || { echo '{"outcome":"error","error":"hooks/lib.sh could not be loaded"}'; exit 1; }
+command -v jq >/dev/null 2>&1 || { echo '{"outcome":"error","error":"jq is not installed"}'; exit 1; }
+
+PR="" SHA="" BASE="" URL="" STATE="" POLICY="" MERGED=false MERGED_AS="" LOST="" TREE="" VERIFIES=()
+
+# The parts of the report that grow are kept in a file: they can be too big for an argument. What was merged stays in
+# MERGED and MERGED_AS, so a failed note can't lose it.
+note() { # [jq args] <filter>
+  jq -c "$@" < "$PH_TMP/state" > "$PH_TMP/state.new" 2>/dev/null && mv "$PH_TMP/state.new" "$PH_TMP/state" || LOST=1
+}
+keep() { note --arg p "$1" --arg r "${2:0:500}" '.kept += [{path:$p,reason:$r}]'; }
+merge_id() { if [ "$MERGED" = true ] && ph_is_oid "$MERGED_AS"; then printf '%s' "$MERGED_AS"; fi; }   # if known
+report() { # <outcome> <exit code> [error]
+  ph_cli_report "$1" "$2" --arg o "$1" --arg e "${3-}" --arg pr "${URL:-$PR}" --arg sha "$SHA" --arg p "$POLICY" --arg m "$MERGED" \
+    --arg lost "$LOST" --arg id "$(merge_id)" --slurpfile s "$PH_TMP/state" \
+    '{outcome:$o,pr:$pr,sha:$sha,policy:($p | select(. != "") // null),merged:(if $m == "unknown" then $m else $m == "true" end)} + $s[0]
+     | (if $id == "" then . else .evidence += {mergeCommit:$id} end)
+     + (if $e == "" then {} else {error:$e} end)
+     + (if $lost == "" then {} else {warning:"part of this report could not be recorded; check the worktrees and branches"} end)'
+}
+fail()   { report error 1 "$1"; }
+refuse() { report refused 2 "$1"; }
+cli_known() {
+  local id; id="$(merge_id)"
+  printf ',"merged":%s' "${MERGED/unknown/\"unknown\"}"
+  [ -z "$id" ] || printf ',"evidence":{"mergeCommit":"%s"}' "$id"
+}
+
+drop_tree() { # the scratch worktree and its registration, even if a command moved or broke the folder
+  local reg
+  [ -n "$TREE" ] || return 0
+  git worktree remove --force "$TREE" >/dev/null 2>&1 || {
+    rm -rf "$TREE"
+    for reg in "$PH_COMMON"/worktrees/*/gitdir; do
+      [ "$(cat "$reg" 2>/dev/null)" = "$TREE/.git" ] && rm -rf "${reg%/gitdir}"
+    done
+  }
+  TREE=""
+}
+cli_cleanup() { ph_cli_unlock; [ -z "${PH_ROOT:-}" ] || { cd "$PH_ROOT" && drop_tree; }; }
+
+# view: read the PR → URL, STATE, DRAFT, FORK, BRANCH, PR_HEAD, PR_BASE, MERGEABLE, MERGE_STATE, MERGED_AS; or 1
+view() {
+  ph_look gh pr view "$PR" --json number,url,state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,mergeCommit || return 1
+  echo "unexpected output from gh pr view" > "$PH_TMP/said"
+  ph_look jq -ers --argjson n "$PR" '
+    def text: type == "string" and . != "" and (test("[[:cntrl:]]") | not);
+    select(length == 1) | .[0] |
+    select(.number == $n and all(.url, .headRefName, .baseRefName; text) and (.headRefOid | text and test("^[0-9a-f]{40}$"))
+      and (.state | IN("OPEN", "CLOSED", "MERGED")) and all(.isDraft, .isCrossRepository; type == "boolean")
+      and all(.mergeable, .mergeStateStatus; . == null or type == "string")
+      and (.mergeCommit | . == null or (type == "object" and (.oid | text)))) |
+    [.url, .state, (.isDraft | tostring), (.isCrossRepository | tostring), .headRefName, .headRefOid, .baseRefName,
+      .mergeable // "", .mergeStateStatus // "", .mergeCommit.oid // ""] | join("\u001f")' <<< "$GOT" ||
+    { mv "$PH_TMP/said" "$PH_TMP/err"; return 1; }
+  IFS=$'\x1f' read -r URL STATE DRAFT FORK BRANCH PR_HEAD PR_BASE MERGEABLE MERGE_STATE MERGED_AS <<< "$GOT"
+}
+head_moved() { note --arg h "$PR_HEAD" '.evidence.head = $h'; report head-moved 2; }
+
+# refresh: read the PR again and stop if it is no longer the one that was asked for
+refresh() {
+  view || fail "can't read PR $PR: $(ph_said "$PH_TMP/err")"
+  [ "$PR_BASE" = "$BASE" ] || refuse "the PR targets $PR_BASE, not $BASE"
+  [ "$STATE" != CLOSED ] || refuse "the PR is closed"
+  [ "$PR_HEAD" = "$SHA" ] || head_moved
+}
+
+fetch() { # <branch> → FETCHED, its live tip
+  ph_cli_tracking "$1" || { [ "$MERGED" != false ] || refuse "$WHY"; fail "$WHY"; }
+  ph_cli_fetch "$1" || fail "$WHY"
+  FETCHED="$GOT"
+}
+have_commit() { ph_look_oid git rev-parse -q --verify "$SHA^{commit}"; }   # 1 if it isn't here
+
+load_policy() { # <commit> → REQUIRED, METHOD, SETUP, VERIFY; or 1 and WHY
+  ph_cli_config "$1" || return 1
+  ph_look jq -c '.REQUIRED_CHECKS | if . == null or (type == "array" and all(.[]; type == "string" and . != "")) then . else error("invalid") end' "$PH_TMP/config" &&
+    [ -n "$GOT" ] || { WHY="REQUIRED_CHECKS on $BASE must be an array of check names"; return 1; }
+  REQUIRED="$GOT"
+  ph_cli_cfg WORKTREE_SETUP || return 1; SETUP="$GOT"
+  ph_cli_cfg VERIFY_CMD || return 1; VERIFY="$GOT"
+  ph_cli_cfg MERGE squash || return 1; METHOD="$GOT"
+  case "$METHOD" in squash|merge|rebase) ;; *) WHY="unknown MERGE '$METHOD' on $BASE"; return 1 ;; esac
+  if [ "$POLICY" = main ]; then
+    [[ "$VERIFY" =~ [^[:space:]] && "$VERIFY" != TODO* ]] || { WHY="VERIFY_CMD isn't set on $BASE, so nothing can be verified"; return 1; }
+  fi
+}
+
+scratch() { # <commit>: a clean checkout of it at TREE
+  drop_tree; TREE="$PH_TMP/tree"
+  ph_look git worktree add -q --detach "$TREE" "$1" && ph_look_oid git -C "$TREE" rev-parse HEAD && [ "$GOT" = "$1" ] ||
+    fail "can't create the scratch worktree: $(ph_said "$PH_TMP/err")"
+}
+
+# build_candidate: the reviewed SHA merged into the base tip, in the scratch worktree
+build_candidate() {
+  PH_STEP="building the candidate"
+  scratch "$TIP"
+  git -C "$TREE" merge --no-ff --no-commit "$SHA" >"$PH_TMP/log" 2>&1 && return 0
+  git -C "$TREE" -c core.quotepath=off diff --name-only --diff-filter=U > "$PH_TMP/paths" 2>/dev/null && [ -s "$PH_TMP/paths" ] ||
+    fail "scratch merge failed: $(ph_said "$PH_TMP/log")"
+  note --rawfile p "$PH_TMP/paths" --arg b "$TIP" '.evidence += {base:$b,conflicts:($p[:16384] | split("\n") | map(select(. != "")))}'
+  report conflict 2
+}
+
+run() { # <command> in the scratch worktree, in its own process group so an interruption can stop all of it
+  (cd "$TREE" && exec setsid bash -c "$1") >"$PH_TMP/log" 2>&1 </dev/null &
+  PH_CHILD=$!
+  local rc=0; wait "$PH_CHILD" || rc=$?
+  kill -- "-$PH_CHILD" 2>/dev/null; PH_CHILD=""   # anything it left running would hold the folder
+  return "$rc"
+}
+failed() { # <outcome> <exit code> <step> <command>
+  tail -n 40 "$PH_TMP/log" | tail -c 8192 > "$PH_TMP/output"
+  note --arg s "$3" --arg c "${4:0:1000}" --rawfile o "$PH_TMP/output" '.evidence += {step:$s,command:$c,output:$o}'
+  report "$1" "$2"
+}
+
+# verify <outcome> <exit code> <commit> <command>…: WORKTREE_SETUP, then each command, in the scratch worktree
+verify() {
+  local outcome="$1" code="$2" at="$3" c; shift 3
+  [ $# -gt 0 ] || fail "nothing to verify with"
+  PH_STEP="running verify"
+  if [ -n "$SETUP" ]; then
+    if bash -n <<< "$SETUP" 2>"$PH_TMP/err"; then run "$SETUP" || failed "$outcome" "$code" setup "$SETUP"
+    else note --arg w "$(ph_said "$PH_TMP/err")" '.evidence.setupSkipped = "WORKTREE_SETUP is not valid shell: " + $w'; fi
+  fi
+  for c in "$@"; do run "$c" || failed "$outcome" "$code" verify "$c"; done
+  note --arg t "$at" '.evidence.verified += [{commit:$t,commands:($ARGS.positional | map(.[:1000]))}]' --args -- "$@"
+}
+
+# read_checks → $PH_TMP/checks, a validated array. gh exits 0 with any checks when asked for JSON, but documents 1 for
+# failed and 8 for pending ones. An exit status its output doesn't explain is an error.
+read_checks() {
+  local rc
+  gh pr checks "$PR" --json name,bucket,link,workflow >"$PH_TMP/checks" 2>"$PH_TMP/err"; rc=$?
+  if [ "$rc" -eq 1 ] && [ ! -s "$PH_TMP/checks" ] && [[ "$(ph_said "$PH_TMP/err")" == "no checks reported on "* ]]; then
+    echo '[]' > "$PH_TMP/checks"; rc=0
+  fi
+  [ -s "$PH_TMP/checks" ] || fail "can't read the checks (gh exit $rc): $(ph_said "$PH_TMP/err")"
+  ph_look jq -es --argjson rc "$rc" '
+    length == 1 and (.[0] | type == "array"
+      and all(.[]; type == "object" and (.name | type == "string" and . != "") and all(.link, .workflow; . == null or type == "string")
+        and (.bucket | IN("pass", "fail", "cancel", "pending", "skipping")))
+      and ($rc == 0 or ($rc == 1 and any(.[]; .bucket | IN("fail", "cancel", "pending"))) or ($rc == 8 and any(.[]; .bucket == "pending"))))
+    ' "$PH_TMP/checks" || fail "gh pr checks exited $rc with output that doesn't match: $(head -c 300 "$PH_TMP/checks" | tr -d '\000')"
+}
+
+# gate <early|final>: stop unless CI satisfies the policy and GitHub would take the merge. An early gate saves a
+# pointless verify, so it only stops on definite answers; the final one needs GitHub to say the PR can be merged.
+gate() {
+  local verdict
+  PH_STEP="reading the checks"
+  read_checks
+  refresh   # after the checks, so they belong to this head and this base
+  [ "$STATE" = OPEN ] || return 0
+  # On an integration base CI isn't required, but what it reported still counts.
+  jq -c --argjson required "$REQUIRED" --arg policy "$POLICY" '
+    . as $all | (if $policy == "main" then $required else [] end) as $names |
+    def short: {name,workflow,link};
+    [$all[] | select(.bucket == "fail" or .bucket == "cancel") | short] as $failed |
+    [$all[] | select(.bucket == "pending") | short] as $pending |
+    [$all[] | select(.bucket == "skipping") | short] as $skipped |
+    (if $names == null then (if $all == [] then ["(no checks reported)"] else [$skipped[].name] end)
+     else [$names[] | . as $n | select([$all[] | select(.name == $n) | .bucket == "pass"] | (length > 0 and all) | not)] end) as $missing |
+    {outcome: (if $failed != [] then "checks-failed" elif $pending != [] then "checks-pending" elif $missing != [] then "checks-missing" else "ok" end),
+     evidence: ({failed:$failed,pending:$pending,skipped:$skipped,missing:$missing} | map_values(select(. != []))
+       + if $policy == "main" then {requiredChecks:$names} else {} end)}
+  ' "$PH_TMP/checks" > "$PH_TMP/verdict" 2>/dev/null && ph_look jq -er '.outcome' "$PH_TMP/verdict" || fail "can't judge the checks"
+  verdict="$GOT"
+  note --slurpfile v "$PH_TMP/verdict" 'del(.evidence["failed","pending","skipped","missing"]) | .evidence += $v[0].evidence'
+  if [ "$MERGEABLE" = CONFLICTING ] || [ "$MERGE_STATE" = DIRTY ]; then blocked conflict "GitHub reports a conflict, though a local merge is clean"; fi
+  [ "$verdict" = ok ] || report "$verdict" 2
+  [ "$DRAFT" = false ] || blocked checks-missing "the PR is a draft"
+  [ "$MERGE_STATE" != BLOCKED ] || blocked checks-missing "GitHub blocks the merge: a required check or review is missing"
+  [ "$1" = final ] || return 0
+  case "$MERGEABLE $MERGE_STATE" in
+    "MERGEABLE CLEAN"|"MERGEABLE HAS_HOOKS") ;;
+    "MERGEABLE BEHIND") blocked checks-missing "GitHub wants the PR branch updated with $BASE first" ;;
+    *) blocked checks-pending "GitHub doesn't say the PR can be merged (mergeable '$MERGEABLE', state '$MERGE_STATE'); run this again" ;;
+  esac
+}
+blocked() { note --arg r "$2" '.evidence.reason = $r'; report "$1" 2; }
+
+# --- cleanup. A squash merge leaves the branch unmerged in git's eyes, so everything has to be in the reviewed SHA. The
+# confirmed merge of that SHA is the proof that its work is kept, also for the branch on the remote.
+is_task_branch() { [ "$1" = "$BRANCH" ] || [[ "$1" == "$BRANCH"-r* && "${1#"$BRANCH"-r}" =~ ^[0-9]+$ ]]; }
+
+# on_task_branch: the check for ph_cli_drop_worktree. Sets STARTED_ON to the t3/ branch the worktree was on before the
+# task branch.
+on_task_branch() {
+  local line from
+  is_task_branch "$WT_BRANCH" || { WHY="no longer on a branch of this task"; return 1; }
+  for line in "${WT_LOG[@]}"; do   # newest first, so the last match is where it started
+    [[ "$line" == "checkout: moving from t3/"*" to "* ]] || continue
+    from="${line#checkout: moving from }"
+    if is_task_branch "${from#* to }"; then STARTED_ON="${from%% to *}"; fi
+  done
+}
+
+drop_branch() { # <local branch>
+  ph_cli_drop_branch "$1"
+  case $? in
+    0) note --arg b "$1" '.evidence.branchesDeleted += [$b]' ;;
+    3) ;;   # already gone
+    *) keep "refs/heads/$1" "$WHY" ;;
+  esac
+}
+
+cleanup_task() {
+  local i b paths branches; local -A held=() started=()
+  PH_STEP="cleaning up; the PR is merged"
+  SAFE=("$SHA") SAFE_NAME="the reviewed SHA"
+  if [[ "$BRANCH" != orch/* ]] || [ "$FORK" != false ]; then keep "$BRANCH" "not one of this repo's orch/ branches"; return; fi
+  ph_cli_lock && ph_cli_worktrees || { keep "$BRANCH" "$WHY"; return; }
+  paths=("${WT_PATHS[@]}") branches=("${WT_BRANCHES[@]}")
+  for i in "${!paths[@]}"; do
+    is_task_branch "${branches[$i]}" || continue
+    STARTED_ON=""
+    if ph_cli_drop_worktree "${paths[$i]}" on_task_branch; then
+      note --arg p "${paths[$i]}" '.removed += [$p]'
+      [ -z "$STARTED_ON" ] || started[$STARTED_ON]=1
+    else keep "${paths[$i]}" "$WHY"; held[${branches[$i]}]=1; fi
+    ph_cli_unlock
+  done
+  if ph_look git for-each-ref --format='%(refname:lstrip=2)' refs/heads/orch; then
+    while IFS= read -r b; do
+      if is_task_branch "$b" && [ -z "${held[$b]+x}" ]; then drop_branch "$b"; fi
+    done <<< "$GOT"
+  else keep "refs/heads/$BRANCH" "can't list the local branches"; fi
+  for b in ${started[@]+"${!started[@]}"}; do drop_branch "$b"; done
+  ph_cli_drop_remote_branch "$BRANCH"
+  case $? in
+    0) note --arg b "$REMOTE/$BRANCH" '.evidence.branchesDeleted += [$b]' ;;
+    3) note --arg b "$REMOTE/$BRANCH" '.absent += [$b]' ;;
+    *) keep "$REMOTE/$BRANCH" "$WHY" ;;
+  esac
+}
+
+# --- arguments
+ph_cli_start
+echo '{"evidence":{},"removed":[],"kept":[],"absent":[]}' > "$PH_TMP/state"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --sha|--base|--verify)
+      [ $# -ge 2 ] || fail "$1 needs a value"
+      [[ "$2" =~ [^[:space:]] ]] || refuse "$1 is empty"
+      case "$1" in --sha) SHA="$2" ;; --base) BASE="$2" ;; --verify) VERIFIES+=("$2") ;; esac
+      shift 2 ;;
+    -*) fail "unknown argument: $1" ;;
+    *) [ -z "$PR" ] || fail "only one PR at a time"; PR="${1#\#}"; shift ;;
+  esac
+done
+[[ "$PR" =~ ^([1-9][0-9]*|https?://[^[:space:]]+/pull/[1-9][0-9]*)$ ]] || fail "usage: orch-merge <PR> --sha <reviewed sha> [--base <branch>] [--verify <cmd>]…"
+[[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || fail "--sha must be the full 40-character reviewed SHA"
+command -v setsid >/dev/null 2>&1 || fail "setsid is not installed"
+
+ph_cli_checkout || refuse "$WHY"
+BASE="${BASE:-$MAIN}"
+if [ "$BASE" = "$MAIN" ]; then POLICY=main
+elif [[ "$BASE" =~ ^orch/[0-9]{4}-int$ ]]; then
+  POLICY=integration
+  [ "${#VERIFIES[@]}" -gt 0 ] || refuse "a merge into $BASE needs at least one --verify: no CI and no VERIFY_CMD stand behind it"
+else refuse "--base must be $MAIN or an integration branch, orch/NNNN-int"; fi
+
+# --- 1. the PR and its head, and the state of main
+PH_STEP="reading the PR"
+ARG="$PR"; PR="${PR##*/}"
+refresh
+case "$ARG" in http*) [ "$ARG" = "$URL" ] || refuse "$ARG isn't a PR of this repo" ;; esac
+if [ "$POLICY" = integration ] && [[ "$BRANCH" != "${BASE%int}"* ]]; then refuse "$BRANCH isn't a shard of $BASE"; fi
+for b in "$MAIN" "$BASE" "$BRANCH"; do ph_cli_tracking "$b" || refuse "$WHY"; done   # before anything is written
+fetch "$MAIN"
+ph_cli_config "$FETCHED" || refuse "$WHY"
+git merge-base --is-ancestor HEAD "$FETCHED" || refuse "local $MAIN has unpushed commits, so it can't follow the merge; push or undo them first"
+have_commit
+case $? in
+  0) ;;
+  1) git fetch -q --no-tags --refmap= "$REMOTE" "refs/pull/$PR/head" 2>/dev/null; have_commit || fail "can't fetch $SHA" ;;
+  *) fail "can't look for $SHA" ;;
+esac
+[ "$BASE" = "$MAIN" ] || fetch "$BASE"
+TIP="$FETCHED"
+
+# --- 2. gate, verify, gate again and merge. An already merged PR (an earlier run stopped after merging) goes straight
+# to step 3.
+if [ "$STATE" = OPEN ]; then
+  for try in 1 2 3; do
+    load_policy "$TIP" || refuse "$WHY"
+    build_candidate
+    gate early
+    [ "$STATE" = OPEN ] || break
+    COMMANDS=(${VERIFIES[@]+"${VERIFIES[@]}"})
+    [ "$POLICY" = integration ] || COMMANDS=("$VERIFY" ${VERIFIES[@]+"${VERIFIES[@]}"})
+    verify verify-failed 2 "$TIP" "${COMMANDS[@]}"
+    drop_tree   # it can take a while, so before the final reads
+    fetch "$BASE"
+    if [ "$FETCHED" = "$TIP" ]; then
+      gate final
+      [ "$STATE" = OPEN ] || break
+      ph_cli_live "$BASE" || fail "$WHY"   # the last read before the merge: is the base still the one that was verified?
+      [ "$GOT" != "$TIP" ] || break
+      fetch "$BASE"
+    fi
+    [ "$try" -lt 3 ] || fail "$BASE keeps moving while the candidate is verified; run this again"
+    TIP="$FETCHED"
+  done
+  drop_tree
+  if [ "$STATE" = OPEN ]; then
+    [ -z "$LOST" ] || fail "can't record the evidence, so nothing was merged"
+    PH_STEP="merging; check whether the PR is merged, then run this again"
+    MERGED=unknown
+    gh pr merge "$PR" "--$METHOD" --match-head-commit "$SHA" >"$PH_TMP/log" 2>&1
+    view || fail "ran the merge but can't read the PR back; check whether it is merged: $(ph_said "$PH_TMP/err")"
+    if [ "$STATE" != MERGED ]; then
+      MERGED=false
+      [ "$PR_HEAD" = "$SHA" ] || head_moved
+      fail "GitHub did not merge the PR: $(ph_said "$PH_TMP/log")"
+    fi
+  fi
+fi
+
+# --- 3. confirm where it landed, then verify main and clean up
+MERGED=true
+PH_STEP="confirming the merge; the PR is merged"
+if [ "$PR_BASE" != "$BASE" ] || [ "$PR_HEAD" != "$SHA" ]; then
+  fail "the PR was merged into $PR_BASE at head $PR_HEAD, not as reviewed. Nothing was cleaned up"
+fi
+fetch "$BASE"; TIP="$FETCHED"
+ph_is_oid "$MERGED_AS" && git merge-base --is-ancestor "$MERGED_AS" "$TIP" 2>/dev/null ||
+  fail "GitHub says the PR is merged as '$MERGED_AS', but that isn't on $REMOTE/$BASE. Nothing was cleaned up"
+if [ "$POLICY" = main ]; then
+  git merge -q --ff-only "$TIP" >"$PH_TMP/log" 2>&1 || failed main-verify-failed 1 fast-forward "git merge --ff-only $TIP"
+  load_policy "$TIP" || { echo "$WHY" > "$PH_TMP/log"; failed main-verify-failed 1 policy "read .ph-orch.json at $TIP"; }
+  scratch "$TIP"
+  verify main-verify-failed 1 "$TIP" "$VERIFY"
+  drop_tree
+fi
+cleanup_task
+report merged 0

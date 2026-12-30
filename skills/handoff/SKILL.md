@@ -11,16 +11,16 @@ description: Write a handoff doc for shared understanding between agents or sess
 2. **Identify the parts**:
    - **from**: you, e.g. `opus-lead`, `codex`, or `sonnet-impl`
    - **to**: the named receiver, or `future` for "park"
-   - **type**: dispatch | return | review | park | human
-   - **NNNN**: the ledger ID. If there isn't one, the lead takes the ledger's "Next ID" and increments it; anyone else uses `adhoc` (the ledger has one writer). For a single task of a multi-task plan, the key `K` is `NNNN-tN`.
+   - **type**: dispatch | quick | return | review | park | human
+   - **NNNN**: the ledger ID from your brief or handoff. If there isn't one, the lead takes the ledger's "Next ID" and increments it; anyone else uses `adhoc` (the ledger has one writer). For a single task of a multi-task plan, the key `K` is `NNNN-tN`.
 3. **Fill in** `<handoffs dir>/_TEMPLATE.md` → `YYYY-MM-DD-K-<slug>--<from>-to-<to>.md` (K = NNNN or NNNN-tN). Rules:
    - Assume the reader has **zero chat context**.
    - Link to specs, plans, and ADRs; don't paste them. Inline only what removes ambiguity.
-   - Always include: the goal; scope in and out; owned files; acceptance criteria; the exact verify commands; the current state (branch, last commit, what's done and not done, what was tried and failed); open questions.
+   - Always include (type `quick` needs only the goal, owned files, acceptance criteria and verify commands): the goal; scope in and out; owned files; acceptance criteria; the exact verify commands; the current state (branch, last commit, what's done and not done, what was tried and failed); open questions.
    - Write down any decision made in conversation that isn't in a doc yet. Losing those is the main way handoffs fail.
-   - If GBrain is available, search it for the topic and cite the relevant page names under "Known gotchas". Only the lead writes to GBrain.
+   - Lead or spec author: search GBrain for the topic and put what matters, with page names, under "Known gotchas". Only the lead writes to it. Implementers and reviewers don't call it (AGENTS.md §8): put lessons under "For GBrain (lead to promote)".
 4. **Commit it** (on your own branch if you're an implementer in a worktree, or on main and pushed if you're the lead). Worktree agents can only see committed files. If there's an open PR for this work, add the handoff path to the PR (`gh pr comment`).
-5. **Ledger**: if you're the lead, update the row and log line. Otherwise, leave the ledger alone; the lead updates it from your return handoff.
-6. **Reply** with the path and a 2–3 line summary. If the receiver is a T3 agent, the dispatch brief should be just "Read AGENTS.md, then <path>."
+5. **Ledger**: if you're the lead, update the row and log line. Otherwise don't read or edit it: the lead updates it from your return handoff.
+6. **Reply** with the path and a 2–3 line summary. A return handoff also ends your final message with the template's `RESULT` line. If the receiver is a T3 agent, the dispatch brief should be just "Read AGENTS.md, then <path>.", except that a lead briefs implementers and reviewers with `orch-dispatch` §C and §E.
 
-When *receiving* a handoff: before doing anything else, fill in its "Receiver ack" section with your restatement of the goal and any questions.
+When *receiving* a handoff: before doing anything else, fill in its "Receiver ack" section with your restatement of the goal and any questions, and commit it on your branch. Three exceptions: in a swarm the ack goes at the top of your return handoff, a reviewer acknowledges in the opening of its review, and the lead through the ledger.

@@ -25,6 +25,7 @@ def transport(entry):
 def catalog(config):
     return [
         {"harness": "codex", "kind": kind, "id": name, "enabled": entry.get("enabled", True),
+         **({"no_tools": entry["enabled_tools"] == []} if "enabled_tools" in entry else {}),
          **({"transport": transport(entry)} if kind == "mcp" and transport(entry) else {})}
         for kind, section in SECTIONS.items()
         for name, entry in config.get(section, {}).items()
