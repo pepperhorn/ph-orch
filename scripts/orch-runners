@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# orch-runners
+# Which CI runners does this repo use, and are they the right kind? Private repos run CI on Blacksmith, public ones on
+# GitHub's own runners. It only reads: this checkout's .github/workflows, and GitHub.
+#
+# Prints one JSON object:
+#   visibility           public, private or internal (which counts as private)
+#   owner                the account that owns the repo
+#   blacksmithInstalled  true, false or "unknown". Unknown also covers an app that is limited to selected repos, because
+#                        nothing here shows which, and a personal account, whose apps can't be listed
+#   mismatches           [{file, line, runner, expected}]. expected is "blacksmith" or "github-hosted". It is null, so
+#                        nothing is proposed, when the repo needs Blacksmith and the app isn't known to be installed:
+#                        its jobs would wait forever
+#   unresolved           [{file, line, runner}]: names that can't be worked out or aren't either kind, such as a
+#                        self-hosted runner, an input, an expression, a matrix that excludes some of its runners, or a
+#                        reusable workflow in another repo
+# line is where the name is written: the matrix entry, for a runner that comes from a matrix.
+# Exit: 0 done, whatever it found; 1 error, as {"error": "…"}.
+set +e -uo pipefail
+command -v jq >/dev/null 2>&1 || { echo '{"error":"jq is not installed"}'; exit 1; }
+fail() { jq -cn --arg e "$1" '{error:$e}'; exit 1; }
+[ $# -eq 0 ] || fail "usage: orch-runners, inside the repo"
+command -v gh >/dev/null 2>&1 || fail "gh is not installed"
+root="$(git rev-parse --show-toplevel 2>/dev/null)" && cd "$root" || fail "not in a git repo"
+
+repo="$(gh repo view --json nameWithOwner,owner,visibility 2>/dev/null |
+  jq -ce '{repo: .nameWithOwner, owner: .owner.login, visibility: (.visibility | ascii_downcase)}
+    | select((.repo | test("^[^/]+/[^/]+$")) and (.owner | length > 0) and (.visibility | IN("public", "private", "internal")))' 2>/dev/null)" ||
+  fail "can't read the repo's visibility from GitHub"
+name="$(jq -r .repo <<< "$repo")"; owner="$(jq -r .owner <<< "$repo")"
+
+# Every installation has to be listed before "not there" means anything.
+installed="$(gh api --paginate "orgs/$owner/installations?per_page=100" 2>/dev/null | jq -cse '
+  [.[].installations[]] as $all | if length == 0 or ($all | length) < .[0].total_count then error("incomplete") else . end
+  | [$all[] | select(.app_slug == "blacksmith-sh")]
+  | if length == 0 or all(.[]; .suspended_at != null) then false
+    elif any(.[]; .suspended_at == null and .repository_selection == "all") then true else "unknown" end' 2>/dev/null)"
+case "$installed" in true|false) ;; *) installed='"unknown"' ;; esac
+
+# flatten <workflow>: one record per key or list item: line, value, then the keys that lead to it, separated by \x1f.
+# Enough YAML for workflow files: nested blocks, lists, flow lists and maps, quotes, comments, block text, and anchors on
+# single values. A line that names runs-on and can't be read gives a record with the key "?".
+flatten() {
+  awk '
+    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    function plain(s) { s = trim(s); if (s ~ /^".*"$/ || s ~ /^\047.*\047$/) s = substr(s, 2, length(s) - 2); return s }
+    function uncomment(s,   i, c, q, p) {   # cut a comment that is outside quotes
+      q = ""; p = " "
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (q != "") { if (c == q) q = "" }
+        else if ((c == "\"" || c == "\047") && p ~ /[ \t,:{[(]/) q = c
+        else if (c == "#" && p ~ /[ \t]/) return substr(s, 1, i - 1)
+        p = c
+      }
+      return s
+    }
+    function emit(path, v,   a) {
+      v = trim(v)
+      if (match(v, /^&[^ \t]+/)) { a = substr(v, 2, RLENGTH - 1); v = trim(substr(v, RLENGTH + 1)); anchor[a] = plain(v) }
+      else if (v ~ /^\*/ && (substr(v, 2) in anchor)) v = anchor[substr(v, 2)]
+      if (v ~ /^[[{]/) { flow(path, v); return }
+      printf "%d\037%s%s\n", at, plain(v), path; sent++
+    }
+    function flow(path, s,   open, i, c, q, depth, start, part, k) {   # [a, b] or {k: v}, nested as deep as it goes
+      open = substr(s, 1, 1); depth = 0; q = ""; start = 2
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (q != "") { if (c == q) q = ""; continue }
+        if (c == "\"" || c == "\047") { q = c; continue }
+        if (c == "[" || c == "{") { depth++; continue }
+        if ((c == "," && depth == 1) || ((c == "]" || c == "}") && --depth == 0)) {
+          part = trim(substr(s, start, i - start)); start = i + 1
+          if (part == "") continue
+          if (open == "[") emit(path, part)
+          else if (match(part, /^("[^"]*"|\047[^\047]*\047|[^:]+):/)) { k = plain(substr(part, 1, RLENGTH - 1)); emit(path "\037" k, substr(part, RLENGTH + 1)) }
+        }
+      }
+    }
+    function balance(s,   i, c, q, d) {   # how many brackets are still open
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (q != "") { if (c == q) q = "" } else if (c == "\"" || c == "\047") q = c
+        else if (c ~ /[[{]/) d++; else if (c ~ /[]}]/) d--
+      }
+      return d
+    }
+    function path_to(ind,   i, p) { p = ""; for (i = 1; i <= top; i++) if (ind_of[i] < ind) p = p "\037" key[i]; return p }
+    function node(s, ind,   k, v) {   # one line without its indent
+      while (s ~ /^-([ \t]|$)/) {   # a list item: what follows is nested deeper, also when the list starts at the indent of its key
+        while (top && ind_of[top] > ind) top--
+        match(s, /^-[ \t]*/); ind += RLENGTH; s = substr(s, RLENGTH + 1)
+      }
+      if (s == "") return
+      if (match(s, /^("[^"]*"|\047[^\047]*\047|[^ \t"\047[{&*#][^:]*(:[^ \t:][^:]*)*):([ \t]|$)/)) {
+        k = s; sub(/:([ \t].*)?$/, "", k); v = ""
+        if (match(s, /^("[^"]*"|\047[^\047]*\047)[ \t]*:/)) { k = substr(s, 1, RLENGTH - 1); v = substr(s, RLENGTH + 1) }
+        else if (match(s, /:([ \t]|$)/)) { k = substr(s, 1, RSTART - 1); v = substr(s, RSTART + 1) }
+        while (top && ind_of[top] >= ind) top--
+        v = trim(v); key[++top] = plain(k); ind_of[top] = ind
+        if (v ~ /^([!&][^ \t]+[ \t]+)?[|>][0-9+-]*$/) { block = ind; v = "" }
+        emit(path_to(ind + 1), v)
+      } else emit(path_to(ind), s)
+    }
+    { sub(/\r$/, "") }
+    !more {
+      match($0, /^ */); ind = RLENGTH
+      if ($0 ~ /^[ \t]*$/) next
+      if (block >= 0) { if (ind > block) next; block = -1 }
+      line = trim(uncomment($0))
+      if (line == "" || line ~ /^(---|\.\.\.)/) next
+      at = NR; sent = 0
+    }
+    more { line = line " " trim(uncomment($0)) }
+    {
+      more = 0
+      if (line ~ /^(-[ \t]+)*(("[^"]*"|\047[^\047]*\047|[^ \t"\047[{][^:]*):[ \t]+)?[[{]/ && balance(line) > 0) { more = 1; next }
+      node(line, ind)
+      if (!sent && line ~ /runs-on["\047]?[ \t]*:/) printf "%d\037%s\037?\n", at, line
+    }
+    BEGIN { block = -1 }
+    END { if (more && line ~ /runs-on["\047]?[ \t]*:/) printf "%d\037%s\037?\n", at, line }
+  ' "$1"
+}
+
+shopt -s nullglob
+nodes="$(for f in .github/workflows/*.yml .github/workflows/*.yaml; do
+  out="$(flatten "$f")" || exit 1
+  [ -z "$out" ] || jq -Rc --arg f "$f" 'split("\u001f") | {file: $f, line: (.[0] | tonumber), value: .[1], path: .[2:]}' <<< "$out" || exit 1
+done)" || fail "can't read .github/workflows"
+
+# The repo's Actions variables, if a runner uses one. The repo's own wins over the organisation's.
+vars='{}'
+if jq -se 'any(.[]; (.path | index("runs-on") != null or index("matrix") != null) and (.value | test("vars\\.")))' <<< "$nodes" >/dev/null 2>&1; then
+  list() { gh api --paginate "repos/$name/actions/$1?per_page=30" 2>/dev/null | jq -cse 'if length == 0 then error("nothing") else [.[].variables[] | {key: (.name | ascii_downcase), value}] | from_entries end' 2>/dev/null; }
+  own="$(list variables)" || own=null
+  shared="$(list organization-variables)" || shared=null
+  vars="$(jq -cn --argjson o "$own" --argjson s "$shared" '{own: $o, shared: $s}')"
+fi
+
+jq -cs --argjson repo "$repo" --argjson installed "$installed" --argjson vars "$vars" '
+  . as $nodes |
+  def starts($p): .path[:($p | length)] == $p;
+  def expr: capture("^\\$\\{\\{\\s*(?<e>.*?)\\s*\\}\\}$").e? // null;
+  # A variable: {value}, or null if it is not known. One that is certainly not set falls back to the text after ||.
+  def variable($n; $or):
+    if $vars.own == null then null
+    elif $vars.own | has($n) then {value: $vars.own[$n]}
+    elif $vars.shared == null then null
+    elif $vars.shared | has($n) then {value: $vars.shared[$n]}
+    elif $or != null then {value: $or} else null end;
+  # → {file, line, name} for each name a value can be, or {…, unknown: true}
+  def names($job; $depth):
+    . as $n | (.value | expr) as $e |
+    if $e == null then {file, line, name: .value}
+    elif $depth > 3 then {file, line, name: .value, unknown: true}
+    elif $e | test("^matrix(\\.[A-Za-z0-9_-]+)+$") then
+      ($e | split(".")[1:]) as $keys | ($job + ["strategy", "matrix"]) as $m |
+      [$nodes[] | select(.file == $n.file and (.path == $m + $keys or .path == $m + ["include"] + $keys) and .value != "")] as $found |
+      # part of the matrix may itself be worked out when the workflow runs
+      [$nodes[] | select(.file == $n.file and (.path == $m or .path == $m + ["include"] or (.path != $m + $keys and .path == $m + $keys[:1])) and (.value | test("\\$\\{\\{")))] as $open |
+      if any($nodes[]; .file == $n.file and (.path[:($m | length) + 2] == $m + ["exclude", $keys[0]]
+          or (.path == $m + ["exclude"] and .value != ""))) then $n | {file, line, name: .value, unknown: true}   # some may never run
+      else (if $found == [] or $open != [] then $n | {file, line, name: .value, unknown: true} else empty end),
+      ($found[] | names($job; $depth + 1)) end
+    elif $e | test("^vars\\.[A-Za-z0-9_]+(\\s*\\|\\|\\s*\u0027[^\u0027]*\u0027)?$") then
+      ($e | capture("^vars\\.(?<n>[A-Za-z0-9_]+)(\\s*\\|\\|\\s*\u0027(?<or>[^\u0027]*)\u0027)?$")) as $v |
+      variable($v.n | ascii_downcase; $v.or) as $got |
+      if $got == null or $got.value == "" then {file, line, name: .value, unknown: true} else {file, line, name: $got.value} end
+    else {file, line, name: .value, unknown: true} end;
+  def kind: ascii_downcase | if test("^blacksmith(-|$)") then "blacksmith" elif test("^(ubuntu|windows|macos)-") then "github-hosted" else null end;
+
+  (if $repo.visibility == "public" then "github-hosted" else "blacksmith" end) as $want |
+  [ ($nodes[] | select(.path == ["?"]) | {file, line, runner: .value}),
+    # each job: what runs-on holds, as one name, a list of labels, or a group with labels
+    ( [$nodes[] | select(.path[0] == "jobs" and .path[2] == "runs-on" and (.path | length) >= 3)] | group_by([.file, .path[1]])[]
+      | .[0].path[:2] as $job
+      | (.[0] | {file, line, runner: "runs-on"}) as $here
+      | [.[] | select(.value != "" and (.path[3:] | . == [] or . == ["labels"])) | names($job; 0)] as $labels
+      | [.[] | select(.value != "" and .path[3:] == ["group"]) | {file, line, name: "group: \(.value)", unknown: true}] as $groups
+      | ($labels + $groups) as $got
+      | if $got == [] then $here
+        elif ([.[] | select(.value != "")] | length) == 1 then $got[] | {file, line, runner: .name, kind: (if .unknown then null else .name | kind end)}
+        else   # several labels describe one runner, so one that says the kind settles it, unless it is self-hosted
+          [$got[] | select(.unknown | not) | . + {kind: (.name | kind)} | select(.kind != null)] as $known
+          | if any($known[]; .kind == "blacksmith") then $known[] | select(.kind == "blacksmith") | {file, line, runner: .name, kind}
+            elif $known != [] and (any($got[]; .unknown or .name == "self-hosted") | not) then $known[] | {file, line, runner: .name, kind}
+            else $got[0] | {file, line, runner: ([$got[].name] | join(", "))} end end ),
+    # a reusable workflow elsewhere picks its own runners; one in this repo is read like the others
+    ($nodes[] | select((.path | length) == 3 and .path[0] == "jobs" and .path[2] == "uses" and (.value | startswith("./") | not)) | {file, line, runner: .value})
+  ] | unique | sort_by(.file, .line) as $all |
+  { visibility: $repo.visibility, owner: $repo.owner, blacksmithInstalled: $installed,
+    mismatches: [$all[] | select(.kind != null and .kind != $want) | del(.kind)
+      | .expected = (if $want == "blacksmith" and $installed != true then null else $want end)],
+    unresolved: [$all[] | select(.kind == null)] }' <<< "$nodes" || fail "can't work out the runners"
