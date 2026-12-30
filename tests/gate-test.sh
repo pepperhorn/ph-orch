@@ -589,6 +589,8 @@ if part approval; then
   approved; settings '.AUTO_MERGE = "off"'; review a 2 Anthropic "- [R2a-1] blocker — app — x:1 — y"; say yes; no "approval: nor an open blocker" not-ready blocker-open
   approved; settings '.AUTO_MERGE = "off"'; say yes; change 'echo x >> src/new.js'; review a 2 Anthropic; check; want "approval: it lapses when the head moves" 2 '.outcome == "human" and any(.reasons[]; .code == "approval-invalid")'
   approved; settings '.AUTO_MERGE = "off"'; say yes "${SHA:0:12}"; no "approval: a short SHA isn't one" human approval-invalid
+  say yes; input '.humanApproval.source = "thread-id-123"'; check
+  want "approval: identifies the literal thread source and marker syntax" 2 '.outcome == "human" and any(.reasons[]; .code == "approval-invalid" and (.detail | contains("literal word thread") and contains("[mybuddy #id]")))'
   say yes; input '.humanApproval.pr = 2'; no "approval: for another PR" human approval-invalid
   say " "; no "approval: without a quote" human approval-invalid
   approved; say yes; check; want "approval: one that wasn't needed isn't used" 0 '.by == "policy"'
@@ -769,8 +771,17 @@ if part recover; then
   happened "recover: and there is no pass before it" '[.[].outcome | values] == ["failed"]'
   next; want "recover: so the next PR is stopped" 2 '.outcome == "stopped" and [.reasons[].code] == ["main-verify-failed"]'
   # killed between the merge and the result
-  killed() { approved; check; settings ".VERIFY_CMD = \"if git rev-parse -q --verify MERGE_HEAD; then true; else touch '$FAKE/running'; sleep 20; fi\""; "$T/kit/scripts/orch-merge" 1 --sha "$SHA" > "$T/o1" 2>/dev/null & local pid=$!
-    for _ in $(seq 400); do [ -e "$FAKE/running" ] && break; sleep 0.05; done; kill -TERM "$pid"; wait "$pid"; O="$(cat "$T/o1")"; settings '.VERIFY_CMD = "true"'; }
+  killed() {
+    local pid deadline
+    approved; check
+    settings ".VERIFY_CMD = \"if git rev-parse -q --verify MERGE_HEAD; then true; else touch '$FAKE/running'; exec sleep 600; fi\""
+    "$T/kit/scripts/orch-merge" 1 --sha "$SHA" > "$T/o1" 2>"$T/killed.err" & pid=$!
+    deadline=$((SECONDS + 120))
+    while [ ! -e "$FAKE/running" ] && kill -0 "$pid" 2>/dev/null && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.05; done
+    [ -e "$FAKE/running" ] || bad "FIXTURE: main verify never started" "$(cat "$T/o1" "$T/killed.err")"
+    kill -TERM "$pid" 2>/dev/null; wait "$pid"
+    O="$(cat "$T/o1")"; settings '.VERIFY_CMD = "true"'
+  }
   killed; happened "recover: interrupted after the merge: authorised, without a result" 'map(.event) == ["authorised"]'
   next; want "recover: a fresh session is stopped" 2 '.outcome == "stopped" and .reasons[0].code == "main-verify-missing"'
   killed; merge; want "recover: the next run finishes the job" 0 '.outcome == "merged"'; happened "recover: and records the interruption first" '[.[].outcome | values] == ["interrupted","passed"]'

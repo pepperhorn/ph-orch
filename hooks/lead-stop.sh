@@ -12,17 +12,19 @@ cur="$(cat "$state" 2>/dev/null)"
 printf '%s' "$cur" | jq -e 'type == "object"' >/dev/null 2>&1 || cur='{}'
 save() { printf '%s' "$cur" | jq "$@" > "$state.tmp.$$" 2>/dev/null && mv -f "$state.tmp.$$" "$state" 2>/dev/null; }
 
-open_prs="$(ph_open_prs)"
-outside="$(ph_outside_prs <<< "$open_prs")"
+ph_open_prs
+warn_pr_lookup() { [ -z "$PH_PR_WARNING" ] || jq -n --arg m "$PH_PR_WARNING" '{systemMessage:$m}'; }
+outside="$(ph_outside_prs <<< "$PH_OPEN_PRS")"
 items="$(ph_ledger_needs_lead "$outside")"
 mapfile -t up < <(ph_bad_unpushed)
 if [ "${#up[@]}" -gt 0 ]; then
   items="code commits on $(ph_cfg MAIN_BRANCH main) not on $(ph_remote_main): $(ph_list "${up[@]}"). Undo with git reset --soft $(ph_remote_main) and dispatch the code${items:+
 $items}"
 fi
-prs="$(ph_untracked_prs <<< "$open_prs")"
+prs="$(ph_untracked_prs <<< "$PH_OPEN_PRS")"
 if [ -z "$items" ] && [ -z "$prs" ]; then
   [ -f "$state" ] && save --arg s "$sid" 'del(.[$s])'
+  warn_pr_lookup
   exit 0
 fi
 
@@ -38,14 +40,14 @@ prev="$(printf '%s' "$cur" | jq -r --arg s "$sid" --arg d "$digest" 'if .[$s].di
 case "$prev" in ''|*[!0-9]*) prev=0 ;; esac
 # Already released for this exact set of outstanding items: stay quiet until it changes.
 released="$(printf '%s' "$cur" | jq -r --arg s "$sid" --arg d "$digest" '.[$s].digest == $d and .[$s].released == true' 2>/dev/null)"
-[ "$released" = true ] && exit 0
+[ "$released" = true ] && { warn_pr_lookup; exit 0; }
 
 if [ "$prev" -ge "$max" ]; then
   save --arg s "$sid" --arg d "$digest" --argjson b "$prev" '.[$s] = {digest:$d, blocks:$b, released:true}'
   jq -n --arg m "ph-orch: stop guard released after $prev unchanged blocks; outstanding:
-${list%$'\n'}" '{systemMessage:$m}'
+${list%$'\n'}${PH_PR_WARNING:+$'\n'$PH_PR_WARNING}" '{systemMessage:$m}'
   exit 0
 fi
 save --arg s "$sid" --arg d "$digest" --argjson b "$((prev + 1))" '.[$s] = {digest:$d, blocks:$b}'
-jq -n --arg r "$reason" '{decision:"block", reason:$r}'
+jq -n --arg r "$reason" --arg m "$PH_PR_WARNING" '{decision:"block", reason:$r} + (if $m == "" then {} else {systemMessage:$m} end)'
 exit 0

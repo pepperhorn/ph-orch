@@ -92,15 +92,16 @@ if [ -e "$root/.ph-orch.json" ]; then
     doc="$(ph_docs)/LEAD.md"
     [ -f "$root/$doc" ] && msg+="${msg:+$'\n'}ph-orch lead: read \`$doc\` before acting as lead in this checkout."   # absent until orch-init upgrades the repo
     PARTS=() ledger="$root/$(ph_ledger)"
-    open_prs="$(ph_open_prs)"
-    outside="$(ph_outside_prs <<< "$open_prs")"
+    ph_open_prs
+    [ -z "$PH_PR_WARNING" ] || msg+="${msg:+$'\n'}$PH_PR_WARNING"
+    outside="$(ph_outside_prs <<< "$PH_OPEN_PRS")"
     part "outside PR(s)" "," "$outside"
     [ "${#PARTS[@]}" -eq 0 ] || msg+="${msg:+$'\n'}ph-orch lead: ${PARTS[0]} left alone."
     PARTS=()
     # Each section is dropped if its scan fails. Without a readable ledger, every open PR would look untracked.
     if [ ! -e "$ledger" ] || ph_ledger_table "$ledger" >/dev/null; then
       if items="$(set -o pipefail; ph_ledger_needs_lead "$outside")"; then part "ledger item(s) need you" ";" "$items"; fi
-      if prs="$(ph_untracked_prs <<< "$open_prs")" && prs="$(cut -f1 <<< "$prs" 2>/dev/null)"; then part "open PR(s) not in the ledger" "," "$prs"; fi
+      if prs="$(ph_untracked_prs <<< "$PH_OPEN_PRS")" && prs="$(cut -f1 <<< "$prs" 2>/dev/null)"; then part "open PR(s) not in the ledger" "," "$prs"; fi
       if [ -e "$ledger" ] && owed="$(owed_rows "$ledger")"; then part "closed row(s) owe a GBrain write-back" "," "$owed"; fi
     fi
     if [ "${#PARTS[@]}" -gt 0 ]; then

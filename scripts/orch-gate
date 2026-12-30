@@ -404,7 +404,7 @@ approval() {
   ph_look jq -r '.humanApproval.source // ""' "$PH_TMP/input.json" || return 1
   source="$GOT"
   if [ -n "$source" ] && [ "$source" != thread ]; then
-    if ! [[ "$source" =~ ^\[mybuddy\ \#[a-z0-9-]+\]$ ]]; then why="its source is neither thread nor a Mybuddy marker"
+    if ! [[ "$source" =~ ^\[mybuddy\ \#[a-z0-9-]+\]$ ]]; then why="its source must be the literal word thread or a Mybuddy marker like [mybuddy #id]"
     elif [ -z "${T3CODE_THREAD_ID:-}" ]; then why="T3CODE_THREAD_ID isn't set, so the marker can't be verified"
     elif ! ph_look timeout 60 "$HOME/.t3/projects/mybuddy/bin/buddy-verify" --marker "$source" --thread "$T3CODE_THREAD_ID"; then why="buddy-verify doesn't confirm the marker"
     elif ! cp "$PH_TMP/look" "$PH_TMP/verified" || ! ph_look jq -ers --arg t "$T3CODE_THREAD_ID" 'select(length == 1) | .[0] | select(.verified == true and .threadId == $t) | .decision | strings' "$PH_TMP/verified"; then why="buddy-verify returned no decision for this thread"

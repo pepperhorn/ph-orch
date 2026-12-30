@@ -304,26 +304,38 @@ check "buddy: failure still pushes one commit" "$(commits)" [ "$(commits)" = $((
 cat > "$B/buddy" <<'EOG'
 #!/bin/sh
 case "$1" in
-  supports) echo "$*" >> "$FAKE/supports"; [ ! -e "$FAKE/slow-buddy" ] || exec sleep 60; [ "$2" = merge-records ] && [ ! -e "$FAKE/old-buddy" ] ;;
+  supports)
+    echo "$*" >> "$FAKE/supports"
+    if [ -e "$FAKE/slow-buddy" ]; then
+      trap 'touch "$FAKE/stopped-buddy"; exit 1' TERM
+      sleep 60
+      exit 1
+    fi
+    [ "$2" = merge-records ] && [ ! -e "$FAKE/old-buddy" ] ;;
   *) echo "$*" >> "$FAKE/buddy" ;;
 esac
 EOG
 mkdir -p "$T/recbin"; cat > "$T/recbin/gh" <<'EOG'
 #!/bin/sh
-echo "$*" >> "$FAKE/lookups"; [ ! -e "$FAKE/slow-gh" ] || exec sleep 60
+echo "$*" >> "$FAKE/lookups"
+if [ -e "$FAKE/slow-gh" ]; then
+  trap 'touch "$FAKE/stopped-gh"; exit 1' TERM
+  sleep 60
+  exit 1
+fi
 [ "$1 $2 $3" = "pr view 7" ] && cat "$FAKE/pr7"
 EOG
-chmod +x "$T/recbin/gh"; H="$(printf 'a%.0s' {1..40})"; U=https://github.com/o/r/pull/7; export PH_ORCH_LOOKUP_WAIT=2
+chmod +x "$T/recbin/gh"; H="$(printf 'a%.0s' {1..40})"; U=https://github.com/o/r/pull/7
 pr7() { # [jq filter on the record] [jq filter on the PR]
   jq -n --arg h "$H" --arg u "$U" '{v:1, repo:"o/r", pr:7, sha:$h, decision:"human", input:{}} | '"${1:-.}"' | tojson as $r |
     {number:7, url:$u, state:"OPEN", headRefOid:$h, comments:[{viewerDidAuthor:true, body:"hello"},
       {viewerDidAuthor:true, body:"<!-- ph-orch:gate v1 -->\n**Merge gate**\n\n```json\n\($r)\n```"}]} | '"${2:-.}" > "$FAKE/pr7"
 }
 waits() { # <name> <mybuddy|sent> [waiting] [more arguments]: who tells the human, and the update lands either way
-  local name="$1" who="$2" w="${3:-human: approve merge of $U}" n s; shift 3 2>/dev/null || shift $#
-  rm -f "$FAKE/buddy" "$FAKE/lookups" "$FAKE/supports"; n="$(commits)"; s=$SECONDS
-  PATH="$T/recbin:$PATH" run orch-ledger set 0003 --waiting "$w" "$@"
-  if is 0 ".notify == \"$who\" and .warning == null" && [ "$(commits)" = $((n + 1)) ] && [ $((SECONDS - s)) -lt 20 ] &&
+  local name="$1" who="$2" w="${3:-human: approve merge of $U}" n; shift 3 2>/dev/null || shift $#
+  rm -f "$FAKE/buddy" "$FAKE/lookups" "$FAKE/supports"; n="$(commits)"
+  PATH="$T/recbin:$PATH" PH_ORCH_LOOKUP_WAIT="${PH_ORCH_LOOKUP_WAIT:-30}" run orch-ledger set 0003 --waiting "$w" "$@"
+  if is 0 ".notify == \"$who\" and .warning == null" && [ "$(commits)" = $((n + 1)) ] &&
     [ "$(cat "$FAKE/buddy" 2>/dev/null | wc -l)" = "$([ "$who" = sent ] && echo 1 || echo 0)" ]; then ok "alerts: $name"; else bad "alerts: $name" "rc=$RC $O"; fi
 }
 never_looked() { [ ! -e "$FAKE/lookups" ] && [ ! -e "$FAKE/supports" ]; }
@@ -342,8 +354,12 @@ for c in "$U https://github.com/o/other/pull/7" "$U, #9" "#7, #9" https://github
 done
 waits "the same number in another repo" sent "human: approve merge of https://github.com/o/other/pull/7" --pr "#7"
 touch "$FAKE/old-buddy"; waits "a Mybuddy without support" sent; check "alerts: and GitHub isn't asked" "" [ ! -e "$FAKE/lookups" ]; rm "$FAKE/old-buddy"
-touch "$FAKE/slow-buddy"; waits "a Mybuddy that hangs" sent; rm "$FAKE/slow-buddy"
-touch "$FAKE/slow-gh"; waits "a GitHub that hangs" sent; rm "$FAKE/slow-gh"
+for slow in buddy gh; do
+  touch "$FAKE/slow-$slow"
+  PH_ORCH_LOOKUP_WAIT=5 waits "a $slow lookup that hangs" sent
+  check "alerts: the $slow lookup was stopped by the timeout" "" test -e "$FAKE/stopped-$slow"
+  rm "$FAKE/slow-$slow"
+done
 rm "$FAKE/pr7"; waits "a PR that can't be read" sent
 : > "$FAKE/pr7"; waits "an empty answer" sent
 echo '<html>' > "$FAKE/pr7"; waits "an answer that isn't JSON" sent
@@ -358,7 +374,6 @@ pr7 . '.comments += .comments[1:]'; waits "two records" sent
 pr7 . '.comments[1].body = "<!-- ph-orch:gate v1 -->\nbroken"'; waits "a record that can't be parsed" sent
 pr7 . '.comments[1].body |= sub("gate v1"; "gate-event v1")'; waits "an event isn't a record" sent
 for f in '.v = 2' '.pr = 8' '.repo = "o/other"' '.repo = "r"' 'del(.repo)' 'del(.sha)' 'del(.input)' '.input = "x"' 'del(.decision)' '.decision = "allowed"' '.decision = "not-ready"'; do pr7 "$f"; waits "a record with $f" sent; done
-unset PH_ORCH_LOOKUP_WAIT
 
 fi
 
@@ -541,7 +556,7 @@ check "merge: gh only views, reads checks and merges" "$(cat "$FAKE/calls")" [ -
 check "merge: main fast-forwarded; candidate and main each verified" "$(git log --oneline)" [ "$(cat a) $(git rev-parse HEAD) $(verifies)" = "feature $(cat "$FAKE/merged") 2" ]
 check "merge: worktree and every task branch removed, t3/ included" "$O" [ "$(jq -r '.removed[]' <<< "$O") $(ls -d "$T/w1" 2>&1 | grep -c 'No such') [$(git branch --list 'orch/*' 't3/*')$(git ls-remote origin 'refs/heads/orch/*')]" = "$T/w1 1 []" ]
 check "merge: no scratch left" "$(git worktree list)" no_scratch
-merge; check "merge: rerun on a merged PR is harmless, and says that the remote branch is gone" "$RC $O" is 0 '.outcome == "merged" and .removed == [] and .kept == [] and .absent == ["origin/orch/0001-x"]'
+merge; check "merge: rerun on a merged PR is harmless, and says that the remote branch is gone" "$RC $O" is 0 '.outcome == "merged" and .removed == [] and .absent == ["origin/orch/0001-x"] and any(.kept[]; .reason | contains("starting branch is unknown"))'
 check "merge: rerun doesn't merge again" "" [ "$(merged_calls)" = 1 ]
 # the confirmed merge of the reviewed SHA is proof enough to delete the branch on the remote, whether main contains it or not
 for method in squash rebase merge; do
@@ -602,6 +617,25 @@ merge_repo; git branch "$BR-r3" main; new="$(git commit-tree -p "$SHA" -m newer 
 hook on-git "case \"\$*\" in 'update-ref '*'-d refs/heads/$BR-r3'*) \$REALGIT update-ref refs/heads/$BR-r3 $new ;; esac"
 PATH="$T/gitbin:$PATH" merge; check "cleanup: a branch that moves before deletion is kept" "$O" [ "$(git rev-parse -q --verify "refs/heads/$BR-r3")" = "$new" ]
 # the t3/ branch the worktree started on
+record_start() {
+  mkdir -p docs/wip
+  printf '## Log\n- %s 0001 ready→dispatched — task, thread id, model, vendor; worktree %s, started on t3/start\n' "$TODAY" "$T/w1" > docs/wip/LEDGER.md
+  printf -- '- %s 0001 dispatched→in-review — review; worktree %s, started on t3/review\n' "$TODAY" "$T/w2" >> docs/wip/LEDGER.md
+  git add docs/wip/LEDGER.md; git commit -qm dispatch; git push -q origin main
+}
+merge_repo; git worktree remove "$T/w1"; git branch t3/review main; record_start; merge
+check "cleanup: missing worktree uses the dispatch log, leaving the reviewer branch" "$O" is 0 '(.evidence.branchesDeleted | index("t3/start") != null) and .kept == []'
+check "cleanup: reviewer branch is still present" "" git show-ref -q --verify refs/heads/t3/review
+merge_repo; git worktree remove "$T/w1"; merge
+check "cleanup: reports a missing worktree with no readable starting branch" "$O" is 0 'any(.kept[]; .reason | contains("starting branch is unknown"))'
+merge_repo; git worktree remove "$T/w1"; record_start; git branch t3/second main
+sed -n '2s@t3/start$@t3/second@p' docs/wip/LEDGER.md > "$T/second-start"
+cat "$T/second-start" >> docs/wip/LEDGER.md; git commit -qam redispatch; git push -q origin main; merge
+check "cleanup: conflicting dispatch entries leave both starting branches" "$O" is 0 'any(.kept[]; .reason | contains("starting branch is unknown")) and (.evidence.branchesDeleted | all(startswith("t3/") | not))'
+check "cleanup: both candidate branches are still present" "" test "$(git branch --list 't3/*' | wc -l)" = 2
+merge_repo; git worktree remove "$T/w1"; record_start
+git update-ref refs/heads/t3/start "$(git commit-tree -p "$SHA" -m own "$SHA^{tree}")"; merge
+check "cleanup: the ledger cannot override the proof for a starting branch" "$O" is 0 'any(.kept[]; .path == "refs/heads/t3/start" and (.reason | contains("beyond")))'
 merge_repo; git update-ref refs/heads/t3/start "$(git commit-tree -p "$SHA" -m own "$SHA^{tree}")"; merge
 check "cleanup: a t3/ branch with its own commits is kept" "$O" is 0 '.kept | map(.path) == ["refs/heads/t3/start"]'
 merge_repo; git worktree add -q "$T/w2" t3/start; git branch t3/other main; merge

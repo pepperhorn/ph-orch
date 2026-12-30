@@ -121,7 +121,7 @@ Pick the tier and the route from `LEAD.md` §Review routing and tiers, and log t
 {"key": "<K>", "kind": "<planned|quick|adopted>", "autonomy": "<gated|item|e2e>", "implementer": {"vendor": "<vendor>", "thread": "<childThreadId>"},
  "group": [], "splitFrom": null, "unrelated": [], "justification": null,
  "reviews": [{"round": <N>, "seat": "<a|b>", "coverage": "<full|delta>", "thread": "<childThreadId>", "vendor": "<vendor>", "sha": "<full sha>", "url": "<review url>"}],
- "humanApproval": {"source": "<thread, or [mybuddy #id]>", "quote": "<their exact words>", "pr": <n>, "sha": "<full sha>"}}
+ "humanApproval": {"source": "<literal word thread or [mybuddy #id]>", "quote": "<their exact words>", "pr": <n>, "sha": "<full sha>"}}
 ```
 - `kind` follows the row's title: `[quick]` is `quick`, `[pr]` is `adopted`, the rest `planned`. `autonomy` is the lower of row and spec header, or `gated` if not `planned`. `implementer` is `null` if an adopted PR's author is unknown.
 - **More than one vendor wrote it** (a replacement, a swarm's tasks): `implementer` is the latest thread with vendor `unknown`, so the human decides. First log it under the input's `key`: `orch-ledger set <K> --log "implementer: thread <childThreadId>, unknown; written by <vendors>"`. Prefer reviewers from other vendors.
@@ -161,7 +161,7 @@ If the review parses, add the same facts to `reviews`, and `{"pr": <n>, "url": "
 - **`BLOCKED`, a failed run or no verdict** isn't a round. Fix the cause and start again with a new `clientRequestId`. Twice for one cause: `human: <cause>`.
 - **3 rounds without approval**: stop at `human: review escalation`. For a technical deadlock, first get one read-only opinion on the extra review route (a vendor not yet involved, if any). Then give the human both positions as A and B with evidence, without model names or which is yours.
 
-**4. Run the gate** once the reviews approve, even before CI, and before you ask the human or set the row. Above 500 lines, first fill in `justification`: why it can't be smaller and why it is safe. Then run `orch-gate check <n> --input <input file>`.
+**4. Run the gate** once the reviews approve, even before CI, and before you ask the human or set the row. Above 500 lines, first fill in `justification`: why it can't be smaller and why it is safe. Then run `orch-gate check <n> --input <input file>` on its own. A non-zero exit is normal here (for example, `human` exits 2). Read the JSON `outcome` before taking the next step.
 
 | `outcome` | Do this next |
 |---|---|

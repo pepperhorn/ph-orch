@@ -269,13 +269,15 @@ up() { (cd "$P" && bash "$UP" "$@"); }
 seen() { printf '%s' "$1" | jq -e "$2" >/dev/null 2>&1; }
 check() { seen "$2" "$3" && ok "$1" || bad "$1" "$2"; }
 P="$T/p12"; v12_project "$P"
+sed -i '/^<!-- ph-orch:end -->/i\  Keep two leading spaces.\nUse "double quotes" and \x5cpaths.' "$P/AGENTS.md"
 echo '# mine' >> "$P/.claude/agents/orch-reviewer.md"; git -C "$P" commit -qam custom
 o="$(up)"; rc=$?
 [ "$rc" = 2 ] && seen "$o" '.outcome == "refused" and (.needs | length == 2 and any(startswith("REQUIRED_CHECKS")) and any(startswith("WORKTREE_SETUP")))' && [ -z "$(git -C "$P" status --porcelain)" ] \
   && ok "upgrade: refuses, writing nothing, until the settings are right" || bad "upgrade: refuses, writing nothing, until the settings are right" "$rc $o"
-jq '.REQUIRED_CHECKS=[] | .WORKTREE_SETUP="npm ci  # secrets are in the main checkout"' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"
+jq '.REQUIRED_CHECKS=[] | .PORT_BASE=9000 | .WORKTREE_SETUP="npm ci  # secrets are in the main checkout"' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"
 BP="$T/cfg.v12"; git -C "$P" show HEAD:.ph-orch.json > "$BP"; o="$(up)"; report="$o"
 check "upgrade: done from v12, asking only about the customised file" "$o" '.outcome == "done" and .from == "v12" and .customised == [".claude/agents/orch-reviewer.md"] and .ledger == "upgraded" and (.written | index("docs/wip/LEDGER.md"))'
+check "upgrade: reports only project lines inside the old block" "$o" '.droppedRules == [{file:"AGENTS.md", lines:["  Keep two leading spaces.", "Use \"double quotes\" and \\paths."]}]'
 [ "$(tail -1 "$P/.claude/agents/orch-reviewer.md")" = "# mine" ] && git -C "$P" diff --quiet -- .claude/agents/orch-reviewer.md \
   && ok "upgrade: a customised file waits for the user" || bad "upgrade: a customised file waits for the user"
 o="$(grep -rnE '\{\{[A-Z_]+\}\}' "$P" --include='*.md')"; [ -z "$o" ] && ok "upgrade: no placeholder left" || bad "upgrade: no placeholder left" "$o"
@@ -311,7 +313,18 @@ check "upgrade: refuses to take a newer project back" "$o" '.outcome == "refused
 
 P="$T/p12b"; v12_project "$P"; cp "$LG" "$P/docs/wip/LEDGER.md"; save
 jq '.REQUIRED_CHECKS=["test"] | .WORKTREE_SETUP="npm ci"' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"
-o="$(up)"; check "upgrade: nothing to ask on a project that changed no kit file" "$o" '.outcome == "done" and .customised == [] and .ledger == "current"'
+o="$(up)"; check "upgrade: nothing to ask on a project that changed no kit file" "$o" '.outcome == "done" and .customised == [] and .ledger == "current" and .droppedRules == []'
+save
+jq '.kitVersion="v0.123"' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"
+sed -i 's/ph-orch:begin v[0-9.]*/ph-orch:begin v0.123/' "$P/AGENTS.md"
+git -C "$P" commit -qam 'unknown kit version'
+o="$(up)"
+check "upgrade: reports an unavailable comparison and still upgrades" "$o" '.outcome == "done" and .droppedRules == [{file:"AGENTS.md",lines:null,reason:"could not compare the old block with the kit template for v0.123"}]'
+git -C "$KIT" show 5e5d7b8:template/AGENTS.md > "$T/v9-agents"   # this template changed between version bumps
+jq -Rjs --slurpfile v "$P/.ph-orch.json" 'reduce ($v[0] | to_entries[]) as $e (.; split("{{" + $e.key + "}}") | join($e.value | tostring))' "$T/v9-agents" > "$P/AGENTS.md"
+save
+o="$(up)"
+check "upgrade: recognises kit lines that changed without a version bump" "$o" '.outcome == "done" and .droppedRules == []'
 save; echo '<!-- ph-orch:begin v1 -->' >> "$P/CLAUDE.md"; git -C "$P" add -A; git -C "$P" commit -qm two; o="$(up)"
 check "upgrade: refuses a file with two blocks" "$o" '.outcome == "refused" and .needs == ["CLAUDE.md"]'
 

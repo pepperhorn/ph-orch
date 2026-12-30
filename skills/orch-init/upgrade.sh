@@ -18,7 +18,8 @@
 #
 # Prints one JSON object: outcome ("done", "refused" or "error"), from, to, written, customised, ledger ("new",
 # "current" or "upgraded") and gateSettings ("looser", "stricter" or "same": .ph-orch.json against the last commit. The
-# merge gate wants the human's words in a commit that makes one looser); or error, with needs (what to fix first) or next.
+# merge gate wants the human's words in a commit that makes one looser), and droppedRules ({file, lines}, or
+# {file, lines:null, reason} when the old block couldn't be compared); or error, with needs or next.
 # Exit: 0 done, 1 error, when files may have been written, 2 refused, with nothing written.
 set +e -uo pipefail   # the checks below don't depend on the flags of the calling shell
 NEXT="files may have been written: inspect git status before you run this again"
@@ -33,7 +34,7 @@ cli_known() { printf ',"next":"%s"' "$NEXT"; }   # for lib.sh, when it has to re
 refuse() { local e="$1"; shift; ph_cli_report refused 2 --arg e "$e" --args '{outcome:"refused",error:$e,needs:$ARGS.positional}' -- "$@"; }
 cli_cleanup() { [ "${#TEMPS[@]}" -eq 0 ] || rm -f -- "${TEMPS[@]}"; }
 
-PLANNED=() TEMPS=() CUSTOMISED=() LEDGER_STATE="" RENDER_TO=""
+PLANNED=() TEMPS=() CUSTOMISED=() DROPPED_RULES=() LEDGER_STATE="" RENDER_TO=""
 BEGIN='<!-- ph-orch:begin ' END='<!-- ph-orch:end -->'
 MANAGED="AGENTS.md CLAUDE.md GEMINI.md docs/LEAD.md"
 VERSION_RE='^v[0-9]+(\.[0-9]+)*$'
@@ -77,21 +78,70 @@ plan() {
 # read_lines <file> → LINES, each with its newline; what was read must add up to the file
 read_lines() { mapfile LINES < "$1" && printf '%s' ${LINES[@]+"${LINES[@]}"} | cmp -s - "$1" || fail "can't read ${1#"$PH_TMP"/*/} as text"; }
 
-# block <rendered template> <path>: put it in the file's managed block, or on top if the file has none
+# kit_blobs <template path> → blobs, newest first (a kit without history has none).
+kit_blobs() {
+  local blob
+  ph_look git -C "$KIT" log --format= --raw --no-abbrev --no-renames -- "template/$1" || return 1
+  while read -r _ _ _ blob _; do
+    ph_is_oid "$blob" && [[ "$blob" == *[1-9a-f]* ]] && blobs+=("$blob")
+  done <<< "$GOT"
+  return 0
+}
+
+# old_block_rules <template path> <version>: collect the rendered lines from kit templates with that marker.
+old_block_rules() {
+  local blob header found="" blobs=()
+  [ -e "$KIT/.git" ] && kit_blobs "$1" && : > "$PH_TMP/old.rules" || return 1
+  for blob in "${blobs[@]}"; do
+    (cd "$KIT" && ph_look_blob "$blob" "$PH_TMP/old") && IFS= read -r header < "$PH_TMP/old" || return 1
+    [[ "$header" == "$BEGIN$2 "* ]] || continue
+    render "$PH_TMP/old" "$PH_TMP/committed" "$PH_TMP/old.out" &&
+      cat "$PH_TMP/old.out" >> "$PH_TMP/old.rules" || return 1
+    found=1
+  done
+  [ -n "$found" ]
+}
+
+# report_block <template path> <project path> <old version>: report lines absent from the old rendered template.
+report_block() {
+  local report
+  if [[ "$3" =~ $VERSION_RE ]] && [ -s "$PH_TMP/committed" ] && old_block_rules "$1" "$3"; then
+    LC_ALL=C grep -Fvx -f "$PH_TMP/old.rules" "$PH_TMP/block" > "$PH_TMP/dropped"
+    case $? in
+      0) report="$(jq -nc --arg f "$2" --rawfile lines "$PH_TMP/dropped" '{file:$f,lines:($lines | split("\n")[:-1])}')" ;;
+      1) return 0 ;;
+      *) fail "can't compare the old block in $2" ;;
+    esac
+  else
+    report="$(jq -nc --arg f "$2" --arg v "$3" '{file:$f,lines:null,reason:"could not compare the old block with the kit template for " + $v}')"
+  fi
+  [ -n "$report" ] || fail "can't report the old block in $2"
+  DROPPED_RULES+=("$report")
+}
+
+# block <template path> <project path>: put it in the file's managed block, or on top if the file has none
 block() {
-  local new="$1" path="$2" cur="$PH_TMP/cur/$2" line b=0 e=0 on="" imported="" import='^@(\./)?AGENTS\.md[[:space:]]*$'
-  local fresh=() before=() after=()
+  local new="$PH_TMP/out/$1" version="" path="$2" cur="$PH_TMP/cur/$2" line b=0 e=0 on="" imported="" import='^@(\./)?AGENTS\.md[[:space:]]*$'
+  local fresh=() before=() after=() inside=()
   if [ ! -e "$cur" ]; then plan "$new" "$path"; return; fi
   read_lines "$cur"
   for line in ${LINES[@]+"${LINES[@]}"}; do
-    if [[ "$line" == "$BEGIN"* ]]; then b=$((b + 1)); [ "$e" = 0 ] || on=wrong; on="${on:-1}"; continue; fi
+    if [[ "$line" == "$BEGIN"* ]]; then
+      b=$((b + 1)); [ "$e" = 0 ] || on=wrong; on="${on:-1}"
+      read -r version _ <<< "${line#"$BEGIN"}"
+      continue
+    fi
     if [ "${line%$'\n'}" = "$END" ]; then e=$((e + 1)); [ "$on" = 1 ] && on="" || on=wrong; continue; fi
-    [ -z "$on" ] || continue
+    [ -z "$on" ] || { inside+=("$line"); continue; }
     ! [[ "${line%$'\n'}" =~ $import ]] || imported=1
     if [ "$e" = 0 ]; then before+=("$line"); else after+=("$line"); fi
   done
   [ "$b $e" = "0 0" ] || [ "$b $e" = "1 1" ] || refuse "$path has $b ph-orch:begin and $e ph-orch:end lines; leave exactly one block" "$path"
   [ -z "$on" ] || refuse "the ph-orch markers in $path are out of order" "$path"
+  if [ "$b" = 1 ]; then
+    printf '%s' "${inside[@]}" > "$PH_TMP/block" || fail "can't read the old block in $path"
+    report_block "$1" "$path" "${version:-unknown}"
+  fi
   read_lines "$new"
   for line in "${LINES[@]}"; do   # an import the project already has outside the block isn't repeated inside it
     [ -n "$imported" ] && [[ "${line%$'\n'}" =~ $import ]] || fresh+=("$line")
@@ -105,10 +155,8 @@ block() {
 from_kit() {
   local line blobs=()
   [ -e "$KIT/.git" ] || return 1
-  ph_look git -C "$KIT" log --format= --raw --no-abbrev --no-renames -- "template/$1" || fail "can't read the kit's history of $1"
-  while read -r _ _ _ line _; do blobs+=("$line"); done <<< "$GOT"
+  kit_blobs "$1" || fail "can't read the kit's history of $1"
   for line in ${blobs[@]+"${blobs[@]}"}; do
-    [[ "$line" == *[1-9a-f]* ]] || continue   # all zeros: deleted in that commit
     (cd "$KIT" && ph_look_blob "$line" "$PH_TMP/old") && render "$PH_TMP/old" "$PH_TMP/config" "$PH_TMP/old.out" || fail "can't read an earlier version of $1"
     if same "$PH_TMP/old.out" "$2"; then return 0; fi
   done
@@ -339,9 +387,12 @@ for f in "${TARGETS[@]}"; do
   [ -e "$f" ] || continue
   mkdir -p "$PH_TMP/cur/$(dirname "$f")" && cat -- "$f" > "$PH_TMP/cur/$f" || fail "can't read $f"
 done
+# The old rendering and the gate comparison both use the settings from the last commit.
+if ph_look_quiet git rev-parse -q --verify HEAD; then _ph_settings_at HEAD "$PH_TMP/committed"; else [ $? = 1 ] && [ ! -s "$PH_TMP/err" ]; fi &&
+  GATE="$(ph_settings_change "$PH_TMP/committed" "$PH_TMP/next")" || fail "can't compare the gate settings with the last commit"
 for f in "${FILES[@]}"; do
   to="$(target "$f")"
-  case " $MANAGED " in *" $f "*) block "$PH_TMP/out/$f" "$to"; continue ;; esac
+  case " $MANAGED " in *" $f "*) block "$f" "$to"; continue ;; esac
   case "$f" in
     # orch-ledger makes the archive itself, with the ledger's own columns
     docs/wip/LEDGER-archive.md) [ -e "$PH_TMP/cur/$LEDGER" ] || [ -e "$PH_TMP/cur/$to" ] || plan "$PH_TMP/out/$f" "$to"; continue ;;
@@ -353,15 +404,12 @@ for f in "${FILES[@]}"; do
 done
 ph_look jq -n --slurpfile a "$PH_TMP/config" --slurpfile b "$PH_TMP/next" '$a == $b' || fail "can't compare the settings"
 [ "$GOT" = true ] || plan "$PH_TMP/next" .ph-orch.json
-# what the gate will see in the commit. Before the first commit there are no settings
-rm -f "$PH_TMP/committed"
-if ph_look_quiet git rev-parse -q --verify HEAD; then _ph_settings_at HEAD "$PH_TMP/committed"; else [ $? = 1 ] && [ ! -s "$PH_TMP/err" ]; fi &&
-  GATE="$(ph_settings_change "$PH_TMP/committed" "$PH_TMP/next")" || fail "can't compare the gate settings with the last commit"
 
+dropped="$(printf '%s\n' "${DROPPED_RULES[@]}" | jq -cs .)" || fail "can't build the dropped rules report"
 PH_STEP="writing the files"
 publish
 lists="$(jq -nc --args '$ARGS.positional' -- ${PLANNED[@]+"${PLANNED[@]}"} &&
   jq -nc --args '$ARGS.positional' -- ${CUSTOMISED[@]+"${CUSTOMISED[@]}"})" || fail "everything is written, but the report could not be built"
 mapfile -t lists <<< "$lists"
-ph_cli_report done 0 --arg from "$FROM" --arg to "$TO" --arg l "$LEDGER_STATE" --arg g "$GATE" --argjson w "${lists[0]}" --argjson c "${lists[1]}" \
-  '{outcome:"done",from:$from,to:$to,written:$w,customised:$c,ledger:$l,gateSettings:$g}'
+ph_cli_report done 0 --arg from "$FROM" --arg to "$TO" --arg l "$LEDGER_STATE" --arg g "$GATE" --argjson w "${lists[0]}" --argjson c "${lists[1]}" --argjson d "$dropped" \
+  '{outcome:"done",from:$from,to:$to,written:$w,customised:$c,ledger:$l,gateSettings:$g,droppedRules:$d}'

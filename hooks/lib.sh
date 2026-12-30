@@ -177,21 +177,29 @@ ph_ledger_pr_refs() {
   ' 2>/dev/null
 }
 
-# ph_open_prs → cached JSON list of open PRs
+# ph_open_prs → PH_OPEN_PRS (cached JSON list), PH_PR_WARNING (a one-line diagnostic).
 ph_open_prs() {
+  PH_OPEN_PRS="" PH_PR_WARNING=""
   [ "$(ph_cfg SWEEP_PRS true)" = false ] && return 0
   command -v gh >/dev/null 2>&1 || return 0
-  local cache="$PH_COMMON/ph-orch-prs.json" ttl="${PH_ORCH_PR_CACHE_TTL:-300}" json="" age
+  local limit=250 cache="$PH_COMMON/ph-orch-prs.v2.json" ttl="${PH_ORCH_PR_CACHE_TTL:-300}" json="" age err count
   if [ -f "$cache" ]; then
     age=$(( $(date +%s) - $(stat -c %Y "$cache" 2>/dev/null || echo 0) ))
     [ "$age" -lt "$ttl" ] && json="$(cat "$cache" 2>/dev/null)"
   fi
-  if ! printf '%s' "$json" | jq -e 'type == "array" and all(.[]; has("headRefName") and has("isCrossRepository"))' >/dev/null 2>&1; then
-    json="$(cd "$PH_ROOT" && timeout 3 gh pr list --state open --json number,headRefName,title,isCrossRepository --limit 50 2>/dev/null)" || return 0
-    printf '%s' "$json" | jq -e 'type == "array"' >/dev/null 2>&1 || return 0
+  if ! count="$(jq -er 'arrays | select(all(.[]; has("headRefName") and has("isCrossRepository"))) | length' <<< "$json" 2>/dev/null)"; then
+    err="$(mktemp)" || return 0
+    if ! json="$(cd "$PH_ROOT" && timeout 3 gh pr list --state open --json number,headRefName,title,isCrossRepository --limit "$limit" 2>"$err")"; then
+      if grep -q '^Unknown JSON field:' "$err"; then PH_PR_WARNING="ph-orch: open PRs couldn't be checked. Update gh."; fi
+      rm -f "$err"
+      return 0
+    fi
+    rm -f "$err"
+    count="$(jq -er 'arrays | length' <<< "$json" 2>/dev/null)" || return 0
     printf '%s' "$json" > "$cache.tmp.$$" 2>/dev/null && mv -f "$cache.tmp.$$" "$cache" 2>/dev/null
   fi
-  printf '%s' "$json"
+  if [ "$count" -ge "$limit" ]; then PH_PR_WARNING="ph-orch: the open PR list may be incomplete (reached $limit PRs)."; fi
+  PH_OPEN_PRS="$json"
 }
 
 # ph_outside_prs (stdin: open PRs) → "#n" for each outside PR
