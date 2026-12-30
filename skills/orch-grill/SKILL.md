@@ -84,13 +84,14 @@ One must be the **minimal** version (fewest files, smallest change) and one the 
 ## 6. Done
 The grill ends when the frontier is empty: every branch visited, every fact looked up, nothing assumed. At `quick`, it ends when the premises are agreed.
 
-**Last question: autonomy.** Once everything else is settled, ask how far the lead may run this item without asking. It comes last because your recommendation depends on the other answers. Skip it at `quick`, since quick-lane items stay under `AUTO_MERGE`, and when no work item will come out of the grill.
+**Last question: autonomy.** Once everything else is settled, ask how far the lead may run this item without asking. It comes last because your recommendation depends on the other answers. Skip it at `quick`, since quick-lane items are always `gated`, and when no work item will come out of the grill.
 ```
 ❓ **Autonomy**: how far may the lead run this item without asking you?
-- `gated` (default): merges only what this repo's `AUTO_MERGE` limits allow, and asks you about every other merge
-- `item`: also merges every PR of the item, whatever its size, once the review approves the current head and all checks pass, and dispatches quick fixes that come out of the item's reviews
+- `gated` (default): merges a PR only when this repo's merge policy allows it, and asks you about every other merge
+- `item`: also merges low-risk PRs over 1,000 lines, where the policy allows it, and dispatches quick fixes that come out of the item's reviews
 - `e2e`: all of `item`, and also writes the plan and dispatches it without your sign-off, and starts a swarm when the item fits one
-At every level the lead cleans up finished worktrees itself, and stops to ask at a tripwire (`LEAD.md` §Tripwires) the approved spec doesn't name as expected work. Approving the spec covers the ones it names. One discovered later stops the run.
+At every level a script applies the merge policy, and high-risk or one-way changes come to you. In this repo it now <what `AUTO_MERGE` and `AUTO_MERGE_STAGE` allow, e.g. "is in `shadow`, so you decide every merge">.
+The lead also stops at a tripwire (`LEAD.md` §Tripwires) the approved spec doesn't name. Naming one approves the work, but you still decide its merge.
 This item is expected to hit: <tripwires, or none>
 
 ➡️ <level>, because <reason>

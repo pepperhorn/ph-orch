@@ -27,7 +27,7 @@ A spec is worked out **with the human**, not written in one shot. Who runs it:
 ## B. The session
 1. **Context.** Read AGENTS.md, `<DOCS>/PRODUCT.md`, the handoff if there is one, related specs and ADRs, the code involved, and GBrain. Don't ask the human for anything you can read. The lead, inline, also reads the ledger row and may delegate lookups. A spec session does neither: it takes the row's context and confirmed decisions from the lead's handoff, or from the human if there is none, and does its own read-only lookups. A human-started session that finds itself in the main checkout first runs `git worktree add -b spec/NNNN-<slug> <path> <MAIN>` and works only in `<path>`.
 2. **Grill.** Run the `orch-grill` skill to the end. If the handoff (or, for the lead, the ledger) already holds a confirmed grill summary for this item, restate it and grill only premises or decisions that have changed. A grill that ends at `quick` leaves this skill: take its quick-lane exit and write no spec.
-3. **Write.** Fill `<DOCS>/specs/NNNN-<slug>.md` from the spec template. Present it a section at a time (Problem and Goals, Non-goals, behaviour, Constraints, Acceptance criteria) and get the human's OK or edits on each before the next. Small sections can go together. Carry the grill's decisions into the spec and the alternatives set aside into Non-goals or the decision record. Set the `Autonomy` header to the level from the grill, as a proposal (`gated` if there is none). Under Constraints, name any tripwire (`LEAD.md` §Tripwires) the item is expected to hit: approval covers only the ones the spec names, and the lead stops at the rest.
+3. **Write.** Fill `<DOCS>/specs/NNNN-<slug>.md` from the spec template. Present it a section at a time (Problem and Goals, Non-goals, behaviour, Constraints, Acceptance criteria) and get the human's OK or edits on each before the next. Small sections can go together. Carry the grill's decisions into the spec and the alternatives set aside into Non-goals or the decision record. Set the `Autonomy` header to the level from the grill, as a proposal (`gated` if there is none). Under Constraints, name any tripwire (`LEAD.md` §Tripwires) the item is expected to hit. Approval covers doing the work the spec names, and the lead stops at the rest. It never covers the merge: the human still decides that one.
 4. **Self-review** before asking for approval. Fix what you find inline:
    - No placeholders, "TBD", "similar to above" or unfinished sentences.
    - No contradictions between sections, or with an ADR or the code.
@@ -36,11 +36,11 @@ A spec is worked out **with the human**, not written in one shot. Who runs it:
    - Ambiguity: could two implementers read a requirement and build different things? If so, pin it down.
    - **Open questions are empty.** Resolve each with the human now, or move it to Non-goals or a named follow-up. An approved spec has none, because dispatch requires that.
 5. **Spec review.** Run section D if it applies, and stay here until its gate is met. Show the human anything the review changed in a section they had already agreed.
-6. **Approve.** Ask the human to approve the spec and its `Autonomy` level together. Say what the level lets the lead do without asking, and give the review verdict with how you handled each finding.
+6. **Approve.** Ask the human to approve the spec and its `Autonomy` level together. Say what the level lets the lead do without asking, that the repo's merge policy still decides each merge (`LEAD.md` §Merge policy), and give the review verdict with how you handled each finding.
    - If the human raises the level or asks for an edit, the spec is still a `draft`. Commit any edit (an inline lead pushes it), apply section D to the new level and text, and if that needs a review, go back to step 5 and ask for approval again afterwards.
-   - On approval, set **Autonomy** to the level they chose and **Status** to `approved`, and commit on your branch. An inline lead commits on the main branch and pushes. This is the explicit instruction `LEAD.md` §Autonomy requires, for this item only, and only the human can raise it later.
+   - On approval, set **Autonomy** to the level they chose and **Status** to `approved`, both as the first bare word after the label (the merge gate reads them), and commit on your branch. An inline lead commits on the main branch and pushes. This is the explicit instruction `LEAD.md` §Autonomy requires, for this item only, and only the human can raise it later.
    - An inline lead then runs `orch-ledger set NNNN --status specced --autonomy <level> --waiting "<next action>" --log "<level and that the human set it>"`.
-7. **Plan, if asked.** Write `<DOCS>/plans/NNNN-<slug>.md` from the plan template, run its self-review checklist, get the human's OK (not needed at `e2e`) and commit it on your branch. An inline lead pushes it, then runs `orch-ledger set NNNN --status planned --waiting "lead: dispatch"`.
+7. **Plan, if asked.** Write `<DOCS>/plans/NNNN-<slug>.md` from the plan template, with a **Stands alone** line for every task (the merge gate sizes PRs by it), run its self-review checklist, get the human's OK (not needed at `e2e`) and commit it on your branch. An inline lead pushes it, then runs `orch-ledger set NNNN --status planned --waiting "lead: dispatch"`.
 
 **Stop hook.** If `lead-stop` blocks a spec session's turn (ledger rows, untracked PRs, anything else), reply in one line that the lead owns them and end the turn. Don't act on them. The hook releases after `STOP_MAX_BLOCKS` identical blocks.
 
@@ -54,7 +54,7 @@ One read-only reviewer from a **different vendor than the author** reads the spe
 
 **Required** when either holds, optional otherwise:
 - the item touches schema or migrations, auth or secrets, payments, public APIs, concurrency, or data deletion
-- its autonomy, proposed or chosen at approval, is `item` or `e2e`, because the human then won't see each PR before it merges
+- its autonomy, proposed or chosen at approval, is `item` or `e2e`, because the human then sees less of the work before it merges
 
 **The gate.** Don't ask the human for final approval until a required review meets all of these. Until then the spec stays `draft` and pending review:
 - the run finished, and a reviewer from a different vendor returned `APPROVED` or `REVISE`. `BLOCKED` never meets the gate
