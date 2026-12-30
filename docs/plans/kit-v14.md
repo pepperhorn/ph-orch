@@ -39,7 +39,7 @@ In `.ph-orch.json`, read from the PR's base branch:
 | `orch-gate size <PR>` or `orch-gate size --base <ref> --head <ref>` with `--input <file>` | lead, before it delegates reviews | Reads only. Returns the size, related PRs, total, band and number of reviews needed |
 | `orch-gate check <PR> --input <file>` | lead, after an approval and before asking the human | Decides and writes the record |
 | `orch-gate final <PR> --sha <sha>` | `orch-merge` only | Reads the stored input, checks everything again and writes `authorised` |
-| `orch-gate result <PR> --verify passed\|failed` | `orch-merge` only | Adds the main branch's verify result |
+| `orch-gate result <PR> --verify passed\|failed\|interrupted` | `orch-merge` only | Adds the main branch's verify result |
 
 **The input file** is stored whole in the record, so a new session can finish the job:
 
