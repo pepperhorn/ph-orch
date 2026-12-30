@@ -45,8 +45,8 @@ The lead also wants its own work merged, so it doesn't mark its own homework:
 | Part | Who | Can the lead override it? |
 |---|---|---|
 | Size, protected paths, checks, review SHA | `orch-gate`, a script | No |
-| Door, risk score, finding classes | the reviewer | It can make them stricter, never looser |
-| Merge | the lead, through `orch-merge`, which runs `orch-gate` itself | Only the human can approve what the gate refuses |
+| Door, risk score, scope, protected subsystems, finding classes | the reviewer | It can make them stricter, never looser |
+| Merge | the lead, through `orch-merge`, which runs `orch-gate` itself | Only the human can lift a limit |
 | Noticing a stalled PR | Mybuddy's sweep | It prompts the lead and never approves |
 
 ### B. Door and risk rating
@@ -63,44 +63,72 @@ Risk: <chance 1-3> x <impact 1-3> = <score> — <the most likely way this goes w
 **Chance that it is wrong:** 1 = well tested and familiar code; 2 = some behaviour is untested or the code is shared; 3 = new, concurrent or hard to test.
 **Impact if it is wrong:** 1 = cosmetic or internal; 2 = a feature breaks for some users, with a workaround; 3 = an outage, or lost data, money or security.
 
+Take the first row that matches:
+
 | Rating | When | Meaning |
 |---|---|---|
-| low | two-way, score 1–2 | eligible in every size band up to 1,000 |
-| medium | two-way, score 3–4 | eligible, with a second review above 250 lines |
-| high | one-way, or score 6 or more, or impact 3 | the human decides |
+| high | one-way, or impact 3, or score 6 or more | the human decides |
+| medium | score 3–4 | eligible up to 250 lines |
+| low | score 1–2 | eligible up to 1,000 lines |
 
 A missing or malformed rating counts as high. If two reviewers differ, the stricter rating applies.
 
 ### C. The merge policy
 
-`AUTO_MERGE: "policy"` turns this on for a repo. `small` and `off` keep their v13 meaning. The table applies at every autonomy level, so `item` no longer means "no line limit". The levels still decide planning, dispatch and follow-ups.
+`AUTO_MERGE` sets what a repo allows, and it caps every autonomy level:
+
+| Value | Autonomous merges into the main branch |
+|---|---|
+| `off` | none, at any level |
+| `small` | this section's rules, up to `AUTO_MERGE_MAX_LINES` and never above 250 |
+| `policy` | this section's rules in full |
+
+So `item` and `e2e` no longer mean "no line limit". They still decide planning, dispatch and follow-ups. A swarm's shard merges into its integration branch keep v13's rules. The final PR into the main branch goes through this gate at its full size.
+
+`orch-gate` makes two separate decisions.
+
+**1. Conditions. Nobody can waive these, and human approval doesn't lift them.**
+
+1. **Review.** `approve` from a reviewer for the exact current head. Any new commit needs a review of the new head, however small. A later round reads only what changed.
+2. **Findings.** Every finding has an ID (`R1-2` is round 1, finding 2). The gate reads every review on the PR and refuses if a `blocker` lacks a later reviewer's `fixed` or `withdrawn`, if a review can't be parsed, or if a review thread is unresolved. The lead can't close a blocker itself.
+3. **Tests.** Every required check passes, and so does `orch-merge`'s run on the combined result.
+4. **Base.** `orch-merge` tests the reviewed SHA merged into the current base, and starts again if the base moves. GitHub's branch protection is always respected.
+5. **Record.** The decision record below is posted.
+
+**2. Limits. Within them the lead merges. Outside them the human decides.**
 
 | Substantive lines | Low risk | Medium risk | High risk |
 |---|---|---|---|
 | up to 250 | one review | one review | human |
-| 251–500 | one review and targeted regression tests | two reviews and targeted regression tests | human |
-| 501–1,000 | two reviews and a written justification | two reviews and a written justification | human |
+| 251–500 | one review and targeted regression tests | human | human |
+| 501–1,000 | two reviews, targeted regression tests and a written justification | human | human |
 | over 1,000 | human | human | human |
 
-In every band:
+The human also decides when any of these is true:
 
-1. **Review.** `approve` for the exact current head, from a different vendor than the implementer. A same-vendor review never allows an autonomous merge. Two reviews means two fresh sessions on two vendors, at least one of them not the implementer's, and neither sees the other's findings before posting.
-2. **Findings.** No open `blocker` (section D). A later reviewer confirms each fix.
-3. **Tests.** Every required check passes, and so does `orch-merge`'s run on the combined result. A repo without CI qualifies only if `REQUIRED_CHECKS` is `[]` by the human's choice and `VERIFY_CMD` runs real tests. The human confirms that once per repo as `VERIFY_IS_TESTS: true`. Without it, the human merges.
-4. **Scope.** The reviewer confirms that the PR stays inside its declared scope.
-5. **Protected paths.** None are touched: v13's tripwires, plus the repo's `PROTECTED_PATHS`. The defaults cover CI workflows, migrations, env and secret files, Docker and deploy config, auth, payments, and dependency manifests and lockfiles. `.ph-orch.json`, `AGENTS.md` and `LEAD.md` are protected too, so a PR can't loosen its own gate.
-6. **Deploys.** `MERGE_DEPLOYS` says whether merging deploys production: `no`, `yes` or `unknown`. `unknown` means the human merges. `yes` allows only low-risk PRs of up to 250 lines.
-7. **Base.** `orch-merge` tests the combined result. Any new commit on the PR needs a review of the new head, however small. A later round reads only what changed.
+- **Reviewer vendor.** The review came from the implementer's vendor, or either vendor is unknown. Two reviews means two sessions from two vendors, and neither is the implementer's. The lead starts both before either finishes. Each covers the whole PR and skips `orch-review`'s discussion step, so neither sees the other's findings first.
+- **Test evidence.** The reviewer didn't confirm `Tests: relevant`, naming the tests that would fail if this change broke. Above 250 lines they must target the changed behaviour. Skipped, missing or lint-only checks don't count.
+- **No CI.** The repo has none, unless the human set `REQUIRED_CHECKS: []` and confirmed that `VERIFY_CMD` runs real tests. `VERIFY_CONFIRMED` stores the exact command they confirmed, so changing it cancels the confirmation.
+- **Scope or subsystem.** The reviewer didn't answer both `Scope: inside` and `Protected: none`. `Protected` covers v13's tripwires by meaning, not filename: auth, permissions, secrets, payments, schema, production data, CI, deploys, dependencies and public APIs.
+- **Protected paths.** The diff touches one, including the old name of a renamed file. The defaults cover CI workflows, migrations, env and secret files, Docker and deploy config, auth, payments, dependency manifests and lockfiles, plus `.ph-orch.json`, `AGENTS.md` and `LEAD.md`. `PROTECTED_PATHS` adds more.
+- **Deploys.** `MERGE_DEPLOYS` is `unknown` or missing. `yes` allows only low-risk PRs of up to 250 lines.
+- **Stopped, or not yet at this rollout stage** (below, and section G).
 
-**Counting.** `orch-gate` counts added plus deleted lines from the merge base. It leaves out docs, lockfiles, generated files and snapshots, plus lines *added* to tests. Lines *deleted* from tests count, so weakening a test isn't free. The decision record names what was left out. An incomplete file list is refused.
+**Human approval** lifts these limits for one PR at one full SHA. It must come from the human in the lead's own thread or through a relay that `buddy-verify` confirms, as in v13. The record quotes it with its source. If the head moves, it lapses.
 
-**Splitting.** Planned tasks that each work alone are sized alone. PRs that only work together, or that were split after hitting a limit, are sized by their total. The reviewer says which applies, and quick items on the same concern within 7 days count together.
+**Counting.** Added plus deleted lines from the merge base. Docs, lockfiles, generated files, snapshots and lines *added* to tests don't count. Lines *deleted* from tests do, so weakening a test isn't free. The record names what was left out. An incomplete file list goes to the human.
 
-**An approved spec doesn't lift the table.** A tripwire named in an approved spec lets the work go ahead, and the human still approves the merge.
+**Splitting.** The gate, not the reviewer, finds related PRs, because reviewers don't read the ledger:
 
-**The record.** `orch-gate` posts one PR comment and updates it: decision, SHA, size and exclusions, door, risk, review links, findings and how each was resolved, deferred items, test evidence, any justification, and the rule that allowed or refused the merge. If the comment can't be posted, nothing merges.
+- **Planned tasks** of one item are sized alone if the plan says each works alone. Tasks that only work together are sized by their total, from the first one merged.
+- **Quick items** are added to any quick PR merged in the last 7 days that touches the same non-test file. The reviewer sees the list and can mark a PR unrelated, with a reason.
+- A PR split after hitting a limit is sized by the total of its parts.
 
-**When it goes wrong.** If the main branch fails verify after an autonomous merge, autonomous merging stops in that repo until the human turns it back on. The lead prepares a revert PR at once and asks. Three autonomous merges reverted within 30 days also stop it.
+**The record** is one PR comment that holds readable text and one JSON block, and everything else reads it: `orch-merge`, the ledger log and Mybuddy. It has the decision (`allowed`, `human`, `not-ready` or `stopped`) with reasons, the SHA, size and exclusions, related PRs, door, risk, review links, findings and how each ended, deferred items, test evidence, any justification, any human approval, and the main branch's verify result once merged. The gate runs as soon as a review approves, **before** the lead asks for permission, so a request to the human always has a record behind it.
+
+**When it goes wrong.** Each gate run looks at the last autonomous merge in the repo. If its record says the main branch failed verify, or has no result, the decision is `stopped`. That holds across sessions, machines and interrupted runs. Three autonomous merges reverted in 30 days also stop it. A revert PR names the PR it reverts, so the gate can count them. The human restarts it, and the lead records that in `AUTO_MERGE_RESUMED` with the PR it answers. After a failed verify the lead prepares a revert PR at once and asks.
+
+**Settings.** The gate reads them from the base branch. The lead may commit project setup straight to the main branch in v13, so v14 adds a rule: loosening any gate setting needs the human's instruction, quoted in the commit message. Tightening doesn't. `lead-guard` refuses a loosening commit that lacks it.
 
 ### D. Findings: block or defer
 
@@ -113,60 +141,69 @@ Each finding gets a class and a one-line reason:
 | `note` | Taste, or an idea | At most 3, doesn't block |
 
 - A `blocker` must name how someone reaches it in real use. If the reviewer can't, it is `cleanup`, unless it concerns security, data, money or privacy.
-- An existing defect that the PR doesn't worsen is never a blocker.
-- **Later rounds narrow.** Round 2 onwards may raise only an unfixed blocker, something the fix broke, or a new blocker. Everything else is `cleanup`.
+- A defect that was there before is a blocker only if fixing it is part of this PR's acceptance criteria, or the PR makes it worse.
+- **Later rounds narrow.** Round 2 onwards may raise only an unfixed blocker, something the fix broke, or a new blocker. Everything else is `cleanup`. Missing required proof and security, data, money or privacy risks can always be raised.
 - **Stop sign.** If a round's only blockers are edge cases of the previous round's fix, the reviewer says so. The lead then chooses a simpler design or a smaller scope, not another patch.
-- The lead can dispute a class with evidence. The next reviewer settles it, and the lead never downgrades one alone.
+- The lead can dispute a class with evidence, and the next reviewer settles it. This replaces v13's rule that lets the lead reject a finding.
 - Fixing a `cleanup` finding in the same PR is allowed only when it adds no new branch or state and the PR needs another round anyway.
 
 ### E. Cleanup runs
 
-Deferred findings go in a **Cleanup** table in the ledger: module, finding, evidence, PR and date. Duplicates are merged into one row.
+Deferred findings go in a **Cleanup** table in the ledger: ID, module, finding, evidence, PR, date, times deferred, and status (`open`, `fixed`, `no longer applies` or `accepted risk`). Duplicates are merged into one row.
 
-`orch-sweep` proposes a run when a module has 5 rows, the table has 15, or the oldest is 30 days old. A run is one normal PR per module, under the same policy. It starts by dropping rows that no longer apply and does the most likely failures first. What it doesn't reach is kept once more, then closed as accepted risk. If a deferred case happens in real use, it becomes a bug at once.
+`orch-sweep` proposes a run when a module has 5 open rows, the table has 15, or the oldest is 30 days old. A run is one normal PR per module, under the same policy. It starts by closing rows that no longer apply, and does the most likely failures first. A row that two runs didn't reach becomes `accepted risk`, stays searchable, and is listed in the sweep's report. If it happens in real use, it becomes a bug at once.
 
 ### F. Mybuddy
 
 Its sweep keeps running every 10 minutes and gains one job: get stalled PRs moving.
 
-- **Prompt the lead.** When a ph-orch PR has an approval for its current head and nothing has moved for 20 minutes, the sweep posts "PR #N looks ready. Run your merge gate." It does this at most once per head. The message carries a marker with no `decision`, so `buddy-verify` can't treat it as approval.
-- **Ask the human less.** It sends a merge alert only when the gate's record says `human`. The alert gives the door, the risk and the reason. If a thread asks for approval that the policy doesn't need, it prompts the lead.
+- **Prompt the lead.** When an open ph-orch PR has an approval for its current head and nothing has moved for 20 minutes, the sweep posts "PR #N looks ready. Run your merge gate." This check runs for unchanged threads too, which the sweep skips today. It covers a missing record, `allowed` and `not-ready`.
+- **Once per head.** A new `buddy gate prompt` command checks the PR, saves the PR and head before posting, and returns a marker. `reconcile` must recognise that marker, or it would pause Mybuddy. `buddy-verify` must reject it as a decision.
+- **Ask the human less.** In repos on `policy`, the sweep sends a merge alert only when the record says `human` or `stopped`, with the door, risk and reason. If a prompt gets no record within an hour, it alerts the human anyway. `orch-ledger` already notifies when a row waits on the human, so both use the PR and head as the key and only one alert goes out. Repos on `small` or `off` keep today's alerts.
 - **Report.** The digest lists autonomous merges, refusals by reason, reverts and stopped repos.
-- **Other repos.** Set `merge: ask`. Its gate doesn't check for a review, so turning dry run off as things stand could merge unreviewed PRs.
+- **Non-ph-orch repos.** Set `merge: ask`. That gate doesn't check for a review, so turning dry run off as things stand could merge unreviewed PRs.
 - Prompting gets its own on switch, so it can go live while everything else stays in dry run.
 
 ### G. Rollout
 
 1. Merge v13, and use it for real merges with approval first. `orch-merge` hasn't yet merged a real PR.
-2. **Shadow.** v14 ships with `orch-gate` recording what it would decide. The human still merges. Check it against at least 10 PRs.
-3. **Live up to 250 lines**, two-way and low risk, in repos the human picks. They need `MERGE_DEPLOYS: no` and either CI or confirmed tests.
-4. **The other bands**, after 10 autonomous merges with no revert.
+2. **`shadow`.** The gate records what it would decide. The human still merges. Check it against at least 10 PRs.
+3. **`first`.** Live up to 250 lines at low risk, in repos the human picks. They need `MERGE_DEPLOYS: no` and either CI or a confirmed `VERIFY_CMD`.
+4. **`full`.** Everything in section C, after 10 autonomous merges with no revert.
 
-`orch-init` leaves `AUTO_MERGE` alone on upgrade, and asks the human for `MERGE_DEPLOYS`, `VERIFY_IS_TESTS` and the protected paths. `crf-admin` doesn't qualify yet: its `VERIFY_CMD` is `git diff --check`, and its recent merges had no CI. **ph-orch itself stays with the human**, because a merge there reaches every machine.
+`AUTO_MERGE_STAGE` holds the stage. The gate reads it on every run, a missing value means `shadow`, and only the human moves it up. It applies to `small` and `policy` alike.
+
+`orch-init` leaves `AUTO_MERGE` alone on upgrade, and asks the human for `MERGE_DEPLOYS`, `VERIFY_CONFIRMED` and the protected paths. `crf-admin` doesn't qualify yet: its `VERIFY_CMD` is `git diff --check`, and its recent merges had no CI. **ph-orch itself stays with the human**, because a merge there reaches every machine.
 
 ## Risk of this change
 
-- **Door:** two-way. Setting `AUTO_MERGE` to `off` stops it, though a bad merge still needs its own revert.
+- **Door:** two-way. Setting `AUTO_MERGE` to `off` stops it, though it can't undo a merge that already happened. That is why one-way changes always go to the human.
 - **Risk:** 2 x 3 = 6, high. The most likely failure is a wrong rating from a reviewer. The script's limits, deploy rule and rollout stages contain that.
 
 ## Constraints
 
-- The gate reads its settings from the base branch, never from the PR.
-- Anything it can't read or prove is a refusal.
-- The reviewer's rating is parsed only from the review named in the lead's log, at the reviewed SHA. All agents share one GitHub account, so the script can't prove who wrote a comment. This protects against mistakes, not against a hostile agent.
+- Anything the gate can't read or prove goes to the human or stops the merge. It is never a pass.
+- All agents share one GitHub account, so a script can't prove who wrote a comment or that a human gave an instruction. This protects against mistakes, not against a hostile agent. The gate matches each review to the delegated review in the lead's log by SHA and URL.
+- **Known gap.** GitHub pins the PR's head at merge, not the base. If another commit lands in the seconds between `orch-merge`'s last check and the merge, the exact combination wasn't tested beforehand. The verify run on the main branch straight after catches it.
 
 ## Acceptance criteria
 
-- [ ] `orch-gate` tests cover each cell of the policy table, both sides of 250, 500 and 1,000 lines, and each refusal: stale review, same vendor, missing rating, one-way, protected path, unknown deploy, no CI without confirmed tests, incomplete file list.
-- [ ] Deleted test lines count and added ones don't. A rename out of a protected path is caught.
-- [ ] `orch-merge` into the main branch can't merge without a passing gate for the same SHA or a recorded human approval of that SHA.
-- [ ] A PR that edits the gate's settings is judged by the base branch's settings.
-- [ ] A failed main verify stops the next autonomous merge in that repo.
+- [ ] `orch-gate` tests cover every cell of the table at each autonomy level and `AUTO_MERGE` value, and both sides of 250, 500 and 1,000 lines.
+- [ ] Each of these is refused or sent to the human: stale review, open blocker, a second reviewer's blocker missing from the lead's log, same or unknown vendor, missing rating, one-way, impact 3 at score 3, no relevant tests, protected path, protected subsystem, unknown deploy, unconfirmed or changed `VERIFY_CMD`, incomplete file list.
+- [ ] Human approval of an oversized PR lifts the limit, but doesn't get past a failed check or an open blocker. It lapses when the head moves.
+- [ ] Deleted test lines count and added ones don't. A rename out of a protected path is caught. Two small quick PRs on the same file are sized together.
+- [ ] `orch-merge` into the main branch refuses without an `allowed` record, or a `human` record with approval, for the same SHA.
+- [ ] A PR that edits the gate's settings is judged by the base branch's settings, and `lead-guard` refuses a direct loosening commit without the human's instruction.
+- [ ] After a failed or interrupted main verify, a fresh session's gate says `stopped`. So does the third revert in 30 days.
+- [ ] A ledger push between review and merge doesn't invalidate the review, and the new base is tested.
+
 - [ ] The review and dispatch skills carry the three finding classes, the narrowing rule and the stop sign, and the brief asks for `Door:` and `Risk:`.
 - [ ] The sweep files, merges and proposes cleanup rows at the thresholds above.
-- [ ] Mybuddy prompts once per head, and `buddy-verify` never returns a prompt as a decision.
+- [ ] Mybuddy prompts once per head, including in a thread with no new activity. `reconcile` accepts the marker and `buddy-verify` rejects it as a decision.
+- [ ] A PR that needs the human produces one alert, even if its record is missing.
 
 ## Open questions
 
 1. Does the 1,000-line stop apply to an item approved at `item` or `e2e`? v13 sets no limit there. This draft applies it everywhere, as the policy says. On recent numbers that leaves about 1 PR in 7 for the human on size alone.
-2. Which repos go live first? Suggested: `mybuddy` and `new-rangesevents`. Both have CI on recent PRs, but whether merging deploys them still needs checking.
+2. Is `orch-merge`'s own test of the combined result enough, instead of GitHub enforcing an up-to-date branch or a merge queue? Suggested: yes. Enforcing it would need a new commit, and so a new review, each time the main branch moves, and the lead's ledger updates move it often. The known gap above is the cost.
+3. Which repos go live first? Suggested: `mybuddy` and `new-rangesevents`. Both have CI on recent PRs, but whether merging deploys them still needs checking.
