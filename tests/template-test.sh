@@ -293,13 +293,13 @@ git -C "$P" diff --cached --quiet && [ "$(git -C "$P" status --porcelain | cut -
 PL="$P/docs/wip/LEDGER.md"; git -C "$P" show HEAD:docs/wip/LEDGER.md > "$T/ledger.v12"
 before="$(P="$T/before"; mkdir -p "$P/docs/wip"; cp "$BP" "$P/.ph-orch.json"; cp "$T/ledger.v12" "$P/docs/wip/LEDGER.md"; needs)"
 # without its new cells and the two legend lines, the new ledger is the old one, but for a short row filled up to the header
-o="$(sed -E '/^> (Autonomy|GBrain):/d; /^## Active/,/^## Done/{s/(\| Waiting on \|) Autonomy \|/\1/; s/^(\| 000[12] .*\|) gated \|/\1/; s/^\|---\|/|/}' "$PL" | diff "$T/ledger.v12" - | grep '^[<>]')"
+o="$(sed -E '/^## Cleanup$/,/^## Log/{/^## Log/!d}; /^> (Autonomy|GBrain):/d; /^## Active/,/^## Done/{s/(\| Waiting on \|) Autonomy \|/\1/; s/^(\| 000[12] .*\|) gated \|/\1/; s/^\|---\|/|/}' "$PL" | diff "$T/ledger.v12" - | grep '^[<>]')"
 [ "$o" = "$(printf '< | 0002 | short | planned |\n> | 0002 | short | planned | | | | | | | | | | |')" ] && ok "upgrade: the ledger gains the column and loses nothing" || bad "upgrade: the ledger gains the column and loses nothing" "$o"
 grep -qxF '| 0001 | a \| b | ready | lead: merge | gated | codex | | #5 | | | | | | |' "$PL" && grep -qxF '| 0002 | short | planned | | gated | | | | | | | | | |' "$PL" \
   && [ "$(grep '^| K | Title | Status' "$PL")" = "$(grep '^| K | Title | Status' "$LG")" ] && ok "upgrade: Active rows are gated under the new column" || bad "upgrade: Active rows are gated under the new column" "$(grep '^| ' "$PL" | head -4)"
 [ -n "$before" ] && [ "$(needs)" = "$before" ] && ok "upgrade: the hooks see the same rows" || bad "upgrade: the hooks see the same rows" "$before / $(needs)"
 has "upgrade: ledger legend" "$PL" '> Autonomy: `gated` · `item` · `e2e`'
-save v13
+save v14
 o="$(up)"; [ -z "$(git -C "$P" status --porcelain)" ] && seen "$o" '.written == [] and .ledger == "current"' && ok "upgrade: a second run changes nothing" || bad "upgrade: a second run changes nothing" "$o"
 git init -q --bare "$T/p.git"; git -C "$P" remote add origin "$T/p.git"; git -C "$P" push -q -u origin main 2>/dev/null
 o="$(cd "$P" && bash "$KIT/scripts/orch-ledger" set 0002 --autonomy item)"; check "upgrade: orch-ledger works on the upgraded ledger" "$o" '.outcome == "updated"'
@@ -345,7 +345,7 @@ again; breaks jq '*--arg\ k\ kitVersion*' 'exit 5'; holds "upgrade: a failed kit
 again; breaks find '*-type*' 'echo ./AGENTS.md; exit 7'; holds "upgrade: a cut-short template list stops it" "$(fup)"
 again; breaks find '*-type*' 'echo ./AGENTS.md; exit 0'; holds "upgrade: a template list without LEAD.md stops it" "$(fup)"
 again; jq 'del(.SPEC_MODEL)' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"; save; holds "upgrade: a missing setting is named" "$(fup)" '.needs == ["SPEC_MODEL: missing"]'
-for c in 'jq *scan*' 'jq *reduce*' 'grep *A-Z_*' 'git *status*' 'git *ls-files*' 'git *check-ignore*' 'git *log*--raw*' 'cmp *' 'awk *' 'realpath *docs*' 'sort *' 'cp *'; do
+for c in 'jq *scan*' 'jq *reduce*' 'grep *A-Z_*' 'git *status*' 'git *ls-files*' 'git *check-ignore*' 'git *log*--raw*' 'git *rev-parse*--verify*' 'git *ls-tree*' 'sed *Cleanup*' 'cmp *' 'awk *' 'realpath *docs*' 'sort *' 'cp *'; do
   again; breaks "${c%% *}" "${c#* }" 'exit 5'; holds "upgrade: a failing ${c%% *} (${c#* }) stops it" "$(fup)"
 done
 again; breaks cat '*docs/wip/LEDGER.md' '"$real" "$@" | head -c 40; exit 5'; holds "upgrade: half a ledger isn't a ledger" "$(fup)"
@@ -406,7 +406,7 @@ rm -rf "$T/lp.git"; git init -q --bare "$T/lp.git"; git -C "$P" remote add origi
 guard_push() { jq -n --arg c "$P" '{cwd:$c,tool_name:"Bash",tool_input:{command:"git push origin main"}}' | (cd "$P" && bash "$KIT/hooks/lead-guard.sh") | jq -r '.hookSpecificOutput.permissionDecision // empty'; }
 git -C "$P" mv status/LEDGER.md status/LEDGER-archive.md docs/wip/; git -C "$P" commit -qm move; [ -z "$(guard_push)" ] && ok "upgrade: lead-guard lets the ledger move be pushed before LEDGER changes" || bad "upgrade: lead-guard lets the ledger move be pushed before LEDGER changes"
 cp "$P/.ph-orch.json" "$T/c.old"; jq '.LEDGER="docs/wip/LEDGER.md"' "$T/c.old" > "$P/.ph-orch.json"; [ "$(guard_push)" = deny ] && ok "upgrade: and denies it afterwards, so the order matters" || bad "upgrade: and denies it afterwards, so the order matters"
-git -C "$P" push -q origin main 2>/dev/null; o="$(up)"; save v13; [ -z "$(guard_push)" ] && git -C "$P" push -q origin main 2>/dev/null; w="$(cd "$P" && bash "$KIT/scripts/orch-ledger" set 0001 --log x)"
+git -C "$P" push -q origin main 2>/dev/null; o="$(up)"; save v14; [ -z "$(guard_push)" ] && git -C "$P" push -q origin main 2>/dev/null; w="$(cd "$P" && bash "$KIT/scripts/orch-ledger" set 0001 --log x)"
 seen "$o" '.outcome == "done"' && seen "$w" '.outcome == "updated"' && ok "upgrade: the moved ledger is upgraded, pushed and usable" || bad "upgrade: the moved ledger is upgraded, pushed and usable" "$o $w"
 # An interrupted close of a several-task item leaves the item row for the lead
 sed -i 's/^| 0002 | short | planned | |/| 0002 | short | dispatched | deps: 0002-t1 |/; /^| 0002 /a | 0002-t1 | x | ready | lead: merge | gated | | | | | | | | | |' "$P/docs/wip/LEDGER.md"; save rows; git -C "$P" push -q origin main 2>/dev/null
@@ -452,8 +452,8 @@ echo '{"mcpServers":{"gbrain":{"command":"gbrain","args":["serve"]},"other":{}}}
 echo '{"theme":"x","mcpServers":{"gbrain":{"command":"gbrain","args":["serve"]}}}' > "$IH/.gemini/settings.json"
 printf 'model = "m"\n\n[mcp_servers.gbrain]\ncommand = "gbrain"\nargs = [\n  "serve",\n]\nenabled = true\n\n[mcp_servers.gbrain.env]\nA = "b"\n\n[mcp_servers.gbrain.tools.search]\napproval_mode = "approve"\n\n[tui]\nk = 1\n' > "$IH/.codex/config.toml"
 out="$(inst)"; [ ! -e "$IH/calls" ] && ok "install: without the env file, GBrain is left alone" || bad "install: without the env file, GBrain is left alone"
-o="$(HOME="$IH" PATH="$IH/.local/bin:/usr/bin:/bin" bash -c 'command -v orch-ledger orch-merge orch-cleanup' | wc -l)"
-[ "$o" = 3 ] && ok "install: the three scripts are on PATH" || bad "install: the three scripts are on PATH" "$o"
+o="$(HOME="$IH" PATH="$IH/.local/bin:/usr/bin:/bin" bash -c 'command -v orch-ledger orch-gate orch-merge orch-cleanup orch-runners' | wc -l)"
+[ "$o" = 5 ] && ok "install: the five scripts are on PATH" || bad "install: the five scripts are on PATH" "$o"
 o="$(HOME="$IH" PATH="$IH/.local/bin:$PATH" orch-cleanup | jq -r .outcome)"; [ "$o" = error ] && ok "install: a script runs through its link" || bad "install: a script runs through its link" "$o"
 [ "$(readlink "$IH/.gemini/skills/orch-fix")" = "$KIT/skills/orch-fix" ] && ! grep -qs hooks "$IH/.gemini/settings.json" && ok "install: Gemini gets skills and no hooks" || bad "install: Gemini gets skills and no hooks"
 env_file https://one.example/mcp gbrain_FAKE_one; out+="$(inst)"
@@ -679,13 +679,13 @@ laptop; o="$(PH_ORCH_GBRAIN_ENV="$L" inst)"; rc=$?; r="$(regs https://seven.exam
 # --- update.sh: from the v12 updater, with this kit as the new version, until install.sh has worked ------
 UO="$T/uo.git"; UC="$T/uc"; UH="$T/uh"; git init -q --bare -b main "$UO"
 git clone -q "$KIT" "$UC" 2>/dev/null; git -C "$UC" checkout -q -B main 3c1026d; git -C "$UC" remote set-url origin "$UO"
-rm -rf "$UC"/*; (cd "$KIT" && git ls-files -z --cached --others --exclude-standard | tar -c --null -T -) | tar -x -C "$UC"; git -C "$UC" add -A; git -C "$UC" commit -qm v13
+rm -rf "$UC"/*; (cd "$KIT" && git ls-files -z --cached --others --exclude-standard | tar -c --null -T -) | tar -x -C "$UC"; git -C "$UC" add -A; git -C "$UC" commit -qm v14
 git -C "$UC" push -q origin main 2>/dev/null; git -C "$UC" remote set-head origin main 2>/dev/null; git -C "$UC" reset -q --hard 3c1026d
 mkdir -p "$UH/.config/ph-orch" "$UH/.cache/ph-orch"; echo old > "$UH/.cache/ph-orch/update.log"; chmod 664 "$UH/.cache/ph-orch/update.log"
 printf 'GBRAIN_URL=%s\nGBRAIN_TOKEN=%s\n' "$U2" "$K2" > "$UH/.config/ph-orch/gbrain.env"
 upd() { HOME="$UH" XDG_CACHE_HOME="$UH/.cache" PH_ORCH_TOKENECONOMIZER=0 PATH="$B:$PATH" bash ${MODE:-} "$UC/update.sh" >/dev/null 2>&1; echo $?; }
 grep -q gbrain-client "$UC/install.sh" && bad "update: the test starts from the old kit" || ok "update: the test starts from the old kit"
-o="$(FAKE_FAIL=add upd)"; o+=" $(cat "$UC/VERSION") $(FAKE_FAIL=add upd)"; [ "$o" = "1 v13 1" ] && ok "update: a failed first install of v13 is still a failure next time" || bad "update: a failed first install of v13 is still a failure next time" "$o"
+o="$(FAKE_FAIL=add upd)"; o+=" $(cat "$UC/VERSION") $(FAKE_FAIL=add upd)"; [ "$o" = "1 v14 1" ] && ok "update: a failed first install of v14 is still a failure next time" || bad "update: a failed first install of v14 is still a failure next time" "$o"
 o="$(upd)"; [ "$o $(jq -r .mcpServers.gbrain.url "$UH/.claude.json")" = "0 $U2" ] && ok "update: it runs again at the same commit until it works" || bad "update: it runs again at the same commit until it works" "$o"
 : > "$UH/calls"; rm "$UH/.claude.json"; o="$(upd)"; [ "$o" = 0 ] && [ ! -s "$UH/calls" ] && ok "update: and then it doesn't" || bad "update: and then it doesn't" "$o"
 HOME="$UH" PH_ORCH_TOKENECONOMIZER=0 PATH="$B:$PATH" FAKE_FAIL=add bash "$UC/install.sh" >/dev/null 2>&1; upd >/dev/null; [ -s "$UH/calls" ] && ok "update: a failed install by hand is tried again too" || bad "update: a failed install by hand is tried again too"
@@ -744,7 +744,7 @@ section "$SK/orch-spec/SKILL.md" "D. Spec review (before approval)" > "$T/specre
 BLOCKED="\`BLOCKED\` (with \`url=none\`) is only for a review you couldn't do at all, such as a commit that won't check out. Give the reason above the line."
 for f in "$SK/orch-review/SKILL.md" "$KIT/template/.claude/agents/orch-reviewer.md" "$T/preflight" "$T/prreview" "$T/specreview"; do has "kit: one BLOCKED rule: $(basename "$f")" "$f" "$BLOCKED"; done
 for f in "$T/preflight" "$T/specreview"; do has "kit: $(basename "$f") brief: lead thread" "$f" 'Lead thread: <lead thread id'; grep -qE 'Bulletin: .*git show <REMOTE>/<MAIN>:' "$f" && ok "kit: $(basename "$f") brief: bulletin" || bad "kit: $(basename "$f") brief: bulletin"; done
-[ "$(cat "$KIT/VERSION")" = v13 ] && grep -qF '**Kit v13**' "$KIT/README.md" && ok "kit: v13 in VERSION and the README" || bad "kit: v13 in VERSION and the README"
+[ "$(cat "$KIT/VERSION")" = v14 ] && grep -qF '**Kit v14**' "$KIT/README.md" && ok "kit: v14 in VERSION and the README" || bad "kit: v14 in VERSION and the README"
 
 echo "---"; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

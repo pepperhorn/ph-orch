@@ -38,8 +38,8 @@ for s in orch-init orch-context orch-dispatch orch-swarm orch-spec orch-grill or
   if [ -d "$HOME/.gemini" ]; then link "skills/$s" "$HOME/.gemini/skills"; fi
 done
 BIN="${PH_ORCH_BIN_DIR:-$HOME/.local/bin}"
-for s in orch-ledger orch-merge orch-cleanup; do link "scripts/$s" "$BIN"; done
-case ":$PATH:" in *":$BIN:"*) ;; *) echo "NOTE: $BIN isn't on PATH here. The lead calls orch-ledger, orch-merge and orch-cleanup by name, so add it to your shell profile." >&2 ;; esac
+for s in orch-ledger orch-gate orch-merge orch-cleanup orch-runners; do link "scripts/$s" "$BIN"; done
+case ":$PATH:" in *":$BIN:"*) ;; *) echo "NOTE: $BIN isn't on PATH here. The lead calls orch-ledger, orch-gate, orch-merge, orch-cleanup and orch-runners by name, so add it to your shell profile." >&2 ;; esac
 
 # Register the hooks (idempotent by exact command; appended last so existing Codex hook trust indices don't shift).
 register() {
