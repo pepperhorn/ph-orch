@@ -29,7 +29,7 @@ if [ -z "$PART" ]; then
   did() { local r; for r in "${ran[@]}"; do case "$2" in is) [ "$r" = "$1" ] ;; starts) [[ "$r" == "$1 "* ]] ;; has) [[ "$r" == *"$1 "* ]] ;; esac && return; done; return 1; }
   for s in $SKILLS; do
     commands "$s" | while IFS= read -r -d '' c; do
-      [[ "$c" =~ ^(git|gh|jq|awk|ls|wc|du|timeout|orch-(ledger|gate|merge|cleanup|runners)|MAIN=.*|--[a-z-]+)([[:space:]]|$) ]] || continue
+      [[ "$c" =~ ^(set|git|gh|jq|awk|ls|wc|du|timeout|orch-(ledger|gate|merge|cleanup|runners)|MAIN=.*|--[a-z-]+)([[:space:]]|$) ]] || continue
       case "$c" in --force|'--lead-to-<author>.md') continue ;; esac
       if did "$c" is || { [[ "$c" =~ ^--[a-z-]+$ ]] && did "$c" has; } || { [[ "$c" =~ ^[a-z][a-z-]*(\ [a-z]+)*$ ]] && did "$c" starts; }; then continue; fi
       echo "FAIL COVERAGE: $s quotes a command that no part runs: ${c:0:300}"
@@ -202,6 +202,18 @@ if part pending; then   # 5: only the checks are missing
   item settings '.REQUIRED_CHECKS = ["test","e2e"]'; echo '[{"name":"test","bucket":"pass","link":"l","workflow":"CI"},{"name":"e2e","bucket":"skipping","link":"l","workflow":"CI"}]' > "$FAKE/checks"
   seat a 1 Anthropic; gated; want "pending: the gate counts a skipped check as pending" 2 '.outcome == "not-ready" and [.reasons[].code] == ["checks-pending"]'
   merged; want "pending: orch-merge says that it is missing" 2 '.outcome == "checks-missing" and .merged == false'
+  # opt-in CI: the PR is ready, has no label, and `e2e` is skipped until `run-ci`. The label starts it on the same head.
+  f2="$(sed -n '/^2\. \*\*Start CI once/,/^3\. /p' "$SK/orch-dispatch/SKILL.md")"
+  first='For a skipped required check, start its trigger below first: step 4 only if it stays skipped.'; label='add `run-ci` if the label and an unskipped run are both absent, then act on `checks-pending`'
+  if grep -qF 'send pending and failed runs to step 4' <<< "$f2" && grep -qF "$first" <<< "$f2" && grep -qF "$label" <<< "$f2"; then ok "opt-in: F starts a skipped required check before it goes to step 4"; else bad "opt-in: F starts a skipped required check before it goes to step 4" "$f2"; fi
+  e2e() { jq -c --arg b "$1" 'map(if .name == "e2e" then .bucket = $b else . end)' "$FAKE/checks" > "$FAKE/checks.new" && mv "$FAKE/checks.new" "$FAKE/checks"; }   # what the label does
+  e2e pending; gated; want "opt-in: once the label starts it, only the checks are missing" 2 '.outcome == "not-ready" and [.reasons[].code] == ["checks-pending"]'
+  merged; want "opt-in: and a merge has to wait for it" 2 '.outcome == "checks-pending" and .merged == false'
+  e2e pass; gated; want "opt-in: when it passes, the gate allows the same head" 0 ".outcome == \"allowed\" and .sha == \"$SHA\""
+  merged; want "opt-in: and it merges under the same policy" 0 '.outcome == "merged" and .evidence.requiredChecks == ["test","e2e"]'
+  item settings '.REQUIRED_CHECKS = ["test"]'; echo '[{"name":"test","bucket":"pass","link":"l","workflow":"CI"},{"name":"e2e","bucket":"skipping","link":"l","workflow":"CI"}]' > "$FAKE/checks"
+  if grep -qF 'ignore skipped optional checks' <<< "$f2"; then ok "opt-in: F ignores a skipped optional check"; else bad "opt-in: F ignores a skipped optional check" "$f2"; fi
+  seat a 1 Anthropic; gated; want "opt-in: so does the gate" 0 '.outcome == "allowed"'; merged; want "opt-in: and orch-merge" 0 '.outcome == "merged" and .evidence.skipped[0].name == "e2e"'
 fi
 if part stopped; then   # 3: the repo is stopped
   item; other 9 orch/0009-z 'echo z > src/z.js'; put_event 9 '{event:"authorised", by:"policy"}'; put_event 9 '{event:"verify", outcome:"failed"}'
@@ -389,7 +401,7 @@ fi
 if part gh; then   # gh's own parser on every gh command, with a proxy that refuses: a valid one gets as far as the network
   if [ -z "$REAL_GH" ]; then bad "gh: the real gh is needed to check its flags"; fi
   for s in $SKILLS; do while IFS= read -r -d '' c; do
-    c="${c#"${c%%[![:space:]]*}"}"; [[ "$c" == gh\ * ]] || continue; printf '%s\0' "$c" >> "${USED:-/dev/null}"
+    c="${c#"${c%%[![:space:]]*}"}"; c="${c#set -o pipefail; }"; [[ "$c" == gh\ * ]] || continue; printf '%s\0' "$c" >> "${USED:-/dev/null}"
     n="$(fill "${c%% | *}" '<n>' 1 '<base>' main '<PR base>' main '<branch>' x 'K-<slug>' 0007-x '<title>' t '<links to spec, plan, both handoffs; proof summary and outstanding checks>' b)" || continue
     O="$(cd "$W" && env GH_TOKEN=none GH_REPO=o/r GH_CONFIG_DIR="$T/gh" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 NO_PROXY= no_proxy= PATH="$(dirname "$REAL_GH"):/usr/bin:/bin" timeout 20 bash -c "$n" 2>&1)"
     if [[ "$O" == *proxyconnect* ]]; then c="${c%%$'\n'*}"; ok "gh: $s: ${c:0:90}"; else bad "gh: $s: ${c:0:200}" "$O"; fi
@@ -426,7 +438,7 @@ if part cleanup; then
   sed -i '/^| 142\/R1a-2 /d; s/^\(| 42\/R1a-2 .* src\/export.js:5\) |/\1, also 142\/R1a-2 |/' "$R/$L"; filed; same "cleanup: and a merged duplicate stays merged" "$(rows | wc -l) $O" "2 "
   sed -i '/^| 42\/R2a-1 /s/open |$/fixed |/' "$R/$L"; filed; same "cleanup: a settled finding isn't filed again" "$O" ""
   git -C "$R" commit -qam cleanup; git -C "$R" push -q origin main; B="$(rows)"; do_it "orch-ledger set 0007 --log note"; same "cleanup: orch-ledger leaves the table alone" "$RC $(rows)" "0 $B"
-  play orch-sweep '--json number,mergedAt,reviews' '<n>' 77; if [ -z "$O" ] && grep -q 'If `gh` failed, nothing is filed: run it again' "$SK/orch-sweep/SKILL.md"; then ok "cleanup: a PR that can't be read files nothing, and the sweep says so"; else bad "cleanup: a PR that can't be read files nothing, and the sweep says so" "$O"; fi
+  play orch-sweep '--json number,mergedAt,reviews' '<n>' 77; if [ "$RC" != 0 ] && [ ! -e "$T/lost" ] && [ -z "$O" ] && grep -q 'If it exits nonzero, nothing is filed: run it again' "$SK/orch-sweep/SKILL.md"; then ok "cleanup: a PR that can't be read gives a nonzero status and files nothing"; else bad "cleanup: a PR that can't be read gives a nonzero status and files nothing" "rc=$RC $O"; fi
 fi
 if part due; then
   ago() { date -d "$1 days ago" +%F; }
