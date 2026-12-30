@@ -28,5 +28,12 @@ Next ID: 0001
 
 Last health scan: never
 
+## Cleanup
+
+> Real but rare findings that reviews deferred, one row each. ID: `<PR>/<finding>`, e.g. `42/R1a-2`. Deferred: how many cleanup runs didn't reach it. Status: `open` · `fixed` · `no longer applies` · `accepted risk`. See `LEAD.md`, Ledger rules.
+
+| ID | Module | Finding | Evidence | PR | Date | Deferred | Status |
+|---|---|---|---|---|---|---|---|
+
 ## Log
 <!-- One line per status change, newest first: YYYY-MM-DD NNNN old→new — note. Closing: YYYY-MM-DD NNNN merged→closed — note. GBrain: <slugs> | none | pending -->
