@@ -113,21 +113,38 @@ ph_ledger_table() {
   ' "$f" 2>/dev/null
 }
 
-# ph_ledger_needs_lead → one line per Active row that needs the lead: "K (status): waiting"
+# ph_ledger_needs_lead [outside PR refs] → one line per Active row that needs the lead: "K (status): waiting"
 ph_ledger_needs_lead() {
-  ph_ledger_table | awk -F'\037' '
+  ph_ledger_table | awk -F'\037' -v outside="${1:-}" '
+    BEGIN {
+      split(outside, refs, "\n")
+      for (i in refs) skip[refs[i]] = 1
+    }
+    function outside_only(cell, ref, found) {
+      while (match(cell, /(#|\/pull\/)[0-9]+([^0-9A-Za-z_]|$)/)) {
+        ref = substr(cell, RSTART, RLENGTH)
+        cell = substr(cell, RSTART + RLENGTH - 1)
+        sub(/^\/pull\//, "#", ref)
+        sub(/[^0-9]$/, "", ref)
+        if (!(ref in skip)) return 0
+        found = 1
+      }
+      return found
+    }
     $2 != "active" { next }
     $3 == "head" {
-      ki = si = wi = 0
+      ki = si = wi = pi = 0
       for (i = 4; i <= NF; i++) {
         h = tolower($i)
         if (h == "k" || h == "id") ki = i
         else if (h == "status") si = i
         else if (h == "waiting on") wi = i
+        else if (h == "pr") pi = i
       }
       next
     }
     !si { next }
+    outside != "" && pi && outside_only($pi) { next }
     {
       k = ki ? $ki : "?"
       st = tolower($si); sub(/[ \t].*/, "", st)
@@ -160,22 +177,33 @@ ph_ledger_pr_refs() {
   ' 2>/dev/null
 }
 
-# ph_untracked_prs → "#n<TAB>title" for open PRs with no matching ledger PR number or Active task key
-ph_untracked_prs() {
+# ph_open_prs → cached JSON list of open PRs
+ph_open_prs() {
   [ "$(ph_cfg SWEEP_PRS true)" = false ] && return 0
   command -v gh >/dev/null 2>&1 || return 0
-  local cache="$PH_COMMON/ph-orch-prs.json" ttl="${PH_ORCH_PR_CACHE_TTL:-300}" json="" age ledger n head t
+  local cache="$PH_COMMON/ph-orch-prs.json" ttl="${PH_ORCH_PR_CACHE_TTL:-300}" json="" age
   if [ -f "$cache" ]; then
     age=$(( $(date +%s) - $(stat -c %Y "$cache" 2>/dev/null || echo 0) ))
     [ "$age" -lt "$ttl" ] && json="$(cat "$cache" 2>/dev/null)"
   fi
-  if ! printf '%s' "$json" | jq -e 'type == "array" and all(.[]; has("headRefName"))' >/dev/null 2>&1; then
-    json="$(cd "$PH_ROOT" && timeout 3 gh pr list --state open --json number,headRefName,title --limit 50 2>/dev/null)" || return 0
+  if ! printf '%s' "$json" | jq -e 'type == "array" and all(.[]; has("headRefName") and has("isCrossRepository"))' >/dev/null 2>&1; then
+    json="$(cd "$PH_ROOT" && timeout 3 gh pr list --state open --json number,headRefName,title,isCrossRepository --limit 50 2>/dev/null)" || return 0
     printf '%s' "$json" | jq -e 'type == "array"' >/dev/null 2>&1 || return 0
     printf '%s' "$json" > "$cache.tmp.$$" 2>/dev/null && mv -f "$cache.tmp.$$" "$cache" 2>/dev/null
   fi
+  printf '%s' "$json"
+}
+
+# ph_outside_prs (stdin: open PRs) → "#n" for each outside PR
+ph_outside_prs() {
+  jq -r '.[] | objects | select(.isCrossRepository != false and (.number | type == "number")) | "#\(.number)"' 2>/dev/null
+}
+
+# ph_untracked_prs (stdin: open PRs) → "#n<TAB>title" for same-repo PRs with no matching ledger PR number or Active task key
+ph_untracked_prs() {
+  local ledger n head t
   ledger="$(ph_ledger_pr_refs)"
-  printf '%s' "$json" | jq -r '.[] | "\(.number)\t\(.headRefName // "-")\t\(.title)"' 2>/dev/null |
+  jq -r '.[] | objects | select(.isCrossRepository == false) | "\(.number)\t\(.headRefName // "-")\t\(.title)"' 2>/dev/null |
     while IFS=$'\t' read -r n head t; do
       [ -n "$n" ] || continue
       if printf '%s\n' "$ledger" | grep -qE "^pr:.*(#${n}|/pull/${n})([^0-9A-Za-z_]|$)" 2>/dev/null; then continue; fi
@@ -444,10 +472,10 @@ ph_cli_pr() {
     def text: type == "string" and . != "" and (test("[[:cntrl:]]") | not);
     select(length == 1) | .[0] |
     select(.number == $n and all(.url, .headRefName, .baseRefName; text) and (.headRefOid | text and test("^[0-9a-f]{40}$"))
-      and (.state | IN("OPEN", "CLOSED", "MERGED")) and all(.isDraft, .isCrossRepository; type == "boolean")
+      and (.state | IN("OPEN", "CLOSED", "MERGED")) and (.isDraft | type == "boolean")
       and all(.mergeable, .mergeStateStatus; . == null or type == "string")
       and (.mergeCommit | . == null or (type == "object" and (.oid | text)))) |
-    [.url, .state, (.isDraft | tostring), (.isCrossRepository | tostring), .headRefName, .headRefOid, .baseRefName,
+    [.url, .state, (.isDraft | tostring), ((.isCrossRepository != false) | tostring), .headRefName, .headRefOid, .baseRefName,
       .mergeable // "", .mergeStateStatus // "", .mergeCommit.oid // ""] | join("\u001f")' <<< "$GOT" ||
     { mv "$PH_TMP/said" "$PH_TMP/err"; return 1; }
   # shellcheck disable=SC2034

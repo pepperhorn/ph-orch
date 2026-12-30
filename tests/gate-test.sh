@@ -52,7 +52,7 @@ pages() { # <path> <per page>: stdin is the array of nodes
 case "$call" in
   view)
     case "$*" in *"-q .headRefOid"*) git -C "$O" rev-parse "refs/pull/$n/head"; exit ;; esac
-    full "$n" | jq '{number, url, state, isDraft:false, isCrossRepository:false, headRefName:.branch, headRefOid:.head, baseRefName:.base, mergeable:"MERGEABLE", mergeStateStatus:"CLEAN", mergeCommit:(if .mergeCommit then {oid:.mergeCommit} else null end)}' ;;
+    full "$n" | jq '. as $pr | {number, url, state, isDraft:false, isCrossRepository:false, headRefName:.branch, headRefOid:.head, baseRefName:.base, mergeable:"MERGEABLE", mergeStateStatus:"CLEAN", mergeCommit:(if .mergeCommit then {oid:.mergeCommit} else null end)} + ($pr | with_entries(select(.key == "isCrossRepository")))' ;;
   checks) [ -s "$FAKE/checks" ] || { echo "no checks reported on the 'x' branch" >&2; exit 1; }; cat "$FAKE/checks" ;;
   merge)
     p="$FAKE/prs/$n.json"; [ "$(git -C "$O" rev-parse "refs/pull/$n/head")" = "${@: -1}" ] || exit 1
@@ -707,6 +707,9 @@ fi
 merges() { grep -c '^pr merge' "$FAKE/calls"; }
 unmerged() { if is 2 "$2 and .merged == false" && [ "$(merges)" = 0 ]; then ok "$1"; else bad "$1" "rc=$RC $O"; fi; }
 if part merge; then
+  approved; edit_pr 1 '.isCrossRepository = true'; : > "$FAKE/calls"
+  check; want "gate: refuses an outside PR before evaluating it" 2 '.outcome == "refused" and (.error | contains("outside PR"))'
+  if [ "$(wc -l < "$FAKE/calls")" = 1 ] && grep -q '^pr view 1 ' "$FAKE/calls"; then ok "gate: only reads PR metadata"; else bad "gate: only reads PR metadata" "$(cat "$FAKE/calls")"; fi
   approved; check; merge; want "merge: authorised, merged and verified" 0 '.outcome == "merged" and .evidence.gate.decision == "allowed" and .evidence.gate.by == "policy"'
   happened "merge: the events have the result" "length == 2 and .[0].by == \"policy\" and .[1].event == \"verify\" and .[1].outcome == \"passed\" and .[1].mergeCommit == \"$(jq -r .mergeCommit "$FAKE/prs/1.json")\" and .[1].commit == \"$(git rev-parse HEAD)\""
   order="$(grep -nE '^api -X|^pr merge' "$FAKE/calls" | sed 's/ --squash.*//; s/ repos.*//' | cut -d: -f2 | tr '\n' ' ')"

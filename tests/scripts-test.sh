@@ -641,7 +641,7 @@ merge_repo; rm .git/worktrees/w1/gitdir; merge; untold "cleanup: so does a regis
 merge_repo; git worktree add -q --detach "$T/w2" main; git worktree lock --reason "a b" "$T/w2"; git worktree add -q "$T/w3" -b t3/gone main; rm -rf "$T/w3"; merge
 check "cleanup: detached, locked and missing worktrees elsewhere don't stop it" "$O" is 0 ".removed == [\"$T/w1\"] and .kept == []"
 merge_repo; echo '{"isCrossRepository":true}' > "$FAKE/over"; merge
-check "cleanup: a fork's PR cleans nothing" "$O" is 0 '.removed == [] and (.kept | length == 1)'
+check "cleanup: an outside PR cleans nothing" "$O" is 2 '.outcome == "refused" and .removed == [] and .kept == []'
 
 fi
 
@@ -672,6 +672,14 @@ check "refs: a rejected push leaves every remote ref alone" "$RC $O $(remote_ref
 fi
 
 if part outcomes; then
+for cross in true null '"false"'; do
+  merge_repo
+  printf '{"isCrossRepository":%s}\n' "$cross" > "$FAKE/over"
+  hook on-git 'case "$1 $2" in "worktree add") touch "$FAKE/checked-out" ;; "fetch "*) touch "$FAKE/fetched" ;; esac'
+  racy merge
+  check "merge: refuses outside PR (isCrossRepository=$cross)" "$RC $O" is 2 '.outcome == "refused" and .merged == false and (.error | contains("outside PR"))'
+  check "merge: no fetch, worktree, or VERIFY_CMD (isCrossRepository=$cross)" "$RC $O" eval '[ ! -e "$FAKE/fetched" ] && [ ! -e "$FAKE/checked-out" ] && [ ! -e "$FAKE/verified" ]'
+done
 merge_repo; echo more > "$T/w1/a"; git -C "$T/w1" commit -qam more; git -C "$T/w1" push -q; merge
 outcome "outcome: head-moved" 2 head-moved ".head == \"$(git -C "$T/w1" rev-parse HEAD)\""
 merge_repo; main_moves a clash; merge; outcome "outcome: conflict" 2 conflict '.conflicts == ["a"]'
