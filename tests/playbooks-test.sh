@@ -147,8 +147,8 @@ if part policy; then   # 7: nothing stands in the way
   item; sized; want "size: before any review, one is needed" 0 '.outcome == "sized" and .reviewsNeeded == 1 and .size.total == 10 and .size.related == []'
   seat a 1 Anthropic; gated; want "allowed: by the policy" 0 '.outcome == "allowed" and .by == "policy" and .reasons == []'
   ready; row_is "allowed: the row is ready to merge" "ready, lead: merge"
-  merged; want "allowed: the merge goes through and verifies" 0 '.outcome == "merged" and .evidence.gate.by == "policy" and (.evidence.verified | last.commands) == ["true"]'
-  do_it "$(fill "$(quoted orch-dispatch 'orch-ledger set <K> --status closed')" '<K>' "$K" '<slugs>|none|pending' none '<PR url>' "$URL" '<commands>' true '<last evidence.verified entry, item verification>' true '<rollout checks, or none>' none '<paths, or none>' none '<MAIN>' main)"
+  merged; want "allowed: the merge goes through and verifies" 0 '.outcome == "merged" and .evidence.gate.by == "policy" and (.evidence.verified | last.commands) == ["true","true"]'
+  do_it "$(fill "$(quoted orch-dispatch 'orch-ledger set <K> --status closed')" '<K>' "$K" '<slugs>|none|pending' none '<PR url>' "$URL" '<commands>' true '<last evidence.verified entry>' true '<rollout checks, or none>' none '<paths, or none>' none '<MAIN>' main)"
   want "allowed: and the row closes" 0 '.outcome == "updated"'; if sed -n '/^## Done/,/^## S/p' "$R/$L" | grep -q '^| 0007 |'; then ok "allowed: into Done"; else bad "allowed: into Done"; fi
 fi
 if part shadow; then   # 4 and 6: the human decides
@@ -362,7 +362,7 @@ if part lead; then
   updated "lead: the item row is marked" 'orch-ledger set NNNN --waiting "lead: close"' NNNN 0007; row_is "lead: for a close" "dispatched, lead: close"
   updated "lead: a merged row that can't close yet" 'orch-ledger set <K> --pr' '<K>' 0007 '--pr <url>' "$(quoted orch-dispatch '--status merged --waiting "lead: close"')"; row_is "lead: stays with the lead" "merged, lead: close"
   updated "lead: a reused row goes quick" '--log "<why it went quick>"' NNNN 0007 '<why it went quick>" ' "small\" $(quoted orch-dispatch '--autonomy gated') " '<why it went quick>"' "small\" $(quoted orch-dispatch '--autonomy gated')"; row_is "lead: at gated" "dispatched, lead: delegate"
-  play orch-dispatch 'orch-ledger set <K> --status closed' '<K>' 0007 '<slugs>|none|pending' pending '<PR url>' "$URL" '<commands>' true '<last evidence.verified entry, item verification>' true '<rollout checks, or none>' none '<paths, or none>' none '<MAIN>' main
+  play orch-dispatch 'orch-ledger set <K> --status closed' '<K>' 0007 '<slugs>|none|pending' pending '<PR url>' "$URL" '<commands>' true '<last evidence.verified entry>' true '<rollout checks, or none>' none '<paths, or none>' none '<MAIN>' main
   gives "sweep: a pending write-back is owed" 0007 orch-sweep 'GBrain: *['; updated "lead: it is settled later" 'orch-ledger set <K> --gbrain' '<K>' 0007 '<slugs>' projects/x; gives "sweep: and then it isn't" "" orch-sweep 'GBrain: *['
   git -C "$R" worktree add -q -b t3/review "$T/rev" "$HEAD"; git -C "$R" branch orch/old "$HEAD"; git -C "$R" push -q origin orch/old
   use() { fill "$(quoted orch-dispatch 'orch-cleanup --safe <sha>')" '<sha>|$REMOTE/$MAIN' "$1" '[--worktree <path>]' "$2" '[--branch <name>]…' "$3" '[--remote-branch <name>]…' "$4"; }
@@ -490,6 +490,8 @@ if part wording; then
   brief="$(sed -n '/^You are the reviewer for K/,/^REVIEW K/p' "$D")"
   same "wording: the review brief has what a reviewer needs" "$(missing "$(printf '%s\n' 'round <N>, seat <a|b>' 'one of two reviews of this head' 'Coverage: <full|delta>' 'Previously reviewed SHA:' 'Earlier rounds covered:' 'Open findings:' 'any class I dispute' '`Door:`, `Risk:`, `Tests:`, `Scope:`, `Protected:`' 'Raise only a blocker that isn'"'"'t fixed, something the fix broke, or a new blocker. Everything else is `cleanup`' 'Related PRs, counted in the size:' 'Recover:')" "$brief")" ""
   same "wording: checks still to come go through F step 1, and CI that starts is watched" "$(grep -c '`checks-pending` to fix.*then F step 1' <<< "$E") $(section F | grep -c 'act on `checks-pending`') $(section F | grep -c '^   | `checks-pending` .*`ci`, call `watch_pull_request`')" "1 2 1"
+  if grep -qF 'After any new commit, empty `unrelated`' <<< "$E" && grep -qF 'It counts only in an approving review of the current head' "$SK/orch-review/SKILL.md"; then ok "wording: lead and reviewer both know that an exclusion ends with the head"; else bad "wording: lead and reviewer both know that an exclusion ends with the head"; fi
+  same "wording: the whole-item check goes through orch-merge, and nothing verifies the item after it" "$(section F | grep -c 'last PR into `$MAIN` adds the plan.s whole-item verification') $(section F | grep -n '' | sed -n '/^[0-9]*:5\. /,$p' | grep -ciE 'whole-item|item verification')" "1 0"
   old="$(grep -nE 'Suggestions \(non-blocking\)|`accept` or `reject`|whatever its size|under the `AUTO_MERGE` limits|write down the threat model|stay under `AUTO_MERGE`' "$SK"/orch-{dispatch,sweep,swarm,spec,grill}/SKILL.md)"; same "wording: nothing is left of v13's rules" "$old" ""
   heads="$(grep -hE '^#{2,3} ' "$KIT/template/docs/LEAD.md" | sed 's/^#* //')"
   cited="$(grep -ohE 'LEAD\.md` §[A-Z][A-Za-z ]+' "$SK"/orch-{dispatch,sweep,swarm,spec,grill}/SKILL.md | sed 's/.*§//' | sort -u)"; o=""

@@ -4,7 +4,8 @@
 # verifies it there, checks CI, merges exactly that SHA, verifies the merged main branch in a clean scratch worktree,
 # then removes the task's worktrees and branches. It never changes PR readiness or labels.
 #
-# --base main (default): policy "main". CI must satisfy REQUIRED_CHECKS, and VERIFY_CMD and every --verify must pass.
+# --base main (default): policy "main". CI must satisfy REQUIRED_CHECKS, and VERIFY_CMD and every --verify must pass on
+#   the candidate, and again on the merged main branch before the gate gets its one verify result.
 # --base orch/NNNN-int:  policy "integration", for the shards of a swarm. At least one --verify is required and all must
 #   pass. CI isn't required and VERIFY_CMD doesn't run: the integration task and the final PR cover those (§G1).
 # Settings come from .ph-orch.json at the fetched base tip, never from the PR or the checkout:
@@ -344,7 +345,7 @@ if [ "$POLICY" = main ]; then
   git merge -q --ff-only "$TIP" >"$PH_TMP/log" 2>&1 || failed main-verify-failed 1 fast-forward "git merge --ff-only $TIP"
   load_policy "$TIP" || { echo "$WHY" > "$PH_TMP/log"; failed main-verify-failed 1 policy "read .ph-orch.json at $TIP"; }
   scratch "$TIP"
-  verify main-verify-failed 1 "$TIP" "$VERIFY"
+  verify main-verify-failed 1 "$TIP" "$VERIFY" ${VERIFIES[@]+"${VERIFIES[@]}"}
   drop_tree
   PH_STEP="recording the result; the PR is merged"
   gate_result passed || fail "$WHY. The main branch passes; run this again"

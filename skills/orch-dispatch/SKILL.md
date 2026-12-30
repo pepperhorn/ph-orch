@@ -150,10 +150,10 @@ REVIEW K verdict=<approve|changes-requested|BLOCKED> sha=<full sha> url=<review 
 ```bash
 orch-ledger set <K> --waiting "lead: run the gate" --log "review: round=<N> seat=<a|b> coverage=<full|delta>, thread <childThreadId>, <vendor>, sha=<full sha>, <review url>"
 ```
-If the review parses, add the same facts to `reviews`, and `{"pr": <n>, "url": "<review url>"}` to `unrelated` for each `Unrelated:` line. When every seat approves the head, go to step 4. After any verdict, remove that reviewer's logged worktree and starting branch ("Safe removal"; `--safe` is the reviewed SHA), **never the implementer's** (`LEAD.md` §Autonomy).
+If the review parses, add the same facts to `reviews`, and `{"pr": <n>, "url": "<review url>"}` to `unrelated` for each `Unrelated:` line. After any new commit, empty `unrelated` until an approval of the new head repeats the line. When every seat approves the head, go to step 4. After any verdict, remove that reviewer's logged worktree and starting branch ("Safe removal"; `--safe` is the reviewed SHA), **never the implementer's** (`LEAD.md` §Autonomy).
 - **`changes-requested`**: resume the implementer (D) with the PR URL, reviewed SHA, open findings by ID, and "Use the `orch-fix` skill". `LEAD.md` "Findings" says which to fix, and what a stop sign means.
 - **You dispute a class**: the next reviewer settles it, on the evidence in your brief. If you dispute every open blocker, start that round now, on the same head.
-- **A review that can't be parsed**, a bot's included, blocks the PR. Leave it on GitHub and in the log, but out of `reviews`, and put its URL under `Recover:` in the next brief, to anyone but its author or the implementer. Paired reviews skip recovery: give it to seat `a` in a further round of its own, without the paired line.
+- **A review that can't be parsed**, a bot's or a v13 `changes-requested` in prose included, blocks the PR. Leave it on GitHub and in the log, but out of `reviews`, and put its URL under `Recover:` in the next brief, to anyone but its author or the implementer. Paired reviews skip recovery: give it to seat `a` in a further round of its own, without the paired line.
 - **`BLOCKED`, a failed run or no verdict** isn't a round. Fix the cause and start again with a new `clientRequestId`. Twice for one cause: `human: <cause>`.
 - **3 rounds without approval**: stop at `human: review escalation`. For a technical deadlock, first get one read-only opinion on the extra review route (a vendor not yet involved, if any). Then give the human both positions as A and B with evidence, without model names or which is yours.
 
@@ -181,7 +181,7 @@ Merge in the plan's order, one `orch-merge` at a time. Into `$MAIN` you need the
    ```bash
    orch-merge <n> --sha <full reviewed sha> --verify "<command>"   # one --verify per candidate command in the handoff's Verify with
    ```
-   - `VERIFY_CMD` runs anyway. Leave out broken-case setup and manual checks. Only the item's last PR into `$MAIN` adds the plan's whole-item verification.
+   - `VERIFY_CMD` runs anyway. Leave out broken-case setup and manual checks. The item's last PR into `$MAIN` adds the plan's whole-item verification. All of it runs on the candidate and again on the merged `$MAIN`, so pass the same in a rerun.
    - **Never end the turn with a merge in flight.** If verify is slow, run it in the background with output to a file and wait in short calls (`timeout 500 tail --pid=<pid> -f /dev/null`). Push nothing to its base meanwhile, ledger updates included, or it verifies again.
 4. **Act on the outcome.** Only `merged` closes the task. *Send back* means: resume the implementer (D, status `changes-requested`) with the evidence and "Use the `orch-fix` skill". Its new head goes through E first.
 
@@ -200,13 +200,11 @@ Merge in the plan's order, one `orch-merge` at a time. Into `$MAIN` you need the
    | `refused`, or `error` with `merged: false` | Not merged. Fix what `error` names and run step 3 again. |
    | `error` otherwise | `merged: true`: run step 3 again to finish. `"unknown"`: step 1 first. Landed on another base or at another head: `human: <what landed>`. |
 
-5. **Verify the item on main, then close.** Only for a PR into `$MAIN`. For the item's last one, run the plan's whole-item verification in your updated main checkout if it differs from `VERIFY_CMD`. If it fails, act as for `main-verify-failed`.
-
-   Then `unwatch_pull_request` if you watched it, report each `kept` path with its reason, and fix a `WORKTREE_SETUP` named in `evidence.setupSkipped`. File the PR's `cleanup` findings (`orch-sweep` "Cleanup table"), set the handoffs to `closed`, commit and push, write back to GBrain (G), and close.
+5. **Close.** Only for a PR into `$MAIN`. `unwatch_pull_request` if you watched it, report each `kept` path with its reason, and fix a `WORKTREE_SETUP` named in `evidence.setupSkipped`. File the PR's `cleanup` findings (`orch-sweep` "Cleanup table"), set the handoffs to `closed`, commit and push, write back to GBrain (G), and close.
 
    **Close in this order**, so `orch-sweep` can pick up an interruption. If the PR's head is `orch/NNNN-int`, first apply the final-PR test in `orch-swarm` "Final PR": a swarm's final PR closes with step 4 there instead. For the last open task of several, first run `orch-ledger set NNNN --waiting "lead: close"` on the item row. Then close the task:
    ```bash
-   orch-ledger set <K> --status closed --gbrain "<slugs>|none|pending" --log "<PR url> merged; candidate: <commands>; <MAIN>: <last evidence.verified entry, item verification>; still pending: <rollout checks, or none>; kept: <paths, or none>"
+   orch-ledger set <K> --status closed --gbrain "<slugs>|none|pending" --log "<PR url> merged; candidate: <commands>; <MAIN>: <last evidence.verified entry>; still pending: <rollout checks, or none>; kept: <paths, or none>"
    ```
    After the last task, close `NNNN` the same way, with the item's slugs. If you can't this turn, set `--status merged --waiting "lead: close"`.
 6. Dispatch every task that's now unblocked, in this turn (B).
