@@ -5,7 +5,7 @@
 set -u
 KIT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-PARTS="recover merge record stops stops-reverts approval kinds related related-group protected protected-globs size limits limits-stages findings findings-prose reviews reviews-two history settings
+PARTS="races evidence recover merge record stops stops-reverts approval kinds related related-group protected protected-globs size limits limits-stages findings findings-prose reviews reviews-two history settings
   table-off-low table-off-medium table-off-high table-small-low table-small-medium table-small-high table-policy-low table-policy-medium table-policy-high"; PART="${1:-}"
 if [ -z "$PART" ]; then
   n=0; for p in $PARTS; do [ $((n += 1)) -le "${GATE_TEST_JOBS:-$(nproc)}" ] || wait -n; bash "$0" "$p" > "$T/$p.log" 2>&1 & done; wait
@@ -24,19 +24,10 @@ export HOME="$T/home" GIT_CONFIG_NOSYSTEM=1 TMPDIR="$T/tmp" FAKE="$T/fake" T3COD
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 mkdir -p "$HOME/.t3/projects/mybuddy/bin" "$TMPDIR" "$T/bin" "$T/kit"; export PATH="$T/bin:$PATH"
 cp -r "$KIT/scripts" "$KIT/hooks" "$T/kit/"
-# Until T2's comparison is there: a stand-in that ranks the keys these tests change.
-[ -e "$KIT/hooks/gate-settings.sh" ] || cat > "$T/kit/hooks/gate-settings.sh" <<'EOS'
-ph_settings_change() {
-  local b=/dev/null a=/dev/null; [ ! -e "$1" ] || b="$1"; [ ! -e "$2" ] || a="$2"
-  jq -nr --rawfile b "$b" --rawfile a "$a" 'def r: (if . == "" then {} else fromjson end) | [
-    ({off:0,small:1,policy:2}[.AUTO_MERGE // "off"]), ({shadow:0,first:1,full:2}[.AUTO_MERGE_STAGE // "shadow"]), (.AUTO_MERGE_MAX_LINES // 50 | tonumber),
-    ({unknown:0,yes:1,no:2}[.MERGE_DEPLOYS // "unknown"]), (.AUTO_MERGE_RESUMED // [] | length)];
-    [($b | r), ($a | r)] | transpose | if any(.[]; .[1] > .[0]) then "looser" elif any(.[]; .[1] < .[0]) then "stricter" else "same" end'
-}
-EOS
 
 # --- the fake gh. $FAKE/prs/<n>.json is one PR; its head is refs/pull/<n>/head on the origin. $FAKE/break names a call
-# that fails, $FAKE/cut one whose last page is missing, $FAKE/on-<call> runs just before that call answers.
+# that fails, $FAKE/cut one whose last page is short, $FAKE/edit-<call> is a jq filter over its pages, and $FAKE/on-<call>
+# runs just before it answers.
 cat > "$T/bin/gh" <<'EOG'
 #!/usr/bin/env bash
 O="$FAKE/../origin.git"; echo "$*" >> "$FAKE/calls"
@@ -54,9 +45,9 @@ if [ "$(cat "$FAKE/break" 2>/dev/null)" = "$call" ]; then echo "HTTP 502" >&2; e
 full() { jq -c --arg h "$(git -C "$O" rev-parse "refs/pull/$1/head" 2>/dev/null)" '. + {head:$h}' "$FAKE/prs/$1.json"; }
 pages() { # <path> <per page>: stdin is the array of nodes
   jq -c --arg p "$1" --argjson by "$2" --arg cut "$([ "$(cat "$FAKE/cut" 2>/dev/null)" != "$call" ] || echo 1)" '
-    . as $all | [range(0; [length, 1] | max; $by) as $i | {totalCount:($all | length), pageInfo:{hasNextPage:($i + $by < ($all | length)), endCursor:"\($i)"}, nodes:$all[$i:$i + $by]}
+    (to_entries | map({id:"node-\(.key)"} + .value)) as $all | $all | [range(0; [length, 1] | max; $by) as $i | {totalCount:($all | length), pageInfo:{hasNextPage:($i + $by < ($all | length)), endCursor:"\($i)"}, nodes:$all[$i:$i + $by]}
       | if $cut == "1" and $i + $by >= ($all | length) then .nodes |= .[:-1] else . end
-      | . as $c | {data:{repository:({} | setpath($p | split("."); $c))}}]'
+      | . as $c | {data:{repository:({} | setpath($p | split("."); $c))}}]' | if [ -e "$FAKE/edit-$call" ]; then jq -c -f "$FAKE/edit-$call"; else cat; fi
 }
 case "$call" in
   view)
@@ -68,12 +59,14 @@ case "$call" in
     rm -rf "$FAKE/clone"; git clone -q "$O" "$FAKE/clone" && cd "$FAKE/clone" && git fetch -q origin "refs/pull/$n/head" && git merge -q --squash FETCH_HEAD >/dev/null && git commit -qm "squash $n" && git push -q origin HEAD:main || exit 1
     jq --arg m "$(git rev-parse HEAD)" '.state = "MERGED" | .mergeCommit = $m | .mergedAt = (now | todate)' "$p" > "$p.new" && mv "$p.new" "$p" ;;
   prs) for f in $(ls "$FAKE/prs" | sort -n); do full "${f%.json}"; done | jq -cs 'map(select(.state != "CLOSED" and .base == "main") | {number, state, headRefName:.branch, headRefOid:.head, mergedAt, body, mergeCommit:(if .mergeCommit then {oid:.mergeCommit} else null end),
-      comments:{totalCount:(.comments | length), nodes:.comments[:100]}})' | pages pullRequests 50 ;;
+      comments:{totalCount:(.comments | length), nodes:(.comments | to_entries | map({id:"node-\(.key)"} + .value) | .[:100])}})' | pages pullRequests 50 ;;
   reviews|comments) jq -c ".$call" "$FAKE/prs/$n.json" | pages "pullRequest.$call" 100 ;;
   threads) jq -c .threads "$FAKE/prs/$n.json" | pages pullRequest.reviewThreads 100 ;;
   write)
+    exec 9>"$FAKE/lock"; flock 9
     if [ "$method" = POST ]; then n="${path%/comments}"; n="${n##*/}"; p="$FAKE/prs/$n.json"
-      jq --rawfile b "$body" '.comments += [{databaseId:(1000 + (.comments | length)), viewerDidAuthor:true, body:($b | rtrimstr("\n"))}]' "$p" > "$p.new"
+      id=$(($(cat "$FAKE/id" 2>/dev/null || echo 5000) + 1)); echo "$id" > "$FAKE/id"
+      jq --argjson id "$id" --rawfile b "$body" '.comments += [{databaseId:$id, viewerDidAuthor:true, body:($b | rtrimstr("\n"))}]' "$p" > "$p.new"
     else id="${path##*/}"; p="$(grep -l "\"databaseId\": $id\b" "$FAKE"/prs/*.json | head -n 1)"
       jq --argjson id "$id" --rawfile b "$body" '(.comments[] | select(.databaseId == $id)).body = ($b | rtrimstr("\n"))' "$p" > "$p.new"; fi
     mv "$p.new" "$p"; if [ -e "$FAKE/lose-answer" ]; then rm "$FAKE/lose-answer"; exit 1; fi; echo '{}' ;;
@@ -134,7 +127,7 @@ $(rating)"
 }
 listed() { # <seat> <round> <vendor> <coverage>: the review posted last
   jq --arg s "$1" --argjson r "$2" --arg v "$3" --arg c "$4" --arg sha "$SHA" --arg u "$RURL" '.reviews += [{round:$r, seat:$s, thread:"thread:rev-\($s)\($r)", vendor:$v, sha:$sha, url:$u, coverage:$c}]' "$IN" > "$IN.new" && mv "$IN.new" "$IN"
-  log "review: thread:rev-$1$2, model-x, $3; $SHA, $RURL"
+  log "review: round=$2 seat=$1 coverage=$4 thread=thread:rev-$1$2, model-x, $3; $SHA, $RURL"
 }
 input() { jq "$@" "$IN" > "$IN.new" && mv "$IN.new" "$IN"; }
 
@@ -181,10 +174,12 @@ want() { if is "$2" "$3"; then ok "$1"; else bad "$1" "rc=$RC $(jq -c '{outcome,
 yes() { check; want "$1" 0 '.outcome == "allowed" and .by == "policy" and .reasons == []'; }
 no() { check; want "$1" 2 ".outcome == \"$2\" and any(.reasons[]; .code == \"$3\")"; }                    # <name> <decision> <code>
 only() { check; want "$1" 2 ".outcome == \"$2\" and (.reasons | map(.code) | unique) == [\"$3\"]"; }        # the same, and for no other reason
+events() { jq -c '[.comments[] | select(.body | startswith("<!-- ph-orch:gate-event v1 -->")) | .body | split("```json\n") | last | split("\n```") | first | fromjson]' "$FAKE/prs/${1:-1}.json"; }
+happened() { if events "${3:-1}" 2>/dev/null | jq -e "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1" "$(events "${3:-1}" 2>&1)"; fi; }   # <name> <jq test on the list of events> [PR]
 record() { jq '[.comments[] | select(.body | startswith("<!-- ph-orch:gate v1 -->"))] | last | .body | split("```json\n") | last | split("\n```") | first | fromjson' "$FAKE/prs/${1:-1}.json"; }
 recorded() { if record "${3:-1}" 2>/dev/null | jq -e "$2" >/dev/null 2>&1; then ok "$1"; else bad "$1" "$(record "${3:-1}" 2>&1 | jq -c 'del(.input)' 2>/dev/null)"; fi; }
-put_record() { # <n> <jq to build it from {}>: an earlier record on another PR
-  edit_pr "$1" --argjson n "$1" "(({v:1, pr:\$n, sha:\"x\", decision:\"allowed\", input:{kind:\"planned\"}, authorised:null, result:null} | $2) | tojson) as \$r | .comments += [{databaseId:(2000 + \$n), viewerDidAuthor:true, body:(\"<!-- ph-orch:gate v1 -->\n\`\`\`json\n\" + \$r + \"\n\`\`\`\")}]"
+put_event() { # <n> <jq object>: an event on another PR, for its head unless the object says otherwise
+  edit_pr "$1" --argjson n "$1" --arg h "$(git -C "$T/origin.git" rev-parse "refs/pull/$1/head")" "(({v:1, repo:\"o/r\", pr:\$n, sha:\$h, at:\"2026-12-01T00:00:00Z\", mergeCommit:\$h, commit:\$h} + $2) | tojson) as \$r | .comments += [{databaseId:(2000 + (.comments | length)), viewerDidAuthor:true, body:(\"<!-- ph-orch:gate-event v1 -->\n\`\`\`json\n\" + \$r + \"\n\`\`\`\")}]"
 }
 template
 
@@ -230,10 +225,10 @@ RISK="1 x 2 = 2 — a wrong total"
 
 if part reviews; then
   approved; yes "reviews: one approval at the head may merge"
-  recorded "reviews: and the record says so" ".v == 1 and .repo == \"o/r\" and .sha == \"$SHA\" and .decision == \"allowed\" and .by == \"policy\" and .authorised == null and .result == null and .door == \"two-way\" and .risk.rating == \"low\" and .tests == \"targeted\" and .input.key == \"0007\""
+  recorded "reviews: and the record says so" ".v == 1 and .repo == \"o/r\" and .sha == \"$SHA\" and .decision == \"allowed\" and .by == \"policy\" and (has(\"authorised\") or has(\"result\") | not) and .door == \"two-way\" and .risk.rating == \"low\" and .tests == \"targeted\" and .input.key == \"0007\""
   fresh; no "reviews: none" not-ready review-missing
   approved; change 'echo more >> src/new.js'; only "reviews: a new commit makes it stale" not-ready review-stale
-  approved; change 'echo more >> src/new.js'; input --arg s "$SHA" '.reviews[0].sha = $s'; log "thread:rev-a1 Anthropic $SHA $RURL"
+  approved; change 'echo more >> src/new.js'; input --arg s "$SHA" '.reviews[0].sha = $s'; log "round=1 seat=a coverage=full thread:rev-a1 Anthropic $SHA $RURL"
   only "reviews: an old review can't be passed off as one of the head" not-ready review-stale
   review a 2 Anthropic; yes "reviews: a delta by a vendor that read it all"
   approved; change 'echo more >> src/new.js'; review a 2 Google; no "reviews: a delta by another vendor" not-ready review-coverage
@@ -253,12 +248,18 @@ if part reviews; then
 fi
 if part reviews-two; then
   big() { fresh; lines 600; input '.justification = "one unit"'; }
+  # the log and the input have to agree on what each review was
+  for f in "round=1 seat=b coverage=full|round=2 seat=a coverage=delta" "round=1 seat=b|round=2 seat=b" "seat=b|seat=a" "seat=b coverage=full|seat=b coverage=delta" "round=1 seat=b coverage=full|"; do
+    big; review a 1 Anthropic; review b 1 Google; onmain "sed -i '/thread:rev-b1/s/${f%|*}/${f#*|}/' $L"; only "reviews: seat b in the input, but the log has '${f#*|}'" not-ready review-unlogged
+  done
+  big; review a 1 Anthropic; review b 1 Google; log "round=2 seat=a coverage=delta thread:rev-b1 Google $SHA $RURL"; only "reviews: or has both" not-ready review-unlogged
+  log "ready, see $RURL"; onmain "sed -i '/round=2 seat=a/d' $L"; yes "reviews: another mention of a review doesn't matter"
   big; review a 1 Anthropic; only "reviews: 600 lines need two" not-ready reviews-needed
   input --arg s "$SHA" '.humanApproval = {source:"thread", quote:"merge it", pr:1, sha:$s}'; only "reviews: and the human can't lift that" not-ready reviews-needed
   review b 1 Google; input 'del(.humanApproval)'; yes "reviews: two vendors may"
   big; review a 1 Anthropic; review b 1 Anthropic; only "reviews: two sessions of one vendor go to the human" human reviewer-vendor
   input --arg s "$SHA" '.humanApproval = {source:"thread", quote:"merge it", pr:1, sha:$s}'; check; want "reviews: who can allow that" 0 '.by == "human"'
-  big; review a 1 Anthropic; review b 1 Google; input '.reviews[1].thread = "thread:rev-a1"'; log "thread:rev-a1 Google $SHA $RURL"; only "reviews: two seats need two sessions" not-ready reviewer-not-independent
+  big; review a 1 Anthropic; review b 1 Google; input '.reviews[1].thread = "thread:rev-a1"'; onmain "sed -i '/thread:rev-b1/d' $L"; log "round=1 seat=b coverage=full thread:rev-a1 Google $SHA $RURL"; only "reviews: two seats need two sessions" not-ready reviewer-not-independent
   big; review a 1 Anthropic; review b 1 Google; input 'del(.justification)'; only "reviews: above 500 lines without a justification" human justification-missing
   big; review a 1 Anthropic; review b 1 Google "- [R1b-1] blocker — app — src/new.js:1 — broken" changes-requested; only_b() { check; want "$1" 2 '.outcome == "not-ready" and any(.reasons[]; .code == "review-not-approved")'; }
   only_b "reviews: both have to approve"
@@ -273,7 +274,7 @@ if part reviews-two; then
   # reading it
   approved; echo reviews > "$FAKE/break"; only "reviews: unreadable" not-ready evidence-unreadable
   approved; echo reviews > "$FAKE/cut"; only "reviews: an incomplete list" not-ready evidence-unreadable
-  approved; for i in $(seq 120); do edit_pr 1 --arg i "$i" '.reviews += [{url:"u\($i)", state:"COMMENTED", body:"", submittedAt:"2026-01-01T00:00:00Z", commit:{oid:"x"}}]'; done
+  approved; for i in $(seq 120); do edit_pr 1 --arg i "$i" '.reviews += [{url:"u\($i)", state:"COMMENTED", body:"", submittedAt:"2026-01-01T00:00:00Z", commit:null}]'; done
   yes "reviews: more than one page, and empty comments don't matter"
   post "Verdict: changes-requested
 
@@ -302,6 +303,44 @@ if part findings; then
 
 $(rating)"; review a 2 Anthropic; no "findings: a closing in a review that isn't listed doesn't count" not-ready blocker-open
 fi
+if part evidence; then
+  # what counts, by who said it and what became of it
+  state() { edit_pr 1 --arg s "$2" --argjson i "$1" '.reviews[$i].state = $s'; }
+  for st in DISMISSED CHANGES_REQUESTED; do approved; check; state 0 $st; gate final 1 --sha "$SHA"; want "evidence: an approval that is $st doesn't count" 2 '.outcome == "not-ready" and [.reasons[].code] == ["review-not-approved"]'; done
+  approved; state 0 APPROVED; yes "evidence: one that GitHub shows as approved does"
+  B="- [R1a-1] blocker — app — src/new.js:1 — it breaks"; by_impl() { onmain "sed -i 's/thread:rev-$1/thread:impl/' $L"; input --arg t "thread:rev-$1" '(.reviews[] | select(.thread == $t)).thread = "thread:impl"'; }
+  fresh; review a 1 Anthropic "$B" changes-requested; state 0 DISMISSED; review a 2 Anthropic; only "evidence: a dismissed review's blocker stays open" not-ready blocker-open
+  fresh; review a 1 Anthropic "$B" changes-requested; review a 2 Anthropic "- [R1a-1] fixed — yes"; by_impl a2; review a 3 Anthropic; only "evidence: the implementer can't close a blocker" not-ready blocker-open
+  review a 4 Anthropic "- [R1a-1] fixed — checked"; yes "evidence: a reviewer can"
+  fresh; review a 1 Anthropic "$B" changes-requested; review a 2 Anthropic "- [R1a-1] fixed — yes"; state 1 DISMISSED; review a 3 Anthropic; only "evidence: nor can a dismissed review" not-ready blocker-open
+  # recovering
+  original() { fresh; post "$1"; O1="$RURL"; }
+  original "Verdict: changes-requested
+
+- [R1b-1] blocker — app — src/new.js:1 — it breaks
+- [R1b-2] cleanup: a name"
+  review a 1 Anthropic "Recovers: $O1"; no "evidence: a bare recovery doesn't lose a blocker" not-ready recovery-invalid
+  review a 2 Anthropic "Recovers: $O1"$'\n'"- [R2a-1] note — app — x:1 — y"$'\n'"- [R2a-2] cleanup — app — x:1 — y"; no "evidence: nor one that lists it as something else" not-ready recovery-invalid
+  review a 3 Anthropic "Recovers: $O1"$'\n'"- [R3a-1] blocker — app — x:1 — y"$'\n'"- [R3a-1] fixed — checked"; no "evidence: nor one that lists too few" not-ready recovery-invalid
+  review a 4 Anthropic "- [R4a-1] cleanup — app — x:1 — mine"$'\n'"Recovers: $O1"$'\n'"- [R4a-2] blocker — app — x:1 — y"$'\n'"- [R4a-2] fixed — checked"; no "evidence: nor by counting its own findings" not-ready recovery-invalid
+  review a 5 Anthropic "Recovers: $O1"$'\n'"- [R5a-1] blocker — app — x:1 — y"$'\n'"- [R5a-1] fixed — checked"$'\n'"- [R5a-2] note — app — x:1 — y"; by_impl a5; review a 6 Anthropic; no "evidence: nor by the implementer" not-ready recovery-invalid
+  review a 7 Anthropic "Recovers: $O1"$'\n'"- [R7a-1] blocker — app — x:1 — y"$'\n'"- [R7a-1] fixed — checked"$'\n'"- [R7a-2] note — app — x:1 — y"$'\n'"- [R5a-1] withdrawn — it was the same one"; yes "evidence: one that lists them all does"
+  original $'Two things.\n1. **Blocker**: it breaks\n2. Cleanup: a name'; review a 1 Anthropic "Recovers: $O1"$'\n'"- [R1a-1] note — app — x:1 — y"$'\n'"- [R1a-2] note — app — x:1 — y"; no "evidence: a blocker without an id is recognised too" not-ready recovery-invalid
+  # lists from GitHub
+  P=.data.repository.pullRequest
+  approved; for i in $(seq 99); do edit_pr 1 --arg i "$i" '.reviews += [{url:"u\($i)", state:"COMMENTED", body:"", submittedAt:"2026-01-01T00:00:00Z", commit:null}]'; done; post "Verdict: changes-requested
+
+- [R1b-1] blocker — app — x:1 — y"
+  echo ".[1]$P.reviews.nodes[0] = .[0]$P.reviews.nodes[0]" > "$FAKE/edit-reviews"; only "evidence: 101 reviews of which one is there twice" not-ready evidence-unreadable
+  echo ".[1]$P.reviews.totalCount = 100" > "$FAKE/edit-reviews"; only "evidence: pages that count differently" not-ready evidence-unreadable
+  approved; edit_pr 1 '.threads = [{isResolved:true}] | .comments = [{databaseId:1, viewerDidAuthor:false, body:"hi"}]'
+  gone() { echo "$2" > "$FAKE/edit-$1"; only "evidence: $1 with ${2##*.data.repository.}" not-ready evidence-unreadable; rm "$FAKE/edit-$1"; }
+  for f in id url state body submittedAt commit; do gone reviews "del(.[0]$P.reviews.nodes[0].$f)"; done; gone reviews ".[0]$P.reviews.nodes[0].state = \"OTHER\""; gone reviews ".[0]$P.reviews.nodes[0].body = null"
+  gone threads "del(.[0]$P.reviewThreads.nodes[0].isResolved)"; gone threads "del(.[0]$P.reviewThreads.totalCount)"; gone threads "del(.[0]$P.reviewThreads.pageInfo)"
+  for f in databaseId body viewerDidAuthor; do gone comments "del(.[0]$P.comments.nodes[0].$f)"; gone prs "del(.[0].data.repository.pullRequests.nodes[0].comments.nodes[0].$f)"; done
+  for f in number state headRefName headRefOid mergedAt body mergeCommit comments; do gone prs "del(.[0].data.repository.pullRequests.nodes[0].$f)"; done
+  yes "evidence: and with all of it, it may merge"
+fi
 if part findings-prose; then
   approved; post "This looks wrong to me in several places."; only "findings: a prose review can't be read" not-ready review-unparsed
   P="$RURL"; review a 2 Anthropic "Recovers: $P
@@ -313,7 +352,7 @@ if part findings-prose; then
   approved; post "Verdict: changes-requested
 
 - [R1b-1] blocker — app — x:1 — y"; P="$RURL"; review a 2 Anthropic "Recovers: $P"; no "findings: a review that can be read can't be recovered away" not-ready recovery-invalid
-  approved; edit_pr 1 '.reviews += [{url:"u", state:"CHANGES_REQUESTED", body:"", submittedAt:"2026-12-01T00:00:00Z", commit:{oid:"x"}}]'; only "findings: an empty request for changes" not-ready review-unparsed
+  approved; edit_pr 1 '.reviews += [{url:"u", state:"CHANGES_REQUESTED", body:"", submittedAt:"2026-12-01T00:00:00Z", commit:null}]'; only "findings: an empty request for changes" not-ready review-unparsed
   approved; edit_pr 1 '.threads = [range(130) | {isResolved:(. != 120)}]'; only "findings: an unresolved thread on the second page" not-ready threads-unresolved
   approved; edit_pr 1 '.threads = [{isResolved:true}]'; echo threads > "$FAKE/cut"; only "findings: an incomplete list of threads" not-ready evidence-unreadable
   # the example that reviewers copy
@@ -360,6 +399,9 @@ if part limits-stages; then
   approved; : > "$FAKE/checks"; only "limits: checks that haven't started" not-ready checks-pending
   approved; settings '.REQUIRED_CHECKS = ["test","lint"]'; only "limits: a required check nobody reported" not-ready checks-pending
   approved; echo '[{"name":"lint","bucket":"pass","link":"l","workflow":"CI"}]' > "$FAKE/checks"; only "limits: only a lint check" human tests-lint-only
+  for n in "frontend / lint" "ci / ESLint (18)" "web-lint" "Type check" "a / b / prettier"; do jq -n --arg n "$n" '[{name:$n, bucket:"pass", link:"l", workflow:"CI"}]' > "$FAKE/checks"; only "limits: only $n" human tests-lint-only; done
+  settings '.VERIFY_CONFIRMED = "true"'; only "limits: whatever VERIFY_CMD is confirmed" human tests-lint-only
+  for n in "lint / unit" "lint and test" "latest / build"; do jq -n --arg n "$n" '[{name:$n, bucket:"pass", link:"l", workflow:"CI"}]' > "$FAKE/checks"; yes "limits: $n is more than lint"; done
   approved; onmain 'git rm -rq .github'; : > "$FAKE/checks"; no "limits: a repo without CI" human no-ci
   approved; settings '.REQUIRED_CHECKS = []'; : > "$FAKE/checks"; only "limits: no CI required, but the verify command isn't confirmed" human verify-unconfirmed
   settings '.VERIFY_CONFIRMED = "true"'; yes "limits: until it is"
@@ -412,8 +454,14 @@ if part related; then
   quick 'seq_lines 700 899 >> src/shared.js'; change 'git fetch -q; git merge -q origin/main; sed -i "s/^line 1\$/x/" src/shared.js; seq_lines 1000 1099 > src/new.js'; review a 1 Anthropic
   check; want "related: two quick PRs on one file are sized together" 0 '.size.counted == 102 and .size.total == 302 and .size.band == "251-500" and .size.related == [{pr:8, lines:200, why:"quick"}]'
   settings '.AUTO_MERGE = "small" | .AUTO_MERGE_MAX_LINES = 250'; only "related: and hit the limit together" human size-limit
-  U="$RURL"; input --arg u "$U" '.unrelated = [{pr:8, reason:"other feature", url:$u}]'; no "related: unrelated only if the review says so" not-ready unrelated-invalid
-  review a 2 Anthropic "Unrelated: #8 — another feature"; input --arg u "$RURL" '.unrelated[0].url = $u'; check; want "related: a reviewer can exclude one" 0 '.size.total == 102 and .size.related == []'
+  U="$RURL"; input --arg u "$U" '.unrelated = [{pr:8, url:$u}]'; no "related: unrelated only if the review says so" not-ready unrelated-invalid
+  review a 2 Anthropic "Unrelated: #8 — another feature"; input --arg u "$RURL" '.unrelated[0].url = $u'; check; want "related: a reviewer can exclude one" 0 '.size.total == 102 and .size.related == [] and (.size.unrelated | length == 1 and .[0].pr == 8 and .[0].reason == "another feature")'
+  input '.unrelated[0].reason = "same feature"'; check; recorded "related: with the reviewer's reason and not the lead's" '.input.unrelated[0] == {pr:8, url:.size.unrelated[0].url} and .size.unrelated[0].reason == "another feature"'
+  onmain "sed -i 's/thread:rev-a2/thread:impl/' $L"; input '.reviews[1].thread = "thread:impl"'; no "related: the implementer can't exclude one" not-ready unrelated-invalid
+  quick 'seq_lines 700 1300 >> src/shared.js'; change 'git fetch -q; git merge -q origin/main; echo x >> src/shared.js'; review a 1 Anthropic; input '.justification = "x"'; only "related: 611 lines need two reviews" not-ready reviews-needed
+  edit_pr 8 '.mergeCommit = null'; only "related: also if GitHub doesn't say what was merged" not-ready evidence-unreadable
+  quick 'seq_lines 700 899 >> src/shared.js'; onmain "sed -i '/^| 0008 /d' $L"; change 'git fetch -q; git merge -q origin/main; echo x >> src/shared.js'; review a 1 Anthropic; check; want "related: a PR that nothing calls quick" 0 '.size.total == 11'
+  edit_pr 8 '.comments = [{databaseId:1, viewerDidAuthor:true, body:"<!-- ph-orch:gate v1 -->\nbroken"}]'; check; want "related: unless its record can't be read, as it may be" 0 '.size.total == 211'
   quick 'seq_lines 700 899 >> src/shared.js'; review a 1 Anthropic; check; want "related: not without a file in common" 0 '.size.total == 10'
   quick 'seq_lines 900 >> tests/app.test.js; sed -i 1,20d tests/app.test.js'; change 'echo x >> tests/app.test.js'; review a 1 Anthropic; check; want "related: a test file in common doesn't count" 0 '.size.total == 10'
   quick 'seq_lines 700 899 >> src/shared.js'; edit_pr 8 '.mergedAt = (now - 8 * 86400 | todate)'; change 'git fetch -q; git merge -q origin/main; echo x >> src/shared.js'; review a 1 Anthropic; check; want "related: nor one merged 8 days ago" 0 '.size.total == 11'
@@ -424,13 +472,19 @@ if part related-group; then   # tasks that only work together
   A='- **Stands alone:** yes' N2='- **Stands alone:** no, with T2' N1='- **Stands alone:** no, with T1'
   rv() { post "Verdict: approve
 
-$(rating)"; jq --arg sha "$SHA" --arg u "$RURL" --arg s "$1" --arg v "$2" '.reviews += [{round:1, seat:$s, thread:"thread:rev-\($s)1", vendor:$v, sha:$sha, url:$u, coverage:"full"}]' "$IN" > "$IN.new" && mv "$IN.new" "$IN"; log "thread:rev-${1}1 $2 $SHA $RURL" 0007-t1; }
+$(rating)"; jq --arg sha "$SHA" --arg u "$RURL" --arg s "$1" --arg v "$2" '.reviews += [{round:1, seat:$s, thread:"thread:rev-\($s)1", vendor:$v, sha:$sha, url:$u, coverage:"full"}]' "$IN" > "$IN.new" && mv "$IN.new" "$IN"; log "round=1 seat=$1 coverage=full thread:rev-${1}1 $2 $SHA $RURL" 0007-t1; }
   fresh; other 2 orch/0007-t2-y 'seq_lines 300 > src/y.js' open; plan "$A" "$A" "$A"; rv a Anthropic; yes "related: tasks that stand alone are sized alone"
   for way in "$N2|$A" "$A|$N1"; do
     fresh; other 2 orch/0007-t2-y 'seq_lines 300 > src/y.js' open; plan "${way%|*}" "${way#*|}" "$A"; rv a Anthropic; only "related: a sibling left out of the group (${way##*:\*\*})" not-ready group-incomplete
     input '.group = [{task:"T2", pr:2}]'; check; want "related: and with it, the total counts" 0 '.size.total == 310 and .size.related == [{pr:2, task:"T2", lines:300, why:"group"}]'
   done
+  input '.group = [{task:"T2", pr:1}]'; only "related: a sibling with this PR's own number" not-ready group-mismatch
+  input '.group = [{task:"T2", pr:2}, {task:"T3", pr:2}]'; only "related: two siblings with one PR" not-ready group-mismatch
+  input '.group = [{task:"T2", pr:2}]'; row 0007-t2 "y | dispatched | child | gated |"; only "related: a sibling's PR that the ledger doesn't name" not-ready group-mismatch
+  row 0007-t2 "y | dispatched | child | gated | #2"; yes "related: until it does"
   input '.group = [{task:"0007-t2", pr:null, lines:5}]'; only "related: a sibling that does have a PR" not-ready group-mismatch
+  fresh; plan "$N2" "$A" "$A"; onmain "sed -i '/^| 0007-t2/d' $L"; rv a Anthropic; input '.group = [{task:"T2", pr:1, lines:600}]'; only "related: this PR's own number for a sibling without a PR" not-ready group-mismatch
+  input '.group[0].pr = null'; no "related: the estimate counts instead" not-ready reviews-needed
   fresh; plan "$N2" "$A" "- **Stands alone:** no, with T2"; onmain "sed -i '/^| 0007-t2/d' $L"; rv a Anthropic; input '.group = [{task:"T2", pr:null, lines:90}]'; check; want "related: the group is followed further" 2 'any(.reasons[]; .code == "group-incomplete" and (.detail | contains("T3")))'
   input '.group += [{task:"T3", pr:null}]'; only "related: a sibling of unknown size" human size-unknown
   input '.group[1].lines = 40'; check; want "related: estimates add up" 0 '.size.total == 140'
@@ -441,6 +495,7 @@ fi
 if part related; then   # a PR that was split
   fresh; other 5 orch/0007-old 'seq_lines 700 > src/old.js' open; edit_pr 5 '.state = "CLOSED"'; review a 1 Anthropic; input '.splitFrom = 5'
   check; want "related: a part has the size of what it was split from" 2 'any(.reasons[]; .code == "reviews-needed") and .size.total == 700'
+  input '.splitFrom = 1'; only "related: a PR can't be split from itself" not-ready ledger-mismatch
   input '.splitFrom = "orch/0007-gone"'; only "related: a split from a branch that is gone" human size-unknown
   input '.splitFrom = "orch/0007-old"'; check; want "related: or from one that is there" 2 '.size.total == 700'
 fi
@@ -500,28 +555,34 @@ if part approval; then
 fi
 
 case "$PART" in stops*)
-  auto() { other "$1" "orch/00$1-z" "echo $1 > src/z$1.js"; put_record "$1" ".authorised = {by:\"policy\", sha:\"x\", at:\"2026-12-01T00:00:00Z\"} | .result = $2"; edit_pr "$1" ".mergedAt = (now - ${3:-1} * 86400 | todate)"; }
-  v() { printf '{mergeCommit:"m", verify:[%s]}' "$(for o in "$@"; do printf '{at:"t", commit:"c", outcome:"%s"},' "$o"; done | sed 's/,$//')"; } ;;
+  auto() { # <n> "<outcome>…" [days ago]: an autonomous merge with these verify events
+    local o; other "$1" "orch/00$1-z" "echo $1 > src/z$1.js"; edit_pr "$1" ".mergedAt = (now - ${3:-1} * 86400 | todate)"; put_event "$1" '{event:"authorised", by:"policy"}'
+    for o in $2; do put_event "$1" "{event:\"verify\", outcome:\"$o\"}"; done
+  } ;;
 esac
 if part stops; then
-  approved; auto 20 "$(v passed)"; yes "stops: the last autonomous merge passed"
-  approved; auto 20 "$(v failed)"; only "stops: it failed" stopped main-verify-failed
-  approved; auto 20 "$(v failed passed)"; only "stops: a later pass doesn't clear it" stopped main-verify-failed
-  approved; auto 20 "$(v interrupted passed)"; only "stops: nor an interrupted one" stopped main-verify-failed
-  approved; auto 20 null; only "stops: it has no result" stopped main-verify-missing
+  approved; auto 20 "passed"; yes "stops: the last autonomous merge passed"
+  approved; auto 20 "failed"; only "stops: it failed" stopped main-verify-failed
+  approved; auto 20 "failed passed"; only "stops: a later pass doesn't clear it" stopped main-verify-failed
+  approved; auto 20 "interrupted passed"; only "stops: nor an interrupted one" stopped main-verify-failed
+  approved; auto 20 ""; only "stops: it has no result" stopped main-verify-missing
   settings '.AUTO_MERGE_RESUMED = [20]'; yes "stops: the human cleared it"
-  auto 21 null 0; only "stops: that one only" stopped main-verify-missing
-  approved; auto 20 "$(v failed)" 3; auto 21 "$(v passed)" 1; yes "stops: the last one decides"
-  approved; auto 20 "$(v failed)"; onmain 'echo later > src/later.js'; only "stops: later commits on main don't matter" stopped main-verify-failed
-  approved; other 20 orch/0020-z 'echo z > src/z.js'; put_record 20 '.authorised = {by:"human", sha:"x", at:"t"}'; yes "stops: a merge by the human isn't autonomous"
-  approved; other 20 orch/0020-z 'echo z > src/z.js'; edit_pr 20 '.comments = [{databaseId:1, viewerDidAuthor:true, body:"<!-- ph-orch:gate v1 -->\nbroken"}]'; only "stops: a record that can't be read has no result" stopped main-verify-missing
-  approved; auto 20 "$(v failed)"; edit_pr 20 '.comments = [range(130) | {databaseId:., viewerDidAuthor:false, body:"chat"}] + .comments'; only "stops: a record behind 130 comments" stopped main-verify-failed
-  approved; auto 20 "$(v failed)"; edit_pr 20 '.comments[0].viewerDidAuthor = false'; yes "stops: someone else's comment is no record"
-  approved; auto 20 "$(v failed)"; input --arg s "$SHA" '.humanApproval = {source:"thread", quote:"revert it", pr:1, sha:$s}'; check; want "stops: the human can approve one merge meanwhile" 0 '.by == "human" and .reasons[0].code == "main-verify-failed"'
+  auto 21 "" 0; only "stops: that one only" stopped main-verify-missing
+  approved; auto 20 "failed" 3; auto 21 "passed" 1; yes "stops: the last one decides"
+  approved; auto 20 "failed"; onmain 'echo later > src/later.js'; only "stops: later commits on main don't matter" stopped main-verify-failed
+  approved; other 20 orch/0020-z 'echo z > src/z.js'; put_event 20 '{event:"authorised", by:"human"}'; yes "stops: a merge by the human isn't autonomous"
+  approved; auto 20 "passed"; put_event 20 '{event:"verify", outcome:"maybe"}'; only "stops: an event that can't be read" stopped main-verify-failed
+  approved; auto 20 "passed"; put_event 20 '{event:"verify", outcome:"passed", pr:21}'; only "stops: or is for another PR" stopped main-verify-failed
+  approved; auto 20 ""; put_event 20 '{event:"verify", outcome:"passed", repo:"o/other"}'; only "stops: or for another repo" stopped main-verify-failed
+  approved; other 20 orch/0020-z 'echo z > src/z.js'; put_event 20 "{event:\"authorised\", by:\"policy\", sha:\"$SHA0\"}"; yes "stops: an authorisation of another head wasn't for this merge"
+  approved; auto 20 "failed"; edit_pr 20 '.comments = [range(130) | {databaseId:., viewerDidAuthor:false, body:"chat"}] + .comments'; only "stops: a record behind 130 comments" stopped main-verify-failed
+  approved; auto 20 "failed"; edit_pr 20 '.comments[].viewerDidAuthor = false'; yes "stops: someone else's comments are no events"
+  approved; auto 20 ""; edit_pr 20 '.comments += [.comments[0] | .databaseId = 9 | .viewerDidAuthor = false | .body |= sub("\"authorised\""; "\"verify\"") | .body |= sub("\"by\""; "\"outcome\":\"passed\",\"by\"")]'; only "stops: nor can they pass a verify" stopped main-verify-missing
+  approved; auto 20 "failed"; input --arg s "$SHA" '.humanApproval = {source:"thread", quote:"revert it", pr:1, sha:$s}'; check; want "stops: the human can approve one merge meanwhile" 0 '.by == "human" and .reasons[0].code == "main-verify-failed"'
 fi
 if part stops-reverts; then
   reverts() { # <days ago>…: PRs 30, 31, … were autonomous, and reverted then
-    local n=30 d; approved; for d in "$@"; do auto "$n" "$(v passed)" 90; other $((n + 10)) "orch/00$((n + 10))-r" "echo r > src/r$n.js"; edit_pr $((n + 10)) ".body = \"Bad.\nReverts: #$n\n\" | .mergedAt = (now - $d * 86400 | todate)"; n=$((n + 1)); done
+    local n=30 d; approved; for d in "$@"; do auto "$n" "passed" 90; other $((n + 10)) "orch/00$((n + 10))-r" "echo r > src/r$n.js"; edit_pr $((n + 10)) ".body = \"Bad.\nReverts: #$n\n\" | .mergedAt = (now - $d * 86400 | todate)"; n=$((n + 1)); done
   }
   reverts 20 10; yes "stops: two reverts"
   reverts 25 10 1; only "stops: three in 30 days" stopped reverts
@@ -538,6 +599,12 @@ if part history; then
   settings '.AUTO_MERGE_MAX_LINES = 220'; only "history: a later quote is for that change only" human settings-unconfirmed
   onmain "jq '.AUTO_MERGE_MAX_LINES = 50' .ph-orch.json > .p && mv .p .ph-orch.json" "back"; yes "history: until it is taken back"
   settings '.AUTO_MERGE_MAX_LINES = 200'; yes "history: and then loosened with a quote"
+  quietly() { onmain "jq '$1' .ph-orch.json > .p && mv .p .ph-orch.json" "$1"; }   # a change without the human's words
+  approved; quietly '.AUTO_MERGE_MAX_LINES = 200'; quietly '.AUTO_MERGE_STAGE = "shadow"'; quietly '.AUTO_MERGE_STAGE = "full" | .AUTO_MERGE_MAX_LINES = 50'
+  only "history: undoing one loosening with another one" human settings-unconfirmed
+  quietly '.AUTO_MERGE_STAGE = "shadow"'; settings '.AUTO_MERGE_STAGE = "full"'; yes "history: until that is undone too, and done with a quote"
+  approved; quietly '.AUTO_MERGE_MAX_LINES = 200'; quietly '.AUTO_MERGE_RESUMED = [5]'; quietly 'del(.AUTO_MERGE_RESUMED)'; only "history: undoing the second of two" human settings-unconfirmed
+  quietly '.AUTO_MERGE_MAX_LINES = 50'; yes "history: and then the first"
   approved; onmain "jq '.AUTO_MERGE_MAX_LINES = 20' .ph-orch.json > .p && mv .p .ph-orch.json" "lower it"; yes "history: tightening needs no quote"
   approved; onmain "jq '.AUTO_MERGE_MAX_LINES = 200' .ph-orch.json > .p && mv .p .ph-orch.json" $'raise\n\nHuman: ""'; only "history: an empty quote" human settings-unconfirmed
   approved; onmain "jq '.AUTO_MERGE_MAX_LINES = 200' .ph-orch.json > .p && mv .p .ph-orch.json" $'raise\n\nHuman: "yes" (I think)'; only "history: a quote with something after it" human settings-unconfirmed
@@ -557,9 +624,8 @@ if part record; then
   check; check; want "record: a second check replaces the first" 0 '.outcome == "allowed"'
   n="$(jq '.comments | length' "$FAKE/prs/1.json")"; if [ "$n" = 1 ]; then ok "record: there is one comment"; else bad "record: there is one comment" "$n"; fi
   final; want "final: authorises from the stored input" 0 ".outcome == \"allowed\" and .authorised.sha == \"$SHA\" and .authorised.by == \"policy\""
-  recorded "final: and writes that down" ".authorised.sha == \"$SHA\" and .result == null"
-  check; recorded "record: another check leaves it, as a merge may be using it" ".authorised.sha == \"$SHA\""
-  change 'echo x >> src/new.js'; review a 2 Anthropic; check; recorded "record: but not for a new head" '.authorised == null'
+  happened "final: and writes that down as an event" "length == 1 and (.[0] | .v == 1 and .repo == \"o/r\" and .pr == 1 and .sha == \"$SHA\" and .event == \"authorised\" and .by == \"policy\")"
+  E="$(events)"; change 'echo x >> src/new.js'; review a 2 Anthropic; check; happened "record: another check doesn't touch it" ". == $E"
   approved; check; change 'echo x >> src/new.js'; final; want "final: a record of another head" 2 '.outcome == "not-ready" and .reasons[0].code == "record-missing"'
   gate final 1 --sha "$SHA0"; want "final: a head that moved" 2 '.outcome == "not-ready" and .reasons[0].code == "review-stale"'
   approved; echo '[{"name":"test","bucket":"pending","link":"l","workflow":"CI"}]' > "$FAKE/checks"; check; echo "$CI" > "$FAKE/checks"; final; want "final: a record that wasn't ready" 2 '.reasons[0].code == "record-missing"'
@@ -584,9 +650,9 @@ merges() { grep -c '^pr merge' "$FAKE/calls"; }
 unmerged() { if is 2 "$2 and .merged == false" && [ "$(merges)" = 0 ]; then ok "$1"; else bad "$1" "rc=$RC $O"; fi; }
 if part merge; then
   approved; check; merge; want "merge: authorised, merged and verified" 0 '.outcome == "merged" and .evidence.gate.decision == "allowed" and .evidence.gate.by == "policy"'
-  recorded "merge: the record has the result" ".authorised.by == \"policy\" and .result.mergeCommit == \"$(jq -r .mergeCommit "$FAKE/prs/1.json")\" and (.result.verify | length == 1 and .[0].outcome == \"passed\" and .[0].commit == \"$(git rev-parse HEAD)\")"
+  happened "merge: the events have the result" "length == 2 and .[0].by == \"policy\" and .[1].event == \"verify\" and .[1].outcome == \"passed\" and .[1].mergeCommit == \"$(jq -r .mergeCommit "$FAKE/prs/1.json")\" and .[1].commit == \"$(git rev-parse HEAD)\""
   order="$(grep -nE '^api -X|^pr merge' "$FAKE/calls" | sed 's/ --squash.*//; s/ repos.*//' | cut -d: -f2 | tr '\n' ' ')"
-  if [ "$order" = "api -X POST api -X PATCH pr merge 1 api -X PATCH " ]; then ok "merge: authorised before, result after"; else bad "merge: authorised before, result after" "$order"; fi
+  if [ "$order" = "api -X POST api -X PATCH api -X POST pr merge 1 api -X POST " ]; then ok "merge: authorised before, result after"; else bad "merge: authorised before, result after" "$order"; fi
   approved; merge; unmerged "merge: refused without a record" '.outcome == "gate-refused" and .evidence.gate.reasons[0].code == "record-missing"'
   approved; settings '.AUTO_MERGE = "off"'; check; merge; unmerged "merge: refused with a human record" '.outcome == "gate-human" and .evidence.gate.reasons[0].code == "auto-merge-off"'
   input --arg s "$SHA" '.humanApproval = {source:"thread", quote:"yes", pr:1, sha:$s}'; check; merge; want "merge: until the human approves" 0 '.outcome == "merged" and .evidence.gate.by == "human"'
@@ -604,39 +670,62 @@ if part merge; then
   mv "$T/gate" "$T/kit/scripts/orch-gate"
 fi
 
-if part recover; then
+case "$PART" in recover|races)
   next() { # another PR, with its own review, in a fresh session: PR 1's record is what the gate has to go by
     edit_pr 1 '.number = 9 | .url = "https://github.com/o/r/pull/9"'; mv "$FAKE/prs/1.json" "$FAKE/prs/9.json"; jq '.comments |= map(.body |= sub("\"pr\":1,"; "\"pr\":9,"))' "$FAKE/prs/9.json" > "$T/9" && mv "$T/9" "$FAKE/prs/9.json"
     git -C "$T/origin.git" update-ref refs/pull/9/head "$(git -C "$T/origin.git" rev-parse refs/pull/1/head)"
     rm -rf "$W"; git clone -q "$T/origin.git" "$W"; git -C "$W" switch -qc orch/0007-x; new_pr 1 orch/0007-x; change 'echo next > src/next.js'; RID=50; input '.reviews = []'; git -C "$R" pull -q origin main; review a 1 Anthropic; check
+  } ;;
+esac
+if part races; then
+  held() { # <command…>: start it and hold it just before its first write, until released
+    printf '#!/bin/bash\n[ -n "${HOLD:-}" ] && [ ! -e "$FAKE/held" ] || exit 0\ntouch "$FAKE/held"; for i in $(seq 1200); do [ ! -e "$FAKE/go" ] || exit 0; sleep 0.05; done\n' > "$FAKE/on-write"; chmod +x "$FAKE/on-write"
+    HOLD=1 "$@" > "$T/held" 2>&1 & HELD=$!
+    for _ in $(seq 1200); do [ ! -e "$FAKE/held" ] || return 0; sleep 0.05; done; bad "FIXTURE: held: $*" "$(cat "$T/held")"
   }
+  release() { touch "$FAKE/go"; wait "$HELD"; rm -f "$FAKE/on-write"; }
+  fresh; settings '.VERIFY_CMD = "[ ! -e src/new.js ] || git rev-parse -q --verify MERGE_HEAD"'; review a 1 Anthropic; check
+  held "$T/kit/scripts/orch-gate" check 1 --input "$IN"; merge; want "races: main fails verify while a check is about to write" 1 '.outcome == "main-verify-failed"'
+  release; happened "races: the late check loses nothing" '[.[].outcome] == [null,"failed"]'
+  settings '.VERIFY_CMD = "true"'; merge; next; want "races: so the next PR is stopped" 2 '.outcome == "stopped" and .reasons[0].code == "main-verify-failed"'
+  # two runs of orch-merge, in two checkouts, on a merged PR
+  fresh; settings '.VERIFY_CMD = "[ -z \"${BROKEN:-}\" ]"'; review a 1 Anthropic; check; merge; want "races: merged" 0 '.outcome == "merged"'
+  rm -rf "$T/repo2"; git clone -q "$T/origin.git" "$T/repo2"
+  held "$T/kit/scripts/orch-merge" 1 --sha "$SHA"; O="$(cd "$T/repo2" && BROKEN=1 "$T/kit/scripts/orch-merge" 1 --sha "$SHA" 2>"$T/stderr")"; RC=$?; want "races: one run fails while another is about to write that it passed" 1 '.outcome == "main-verify-failed"'
+  release; happened "races: both results are there" '[.[].outcome] == [null,"passed","failed","passed"]'
+  settings '.VERIFY_CMD = "true"'; next; want "races: and the failure stops the next PR" 2 '.outcome == "stopped" and .reasons[0].code == "main-verify-failed"'
+fi
+
+if part recover; then
   failing() { fresh; settings ".VERIFY_CMD = \"[ ! -e src/new.js ] || git rev-parse -q --verify MERGE_HEAD\""; review a 1 Anthropic; check; merge; }
   failing; want "recover: main fails verify" 1 '.outcome == "main-verify-failed" and .merged == true'
-  recorded "recover: and the record says so" '[.result.verify[].outcome] == ["failed"]'
+  happened "recover: and the record says so" '[.[].outcome | values] == ["failed"]'
   settings '.VERIFY_CMD = "true"'; merge; want "recover: once it passes, the run finishes" 0 '.outcome == "merged"'
-  recorded "recover: the pass is added" '[.result.verify[].outcome] == ["failed","passed"]'
+  happened "recover: the pass is added" '[.[].outcome | values] == ["failed","passed"]'
   next; want "recover: and a fresh session is still stopped" 2 '.outcome == "stopped" and .reasons[0].code == "main-verify-failed"'
   # killed between the merge and the result
   killed() { approved; check; settings ".VERIFY_CMD = \"if git rev-parse -q --verify MERGE_HEAD; then true; else touch '$FAKE/running'; sleep 20; fi\""; "$T/kit/scripts/orch-merge" 1 --sha "$SHA" > "$T/o1" 2>/dev/null & local pid=$!
     for _ in $(seq 400); do [ -e "$FAKE/running" ] && break; sleep 0.05; done; kill -TERM "$pid"; wait "$pid"; O="$(cat "$T/o1")"; settings '.VERIFY_CMD = "true"'; }
-  killed; recorded "recover: interrupted after the merge: authorised, without a result" '.authorised.by == "policy" and .result == null'
+  killed; happened "recover: interrupted after the merge: authorised, without a result" 'map(.event) == ["authorised"]'
   next; want "recover: a fresh session is stopped" 2 '.outcome == "stopped" and .reasons[0].code == "main-verify-missing"'
-  killed; merge; want "recover: the next run finishes the job" 0 '.outcome == "merged"'; recorded "recover: and records the interruption first" '[.result.verify[].outcome] == ["interrupted","passed"]'
-  merge; recorded "recover: a second recovery only adds to it" '[.result.verify[].outcome] == ["interrupted","passed","passed"]'
+  killed; merge; want "recover: the next run finishes the job" 0 '.outcome == "merged"'; happened "recover: and records the interruption first" '[.[].outcome | values] == ["interrupted","passed"]'
+  merge; happened "recover: a second recovery only adds to it" '[.[].outcome | values] == ["interrupted","passed","passed"]'
   next; want "recover: recovering twice doesn't restart autonomy" 2 '.outcome == "stopped" and .reasons[0].code == "main-verify-failed"'
   settings '.AUTO_MERGE_RESUMED = [9]'; check; want "recover: the human does" 0 '.outcome == "allowed"'
   # interrupted before the authorisation, and between it and the merge
   approved; check; echo merge > "$FAKE/break"; merge; want "recover: authorised, but GitHub didn't merge" 1 '.outcome == "error" and .merged == false'
-  recorded "recover: the authorisation stays, unused" '.authorised.by == "policy" and .result == null'
+  happened "recover: the authorisation stays, unused" 'map(.event) == ["authorised"]'
   rm "$FAKE/break"; merge; want "recover: and the next run merges" 0 '.outcome == "merged"'
   approved; check; echo write > "$FAKE/break"; merge; if is 1 '.outcome == "error" and .merged == false' && [ "$(merges)" = 0 ]; then ok "recover: nothing merges if the authorisation can't be written"; else bad "recover: nothing merges if the authorisation can't be written" "$RC $O"; fi
+  approved; check; printf '#!/bin/bash\ntail -n 1 "$FAKE/calls" | grep -q POST && echo write > "$FAKE/break"\n' > "$FAKE/on-write"; chmod +x "$FAKE/on-write"; merge
+  if is 1 '.outcome == "error" and .merged == false' && [ "$(merges)" = 0 ] && [ "$(events)" = "[]" ]; then ok "recover: nor if only its event can't be"; else bad "recover: nor if only its event can't be" "$RC $O"; fi
   # the result can't be written
   approved; check; printf '#!/bin/bash\necho write > "$FAKE/break"\n' > "$FAKE/on-merge"; chmod +x "$FAKE/on-merge"; merge; want "recover: a result that can't be written is an error" 1 '.outcome == "error" and .merged == true and .removed == []'
-  rm "$FAKE/break" "$FAKE/on-merge"; merge; recorded "recover: and counts as an interruption" '[.result.verify[].outcome] == ["interrupted","passed"]'
+  rm "$FAKE/break" "$FAKE/on-merge"; merge; happened "recover: and counts as an interruption" '[.[].outcome | values] == ["interrupted","passed"]'
   # result on its own
   approved; gate result 1 --verify passed; want "result: only for a merged PR" 2 '.outcome == "refused"'
   other 6 orch/0006-q 'echo q > src/q.js'; gate result 6 --verify interrupted; want "result: a merge without a record" 0 '.outcome == "no-record"'
-  put_record 6 '.authorised = null'; gate result 6 --verify interrupted; want "result: nothing to interrupt if it wasn't authorised" 0 '.added == false'
+  put_event 6 '{event:"verify", outcome:"passed"}'; gate result 6 --verify interrupted; want "result: nothing to interrupt once there is one" 0 '.added == false'
   gate result 6 --verify maybe; want "result: another word is an error" 1 '.outcome == "error"'
 fi
 

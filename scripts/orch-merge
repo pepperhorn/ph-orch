@@ -165,7 +165,7 @@ gate() {
     *) blocked checks-pending "GitHub doesn't say the PR can be merged (mergeable '$MERGEABLE', state '$MERGE_STATE'); run this again" ;;
   esac
 }
-# gate_result <passed|failed|interrupted>: add it to the PR's gate record; or 1 and WHY. For "interrupted" the gate only
+# gate_result <passed|failed|interrupted>: add it to the PR's gate events; or 1 and WHY. For "interrupted" the gate only
 # writes if the merge was authorised and has no result yet.
 gate_result() {
   "$GATE" result "$PR" --verify "$1" >"$PH_TMP/gate" 2>"$PH_TMP/err" && return 0
