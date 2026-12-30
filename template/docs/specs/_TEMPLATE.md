@@ -17,7 +17,7 @@
 <!-- Flows, UI states, API shapes, edge cases. -->
 
 ## Constraints
-<!-- Tech, perf, compatibility, security, house style. Name any tripwire (LEAD.md §Tripwires) this item is expected to hit, so approving the spec covers it. -->
+<!-- Tech, perf, compatibility, security, house style. Name any tripwire (LEAD.md §Tripwires) this item is expected to hit, so approving the spec covers the work. The human still decides the merge. -->
 
 ## Acceptance criteria
 - [ ] AC1 — observable, testable

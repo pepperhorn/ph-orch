@@ -53,7 +53,7 @@ When anyone says **"hand over"**, **"handover"**, **"hand off"**, **"handoff"** 
 - Touch only the files your handoff says you own, plus your own handoff files for `K`: the ack section and your return handoff. Parallel tasks own disjoint files.
 - **Code reaches `{{MAIN_BRANCH}}` only through a PR**: implementer opens it → reviewer reviews it → lead merges it.
 - Implementers push only their own branch (`git push -u {{REMOTE}} orch/K-<slug>`) and open a **draft PR** against `{{MAIN_BRANCH}}`, or the PR base their handoff names. Never merge, push to `{{MAIN_BRANCH}}`, rebase someone else's branch, or close someone else's PR or issue.
-- All agents share one GitHub account, which can't approve its own PRs. Reviewers post `gh pr review --comment` that starts `Verdict: approve` or `Verdict: changes-requested`, and that verdict decides the outcome.
+- All agents share one GitHub account, which can't approve its own PRs. Reviewers post `gh pr review --comment` that starts `Verdict: approve` or `Verdict: changes-requested`. A `blocker` finding stops the merge. A `cleanup` or `note` doesn't.
 - Worktrees don't get untracked files such as `.env`. The setup is: `{{WORKTREE_SETUP}}`.
 - Dev servers use the port from the handoff (`{{PORT_BASE}} + NNNN*10 + N`, N = 0 for a single-task item), always with `--host 0.0.0.0`.
 
