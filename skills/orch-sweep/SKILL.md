@@ -1,6 +1,6 @@
 ---
 name: orch-sweep
-description: Lead-only (Claude or Codex). Sweep a ph-orch repo for outstanding work and act on it - ledger rows waiting on the lead, open PRs not in the ledger, small issues or follow-ups that can go through the quick lane, deferred cleanup findings, and CI runners that don't suit the repo. Use on "/orch-sweep", "$orch-sweep", "sweep", "what's outstanding", "anything left?", when the SessionStart hook reports rows or PRs needing the lead, and whenever nothing is in flight.
+description: Lead-only (Claude or Codex). Sweep a ph-orch repo for outstanding work and act on it - ledger rows waiting on the lead, open PRs not in the ledger, small issues or follow-ups that can go through the quick lane, cleanup runs that are due, and CI runners that don't suit the repo. Use on "/orch-sweep", "$orch-sweep", "sweep", "what's outstanding", "anything left?", when the SessionStart hook reports rows or PRs needing the lead, and whenever nothing is in flight.
 ---
 
 # orch-sweep
@@ -56,18 +56,18 @@ Also read "Follow-ups" and "Out-of-scope issues found" in recent return handoffs
 - Skip anything already in the ledger.
 
 ### Cleanup table
-**File** what merged PRs left behind. This prints a row for each open `cleanup` finding whose ID isn't in the ledger's Cleanup table yet:
+**File** a PR's open `cleanup` findings when it closes (`orch-dispatch` F step 5), so none is left for a later scan. With `LEDGER` set as above, this prints a row for each one whose ID isn't in the ledger's Cleanup table yet:
 ```bash
-gh pr list --state merged --limit 50 --json number,mergedAt,reviews | jq -r --rawfile ledger "$LEDGER" '
+gh pr view <n> --json number,mergedAt,reviews | jq -r --rawfile ledger "$LEDGER" '
   def id: "^- \\[(?<id>R[0-9]+[ab]-[0-9]+)\\] "; def cell: gsub("\\|"; "&#124;");
-  ($ledger | split("\n## Cleanup\n")[1] // "" | split("\n## ")[0] | split("\n") | map(select(startswith("|"))) | join("\n")) as $table | .[] | "\(.number)" as $pr | .mergedAt[:10] as $date
+  ($ledger | split("\n## Cleanup\n")[1] // "" | split("\n## ")[0] | split("\n") | map(select(startswith("|"))) | join("\n")) as $table | "\(.number)" as $pr | .mergedAt[:10] as $date
   | [.reviews | sort_by(.submittedAt)[].body | gsub("\r"; "") | split("\n")[]] as $lines
   | [$lines[] | capture(id + "(fixed|withdrawn) — ").id] as $over
   | $lines[] | capture(id + "cleanup — (?<module>.+?) — (?<at>.+?) — (?<text>.+)$") | select(.id | IN($over[]) | not) | "\($pr)/\(.id)" as $id
   | select($table | test("(^|[^0-9])\($id)([^0-9]|$)") | not)
   | "| \($id) | \(.module | cell) | \(.text | cell) | \(.at | cell) | #\($pr) | \($date) | 0 | open |"'
 ```
-Add the rows by hand. **Merge duplicates**: keep the oldest row and add `also <ID>` to its Evidence, so this command won't print that ID again. Give rows for the same code the same Module. Never delete a row, and write a `|` inside a cell as `&#124;`.
+Add the rows by hand. If `gh` failed, nothing is filed: run it again before you close the row. **Merge duplicates**: keep the oldest row and add `also <ID>` to its Evidence, so this command won't print that ID again. Give rows for the same code the same Module. Never delete a row, and write a `|` inside a cell as `&#124;`.
 
 **Propose a run** for each module this prints, unless one is already Active. A module is due at 5 open rows, the fullest one when the table has 15, and the one with the oldest row once that is 30 days old:
 ```bash
