@@ -161,7 +161,7 @@ It lifts the limits for one PR at one full SHA, and lapses when the head moves. 
 
 ### Stops
 
-The gate says `stopped`, in every session and on every machine, when the last merge you made without asking failed verify on `{{MAIN_BRANCH}}`, was interrupted, or has no verify result. Three such merges reverted in 30 days also stop it. A later pass doesn't clear a stop. Until it is cleared, the human decides every merge.
+The gate says `stopped`, in every session and on every machine, while any merge you made without asking has a failed, interrupted or missing verify on `{{MAIN_BRANCH}}` that the human hasn't cleared. Three such merges reverted in 30 days also stop it. A later pass doesn't clear a stop. Until it is cleared, the human decides every merge.
 
 - **After a failed verify**, prepare a revert PR at once, with `Reverts: #<n>` in its body, and ask the human. Their approval lets the gate consider that PR while it's stopped. Every condition still applies, and the stop stays.
 - **Only the human clears a stop.** When they do, add the PR number to `AUTO_MERGE_RESUMED`: the PR that failed, or the latest one reverted. This loosens a setting, so quote them in the commit.

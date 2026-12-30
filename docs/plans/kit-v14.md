@@ -46,7 +46,7 @@ In `.ph-orch.json`, read from the PR's base branch:
 - `key`, `kind` (`planned`, `quick` or `adopted`), `autonomy`, `implementer` (`vendor`, `thread`)
 - `group`: tasks that only work together, each with its PR number, or `null` and a line estimate if it has no PR yet. An unknown total goes to the human
 - `splitFrom`: the PR or branch this was split from after it hit a limit
-- `unrelated`: PRs a reviewer excluded from the size, with the reason and review URL
+- `unrelated`: PRs a reviewer excluded from the size, with the review URL
 - `reviews`: one entry per seat per round, with `round`, `seat` (`a` or `b`), `thread`, `vendor`, `sha`, `url` and `coverage` (`full` or `delta`)
 - `justification`: text
 - `humanApproval`: `source` (`thread` or a Mybuddy marker), `quote`, `pr` and `sha`. For a marker the gate runs `buddy-verify` itself, with the lead's thread id, and uses the decision it returns
@@ -149,7 +149,7 @@ A commit that loosens a gate setting has a `Human: "<quote>"` line in its messag
 ### Settled during wave 1
 
 - **`group` entries:** `{task, pr, lines}`. `pr` is a number or `null`, and `lines` is read only when `pr` is `null`.
-- **`unrelated` entries:** `{pr, reason, url}`. The review at `url` must have the line `Unrelated: #<pr> — <reason>`.
+- **`unrelated` entries:** `{pr, url}`. The review at `url` must have the line `Unrelated: #<pr> — <reason>`, and the gate records that reason.
 - **`orch-gate size` prints** `{outcome: "sized", size, reviewsNeeded}`, with `size` as in the record. `band` is `0-250`, `251-500`, `501-1000` or `1001+`, taken from `total`, not from `counted`.
 - **Two reviews are a condition above 500 lines**, by `total` and whatever the risk. Human approval doesn't lift it. It can lift the vendor rule, so when only one vendor is available the second review may be another session from the same vendor.
 - **`settings-unconfirmed` clears** once a later commit makes the settings no looser than before the unconfirmed change. They can then be loosened again with a `Human:` line. "Since the v14 upgrade" starts at the first base commit whose `kitVersion` is v14 or later, that commit included. Without one, the decision is `human`. So T6's setup and upgrade commits need a `Human:` line whenever they loosen a setting.
