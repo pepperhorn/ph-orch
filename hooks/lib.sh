@@ -285,7 +285,7 @@ ph_list() {
   printf '%s' "$s"
 }
 
-# --- lead scripts (orch-ledger, orch-merge, orch-cleanup) ---
+# --- lead scripts (orch-ledger, orch-gate, orch-merge, orch-cleanup) ---
 # Each prints exactly one JSON object, whatever happens. The script defines fail <message>, which reports an error,
 # and may define cli_cleanup, and cli_known, which prints what it has written so far as JSON members, each after a
 # comma, without needing jq. PH_STEP says what it is doing, for messages about an interruption.
@@ -433,6 +433,81 @@ ph_cli_cfg() {
   WHY="$1 in .ph-orch.json can't be read as a string"
   ph_look jq -r --arg k "$1" '.[$k] | if . == null then "" elif type == "string" then . else error("not a string") end' "$PH_TMP/config" || return 1
   GOT="${GOT:-${2:-}}"
+}
+
+# ph_cli_pr <number>: read the PR → URL, STATE, DRAFT, FORK, BRANCH, PR_HEAD, PR_BASE, MERGEABLE, MERGE_STATE, MERGED_AS; or
+# 1 with the reason in $PH_TMP/err
+ph_cli_pr() {
+  ph_look gh pr view "$1" --json number,url,state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,mergeCommit || return 1
+  echo "unexpected output from gh pr view" > "$PH_TMP/said"
+  ph_look jq -ers --argjson n "$1" '
+    def text: type == "string" and . != "" and (test("[[:cntrl:]]") | not);
+    select(length == 1) | .[0] |
+    select(.number == $n and all(.url, .headRefName, .baseRefName; text) and (.headRefOid | text and test("^[0-9a-f]{40}$"))
+      and (.state | IN("OPEN", "CLOSED", "MERGED")) and all(.isDraft, .isCrossRepository; type == "boolean")
+      and all(.mergeable, .mergeStateStatus; . == null or type == "string")
+      and (.mergeCommit | . == null or (type == "object" and (.oid | text)))) |
+    [.url, .state, (.isDraft | tostring), (.isCrossRepository | tostring), .headRefName, .headRefOid, .baseRefName,
+      .mergeable // "", .mergeStateStatus // "", .mergeCommit.oid // ""] | join("\u001f")' <<< "$GOT" ||
+    { mv "$PH_TMP/said" "$PH_TMP/err"; return 1; }
+  # shellcheck disable=SC2034
+  IFS=$'\x1f' read -r URL STATE DRAFT FORK BRANCH PR_HEAD PR_BASE MERGEABLE MERGE_STATE MERGED_AS <<< "$GOT"
+}
+
+# ph_cli_checks <PR> → $PH_TMP/checks, a validated array; or 1 and WHY. gh exits 0 with any checks when asked for JSON,
+# but documents 1 for failed and 8 for pending ones. An exit status its output doesn't explain is an error.
+ph_cli_checks() {
+  local rc
+  gh pr checks "$1" --json name,bucket,link,workflow >"$PH_TMP/checks" 2>"$PH_TMP/err"; rc=$?
+  if [ "$rc" -eq 1 ] && [ ! -s "$PH_TMP/checks" ] && [[ "$(ph_said "$PH_TMP/err")" == "no checks reported on "* ]]; then
+    echo '[]' > "$PH_TMP/checks"; rc=0
+  fi
+  [ -s "$PH_TMP/checks" ] || { WHY="can't read the checks (gh exit $rc): $(ph_said "$PH_TMP/err")"; return 1; }
+  ph_look jq -es --argjson rc "$rc" '
+    length == 1 and (.[0] | type == "array"
+      and all(.[]; type == "object" and (.name | type == "string" and . != "") and all(.link, .workflow; . == null or type == "string")
+        and (.bucket | IN("pass", "fail", "cancel", "pending", "skipping")))
+      and ($rc == 0 or ($rc == 1 and any(.[]; .bucket | IN("fail", "cancel", "pending"))) or ($rc == 8 and any(.[]; .bucket == "pending"))))
+    ' "$PH_TMP/checks" || { WHY="gh pr checks exited $rc with output that doesn't match: $(head -c 300 "$PH_TMP/checks" | tr -d '\000')"; return 1; }
+}
+
+# ph_cli_judge_checks <REQUIRED_CHECKS as JSON> → GOT, the verdict on $PH_TMP/checks (checks-failed, checks-pending,
+# checks-missing or ok), with the evidence in $PH_TMP/verdict
+ph_cli_judge_checks() {
+  jq -c --argjson names "$1" '
+    . as $all |
+    def short: {name,workflow,link};
+    [$all[] | select(.bucket == "fail" or .bucket == "cancel") | short] as $failed |
+    [$all[] | select(.bucket == "pending") | short] as $pending |
+    [$all[] | select(.bucket == "skipping") | short] as $skipped |
+    (if $names == null then (if $all == [] then ["(no checks reported)"] else [$skipped[].name] end)
+     else [$names[] | . as $n | select([$all[] | select(.name == $n) | .bucket == "pass"] | (length > 0 and all) | not)] end) as $missing |
+    {outcome: (if $failed != [] then "checks-failed" elif $pending != [] then "checks-pending" elif $missing != [] then "checks-missing" else "ok" end),
+     evidence: ({failed:$failed,pending:$pending,skipped:$skipped,missing:$missing} | map_values(select(. != [])) + {requiredChecks:$names})}
+  ' "$PH_TMP/checks" > "$PH_TMP/verdict" 2>/dev/null && ph_look jq -er '.outcome' "$PH_TMP/verdict"
+}
+
+# ph_gate_settings (stdin: .ph-orch.json) → {"parsed":{…},"invalid":[…]}, the gate settings as docs/plans/kit-v14.md
+# defines them. A key that is present but invalid parses to null and is listed. hooks/gate-settings.sh compares the
+# same values.
+ph_gate_settings() {
+  jq -ec '
+    def whole: if type == "string" and test("^[0-9]{1,9}$") then tonumber elif type == "number" and . >= 0 and . == floor then . else null end;
+    def oneof($words): if type == "string" and IN($words[]) then . else null end;
+    def list(f): if type == "array" then map(f) | if any(. == null) then null else . end else null end;
+    def name: if type == "string" and . != "" then . else null end;
+    def key($k; $default; f): if has($k) then (.[$k] | f) as $p | {parsed:{($k):$p}} + (if $p == null then {invalid:$k} else {} end)
+      else {parsed:{($k):$default}} end;
+    def text($k): .[$k] as $v | if $v == null or $v == "" then {parsed:{($k):null}} else key($k; null; name) end;
+    if type != "object" then error("not an object") else . end |
+    [key("AUTO_MERGE"; "off"; oneof(["off", "small", "policy"])),
+     key("AUTO_MERGE_MAX_LINES"; 50; whole | if . == null then . else [., 250] | min end),
+     key("AUTO_MERGE_STAGE"; "shadow"; oneof(["shadow", "first", "full"])),
+     key("AUTO_MERGE_RESUMED"; []; list(whole)),
+     key("MERGE_DEPLOYS"; "unknown"; oneof(["no", "yes", "unknown"])),
+     key("PROTECTED_PATHS"; []; list(name)), text("VERIFY_CONFIRMED"), text("VERIFY_CMD"),
+     if .REQUIRED_CHECKS == null then {parsed:{REQUIRED_CHECKS:null}} else key("REQUIRED_CHECKS"; null; list(name)) end] |
+    {parsed:(map(.parsed) | add), invalid:map(.invalid // empty)}'
 }
 
 # ph_said <file> → the end of a command's output, short enough to pass as an argument
