@@ -228,3 +228,6 @@ The suites are plain bash and run from the repo root. They use temporary folders
 for t in hooks context scripts template gate runners playbooks install; do bash "tests/$t-test.sh"; done
 ```
 Some take several minutes. They can run at the same time.
+
+## License
+[MIT](LICENSE). Parts adapted from other projects keep their own licenses, in [`licenses/`](licenses/).
