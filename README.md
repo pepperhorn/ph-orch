@@ -170,7 +170,11 @@ You control it in `.ph-orch.json`. Loosening a setting needs your words in the c
 | `MERGE_DEPLOYS`, `VERIFY_CONFIRMED`, `PROTECTED_PATHS` | Whether a merge deploys, the verify command you confirmed runs real tests, and paths that always go to you. `orch-init` asks for them |
 
 ### Turning it off
-- **Every repo:** a one-line kit PR that sets `MAX_STAGE=shadow` near the top of `scripts/orch-gate`. It caps every repo's `AUTO_MERGE_STAGE`, so once a machine has the [update](#updates), at its next session start, every merge there goes to you. A machine that doesn't update itself needs `./update.sh`.
+- **Every repo:** a one-line kit PR that sets `MAX_STAGE=shadow` near the top of `scripts/orch-gate`. It caps every repo's `AUTO_MERGE_STAGE`, so every merge goes to you. **It takes effect on a machine only after its kit has [updated](#updates)**, so check each one:
+  ```bash
+  grep '^MAX_STAGE' "$(readlink -f "$(command -v orch-gate)")"   # MAX_STAGE=shadow
+  ```
+  The update at session start runs in the background. It is skipped if the last one was less than an hour ago, or if the kit checkout has `.git/ph-orch-noupdate`. `./update.sh` in that checkout doesn't wait for the hour, but `.git/ph-orch-noupdate` stops it too. It then prints `skip` with the reason: remove the file, run it again and repeat the check.
 - **One repo:** set `AUTO_MERGE_STAGE` to `shadow` in its `.ph-orch.json` on the main branch.
 - **A bug in the kit** is fixed with a new kit version. Don't revert the release: that leaves upgraded projects on scripts without the gate.
 

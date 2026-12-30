@@ -9,17 +9,17 @@ description: Lead-only playbook (Claude or Codex). Dispatch the planned tasks of
 
 **Scripts**: `orch-ledger`, `orch-gate`, `orch-merge` and `orch-cleanup` run in your main checkout and print one JSON object. Act on its `outcome`, and read `error` and `warning`. Not on PATH: run the kit's `install.sh`.
 
-Naming used throughout:
+Naming:
 - **Task key** `K` = `NNNN` for a single-task item, or `NNNN-tN` when there are several tasks
 - **Item row** `NNNN`: from the spec until the item's last task closes. If it's missing, add it by hand, commit and push first
 - **Branch** `orch/K-<slug>` · **PR title** `K: <title>` · **PR base** `$MAIN`, or `orch/NNNN-int` for a swarm shard
 - **Port** `PORT_BASE + NNNN*10 + N` · **Bulletin** `<DOCS>/handoffs/NNNN-notes.md`
 
-Shell variables used below: `MAIN=$(jq -r .MAIN_BRANCH .ph-orch.json); REMOTE=$(jq -r .REMOTE .ph-orch.json)`.
+Shell variables: `MAIN=$(jq -r .MAIN_BRANCH .ph-orch.json); REMOTE=$(jq -r .REMOTE .ph-orch.json)`.
 
 ## A. Pre-flight
 1. **Autonomy**: if the item row and the spec header differ, first follow "Levels that differ" in `LEAD.md` §Autonomy.
-2. The spec is `approved` with no open questions. Each plan task declares **Owns**, **Acceptance**, **Verify**, **Depends on** and **Stands alone** (the gate sizes by it). Below autonomy `e2e`, the human has approved the plan.
+2. The spec is `approved` with no open questions. Each plan task declares **Owns**, **Acceptance**, **Verify**, **Depends on** and **Stands alone**. Below autonomy `e2e`, the human has approved the plan.
 3. Parallel tasks' **Owns** globs don't overlap. If they do, run them in turn or fix the plan.
 4. `git status` is clean except for docs you're about to commit. Run `git pull --ff-only $REMOTE $MAIN`. `git rev-parse HEAD` is then the "Base commit".
 5. **GBrain**: search it once (`LEAD.md` §GBrain) and put what matters, with page names, under "Known gotchas" in each handoff.
@@ -51,7 +51,7 @@ Required at every autonomy level for swarms and for plans touching schema or mig
 ## B. Write dispatch handoffs, commit, and push
 For every ready task (all its dependencies merged), write a handoff from the template: type `dispatch`, branch, PR base, port, base commit, your own thread id (**Lead thread**) and the bulletin path. Under **Verify with**, map checks to the acceptance criteria. For a bug fix, put the regression test path in **Files you own**, or name the check that already fails. Copy each integrated check to its owner, with when it is due and whether that task's merge needs it.
 
-For a consequential fix or risky behavior change, fill in the template's must-not-break check: one claim, the check that could disprove it, and the failure you expect on the broken base. A setup failure or unrelated assertion doesn't count.
+For a consequential fix or risky behavior change, fill in the template's must-not-break check: one claim, the check that could disprove it, and the failure you expect on the broken base, not a setup failure or unrelated assertion.
 
 **Rows.** An item of several tasks needs a row per task. On the first dispatch, and after a plan edit that adds a task, add every missing one by hand (a swarm's integration task too): status `planned`, the item's Autonomy, Waiting on `lead: delegate` if you're launching it, else `deps: <blockers>`. A single-task item uses its item row. With each dispatch handoff, also fill the **Branch** and **Latest handoff** cells of its row by hand.
 
@@ -63,7 +63,7 @@ Choose and resolve each task's route as in `LEAD.md` §Routing. Make one `delega
 { "title": "K <short>", "role": "implementation", "isolation": "worktree", "mode": "async", "clientRequestId": "K-impl-r1",
   "target": { "providerInstanceId": "<route>", "model": "<route>", "options": { } }, "task": "<brief below>" }
 ```
-Brief (short: the handoff is the source of truth):
+Brief:
 ```
 You are the implementer for K. Read AGENTS.md, then <handoff path>, and follow it exactly. Don't read the ledger or call GBrain.
 Branch: if `git branch --show-current` is not orch/K-<slug>, run `git switch -c orch/K-<slug>`.
@@ -181,7 +181,7 @@ Merge in the plan's order, one `orch-merge` at a time. Into `$MAIN` you need the
    ```bash
    orch-merge <n> --sha <full reviewed sha> --verify "<command>"   # one --verify per candidate command in the handoff's Verify with
    ```
-   - `VERIFY_CMD` runs anyway. Leave out broken-case setup and manual checks. The item's last PR into `$MAIN` adds the plan's whole-item verification. All of it runs on the candidate and again on the merged `$MAIN`, so pass the same in a rerun.
+   - `VERIFY_CMD` runs anyway. Leave out broken-case setup and manual checks. The item's last PR into `$MAIN` adds the plan's whole-item verification. All of it runs on the candidate and again on the merged `$MAIN`, so pass the same in an ordinary rerun.
    - **Never end the turn with a merge in flight.** If verify is slow, run it in the background with output to a file and wait in short calls (`timeout 500 tail --pid=<pid> -f /dev/null`). Push nothing to its base meanwhile, ledger updates included, or it verifies again.
 4. **Act on the outcome.** Only `merged` closes the task. *Send back* means: resume the implementer (D, status `changes-requested`) with the evidence and "Use the `orch-fix` skill". Its new head goes through E first.
 
@@ -193,10 +193,10 @@ Merge in the plan's order, one `orch-merge` at a time. Into `$MAIN` you need the
    | `conflict` | Send back with the paths in `evidence.conflicts` (or `evidence.reason` when only GitHub sees it) and the PR base to merge in. |
    | `checks-pending` | Checks are running: set Waiting on to `ci`, call `watch_pull_request`, and end the turn. On wake, go to step 1 without triggering CI again. With only `evidence.reason`, run step 3 again. If that repeats, find the cause in the PR's checks and merge state. |
    | `checks-failed` | Send back with the names and links in `evidence.failed`. |
-   | `checks-missing` | A draft, or CI that never started: step 2. A branch GitHub wants updated: `gh pr update-branch <n>`, then E. A check that this repo never runs or skips by design: `human: CI policy`, with the `REQUIRED_CHECKS` you recommend. Skipped or absent is never a pass. |
+   | `checks-missing` | A draft, or CI that never started: step 2. A branch GitHub wants updated: `gh pr update-branch <n>`, then E. A check that this repo never runs or skips by design: `human: CI policy`, with the `REQUIRED_CHECKS` you recommend. |
    | `checks-missing`, and `evidence.reason` says GitHub blocks the merge | Find what it wants with `gh pr view <n> --json reviewDecision,mergeStateStatus,statusCheckRollup`, `gh api repos/{owner}/{repo}/rules/branches/<base>` and `gh api repos/{owner}/{repo}/branches/<base>/protection`. A required check still running: as `checks-pending`. Anything else: `human: <requirement and who can meet it>`. |
    | `verify-failed` | Send back with `evidence.command` and `evidence.output`. If `evidence.step` is `setup` and `WORKTREE_SETUP` itself is broken, fix it in `.ph-orch.json` on `$MAIN` (shards: `orch-swarm` "Repair `WORKTREE_SETUP`"), push, and run step 3 again. |
-   | `main-verify-failed` | **It is merged**, and the main branch fails (`evidence.step`, `evidence.output`). Merge nothing else. Step `fast-forward` or `policy`: fix your checkout or `.ph-orch.json`. Otherwise, in this turn, run `orch-ledger set <K> --status merged --waiting "human: <MAIN> fails verify after <PR url>"`, start the revert PR (Q) and tell the human. Once `$MAIN` passes, run step 3 again to finish. |
+   | `main-verify-failed` | **It is merged**, and the main branch fails (`evidence.step`, `evidence.output`). Merge nothing else. Step `fast-forward` or `policy`: fix your checkout or `.ph-orch.json`. Otherwise, in this turn, run `orch-ledger set <K> --status merged --waiting "human: <MAIN> fails verify after <PR url>"`, start the revert PR (Q) and tell the human. Once `$MAIN` passes, run step 3 again to finish (after a revert: Q). |
    | `refused`, or `error` with `merged: false` | Not merged. Fix what `error` names and run step 3 again. |
    | `error` otherwise | `merged: true`: run step 3 again to finish. `"unknown"`: step 1 first. Landed on another base or at another head: `human: <what landed>`. |
 
@@ -213,21 +213,23 @@ Merge in the plan's order, one `orch-merge` at a time. Into `$MAIN` you need the
 Write what `LEAD.md` §GBrain lists, then close the row with the page slugs. Before the item's last task, `none` is right unless it taught something on its own. To settle a row closed as `pending`, write the pages and run `orch-ledger set <K> --gbrain "<slugs>"`.
 
 ## Q. Quick lane (small fixes)
-Use it for one small concern that needs no spec: a bug fix, a typo, a failing test, a small follow-up, or an accepted cleanup run. Anything in `LEAD.md` §Tripwires, a schema or dependency change, a design choice or more than one concern takes the normal lane (a `proposed` row for the human).
+Use it for one small concern that needs no spec: a bug fix, a small follow-up, or an accepted cleanup run. Anything in `LEAD.md` §Tripwires, a schema or dependency change, a design choice or more than one concern takes the normal lane (a `proposed` row for the human).
 
 1. **Row.**
    - **The item already has one** (its spec session sent `quick NNNN: …`): keep its row and key, and mark its title `[quick]` by hand.
    - **No row**: add one with the next `NNNN`, title `[quick] <title>`, status `dispatched` and Waiting on `lead: delegate`.
 2. Write a handoff of type `quick`: only Goal, Files you own, Acceptance criteria, **Verify with** (as in B) and the header fields C's brief needs. Commit and push it with the row edit.
 3. For a reused row, run `orch-ledger set NNNN --status dispatched --waiting "lead: delegate" --log "<why it went quick>"`. Add `--autonomy gated` if the row had a higher level. Then remove any spec session's worktree and its `spec/NNNN-<slug>` branch, local and remote ("Safe removal"; `--safe` is `$REMOTE/$MAIN`).
-4. Delegate it as in C, with any other ready work. Then the normal path: D → E (`light` when `LEAD.md` allows it) → F → G, with `none` if there's nothing worth remembering.
+4. Delegate it as in C, with any other ready work. Then D → E (`light` when `LEAD.md` allows it) → F → G.
 
-**Revert PR.** When a merge makes `$MAIN` fail verify, dispatch the revert in the same turn, before the human answers. It takes this lane whatever it touches, titled `[quick] revert <title>`. The handoff says to revert `<mergeCommit>` and nothing else, with `Reverts: #<n>` on a line of its own in the PR body. It goes through E and F like any PR, except that **the human approves every revert**. Run the gate first, then ask, even if it says `allowed` or only waits for checks, and merge only the exact head they approved. Only they clear the stop (`LEAD.md` §Stops).
+**Revert PR.** When a merge makes `$MAIN` fail verify, dispatch the revert in that turn, before the human answers. It takes this lane whatever it touches, titled `[quick] revert <title>`. The handoff says to revert `<mergeCommit>` and nothing else, with `Reverts: #<n>` on a line of its own in the PR body. It goes through E and F like any PR, except that **the human approves every revert**. Run the gate first, then ask, even if it says `allowed` or only waits for checks, and merge only the exact head they approved.
+
+**Once it has merged** and `$MAIN` passes, finish the original PR's row. Its own checks may be gone, so run `orch-merge <reverted PR> --sha <its full reviewed sha>` without `--verify`. Close the row as in F step 5, with `reverted by <revert PR url>` first in the log. The stop stays until the human clears it (`LEAD.md` §Stops).
 
 ## H. Before ending your turn or reporting
 1. Reread the human's latest request and the ledger. If an Active row waits on `lead…` and isn't `blocked` or `parked`, do it now (dispatch, review, merge, close).
-2. Everything the human asked for is done, in a ledger row, or answered. Report with counts re-measured from the ledger and `gh pr list`: done this turn, in flight (and on whom), blocked or waiting on the human. List each `Assumed:` line from the return handoffs and each worktree or branch that was kept. Never say "done" while a row waits on you.
-3. Harvest suggestions: copy `note` findings and handoffs' Follow-ups worth keeping into the ledger's Suggestions table, except existing and declined ones, and push it. Close with up to 3 next steps (`LEAD.md` §Autonomy).
+2. Everything the human asked for is done, in a ledger row, or answered. Report with counts re-measured from the ledger and `gh pr list`: done this turn, in flight (and on whom), blocked or waiting on the human. List each `Assumed:` line from the return handoffs and each worktree or branch that was kept.
+3. Harvest suggestions: copy `note` findings and handoffs' Follow-ups worth keeping into the ledger's Suggestions table, except existing and declined ones, and push it. Close with up to 3 next steps.
 
 ## Safe removal
 For a review or spec worktree, or a leftover (`orch-sweep` §5). Identify it by the path and branch in the log, or its own `orch/` or `spec/` branch, never by SHA. One call per worktree:
