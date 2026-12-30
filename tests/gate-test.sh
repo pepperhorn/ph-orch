@@ -402,6 +402,7 @@ if part limits-stages; then
   for n in "frontend / lint" "ci / ESLint (18)" "web-lint" "Type check" "a / b / prettier"; do jq -n --arg n "$n" '[{name:$n, bucket:"pass", link:"l", workflow:"CI"}]' > "$FAKE/checks"; only "limits: only $n" human tests-lint-only; done
   settings '.VERIFY_CONFIRMED = "true"'; only "limits: whatever VERIFY_CMD is confirmed" human tests-lint-only
   settings '.REQUIRED_CHECKS = []'; yes "limits: unless the human also said that no check is required"
+  approved   # without the settings above, under which a lint-only name passes as well
   for n in "lint / unit" "lint and test" "latest / build"; do jq -n --arg n "$n" '[{name:$n, bucket:"pass", link:"l", workflow:"CI"}]' > "$FAKE/checks"; yes "limits: $n is more than lint"; done
   approved; onmain 'git rm -rq .github'; : > "$FAKE/checks"; no "limits: a repo without CI" human no-ci
   approved; settings '.REQUIRED_CHECKS = []'; : > "$FAKE/checks"; only "limits: no CI required, but the verify command isn't confirmed" human verify-unconfirmed
