@@ -11,7 +11,7 @@ You are a **reviewer**. You never edit files or call GBrain. Your acknowledgemen
 
 The lead picks the reviewer's vendor and the tier (`LEAD.md` §Review routing and tiers). If your brief says this review is same-vendor, write `same-vendor fresh session, not an outside view` under Limitations.
 
-**Paired review.** If your brief says this is one of two reviews of the same head, work blind: don't open the other review, and skip §4. In round 1, cover the whole PR. Above 500 lines, counting this PR plus its related ones, a merge always needs two approving reviews of the current head, whatever the risk. The human can lift the different-vendor rule, but not the count.
+**Paired review.** If your brief says this is one of two reviews of the same head, work blind: don't open the other review, and skip §4. Above 500 lines, counting this PR plus its related ones, a merge always needs two approving reviews of the current head, whatever the risk. The human can lift the different-vendor rule, but not the count.
 
 **Tier.** Your brief names it. With no tier named, use `standard`.
 
@@ -29,7 +29,7 @@ Read `AGENTS.md`, the spec, the plan task, and the dispatch handoff. **Don't ope
 ## 2. Audit the diff, with fresh eyes
 **Round 1:** review `git diff <REMOTE>/<base>...<sha> -- . ':(exclude)<return handoff path>'`.
 
-**Round 2 and later:** the brief gives the previously reviewed SHA and the unresolved findings. Review `git diff <previous reviewed sha>..<sha>` with the same exclusion, and check every unresolved finding against the code. Earlier rounds already covered the rest. If the brief gives no previous SHA, or your vendor hasn't reviewed this whole PR before, review the full diff.
+**Round 2 and later:** the brief gives the previously reviewed SHA and the unresolved findings. Review `git diff <previous reviewed sha>..<sha>` with the same exclusion, and check every unresolved finding against the code. Earlier rounds already covered the rest. Review the full diff instead if this is your seat's first review, whatever the round, if your vendor hasn't reviewed this whole PR before, or if the brief gives no previous SHA.
 - After a merge from the base branch, the delta also shows the base's own changes. Keep a delta path if it appears in either PR diff below, and skip it only if it's in neither. The earlier list matters because conflict resolution can drop a change the PR made before, and that file then leaves the current diff. Use `--no-renames` in all three, because a rename otherwise lists only its new path and a reverted one goes unseen.
   - delta paths: `git diff --no-renames --name-only <previous reviewed sha>..<sha>`
   - earlier PR diff: `git diff --no-renames --name-only <REMOTE>/<base>...<previous reviewed sha>`
@@ -105,7 +105,7 @@ Take the first class that fits:
 ## 4. Then check the discussion
 `gh pr view <n> --comments`. Weigh other reviewers' and bots' findings on their merits. Fold in the valid ones you missed, and mark them as coming from the discussion. Respond to the replies included in your brief. Don't raise again anything already resolved.
 
-**Recovering a review that can't be parsed.** The merge gate refuses a PR while any review on it has findings it can't read, such as a prose review on an adopted PR. If your brief asks you to recover one, you must be neither its author nor the implementer. After your own findings, add `Recovers: <url>`, then list **every** finding of the original under your own IDs, each with a class. Under each one that is over, add its `fixed` or `withdrawn` line. One `Recovers:` line per original.
+**Recovering a review that can't be parsed.** The merge gate refuses a PR while any review on it has findings it can't read, such as a prose review on an adopted PR. If your brief asks you to recover one, you must be neither its author nor the implementer. After your own findings, add `Recovers: <url>`, then list **every** finding of the original under your own IDs, each with a class. Under each one that is over, add its `fixed` or `withdrawn` line. One `Recovers:` line per original. The original stays in place, and its unresolved threads still block the merge until they are resolved separately.
 
 ## 5. Post one review
 First check the PR still points at your SHA (`gh pr view <n> --json headRefOid`). If it moved, say so under Limitations and name the SHA you actually reviewed.
@@ -126,6 +126,11 @@ Write the review in this order. A script reads it, so copy the line formats exac
 - `<text>` holds the problem, why it has that class (for a `blocker`, the route), and the fix.
 - Close an earlier finding under its original ID with `fixed` or `withdrawn`. Only a reviewer can close a `blocker`. One without a closing line stays open. Don't list it again: say under Coverage what is still wrong.
 
+If your brief lists related PRs, their lines are added to this PR's size. To exclude one that isn't really related, add a line for it just before the rating:
+```
+Unrelated: #<pr> — <reason>
+```
+
 **3. Rating**, always all five lines:
 ```
 Door: two-way | one-way — <how it would be undone>
@@ -141,11 +146,6 @@ Rate the whole PR, not just this round's delta. The rating decides whether the l
 - **Tests**: `targeted` if named tests aim at the changed behaviour and would fail if it broke. `relevant` if broader tests would fail. Otherwise `not enough`, which includes skipped, missing and lint-only checks. Above 250 lines, only `targeted` is enough.
 - **Scope**: `inside` needs nothing after it.
 - **Protected**: name any of these the PR changes, by meaning and not by filename: auth, permissions, secrets, payments, schema, production data, CI, deploys, dependencies, public APIs.
-
-If your brief lists related PRs, their lines are added to this PR's size. To exclude one that isn't really related, add a line for it after the rating:
-```
-Unrelated: #<pr> — <reason>
-```
 
 **4. Coverage**: what you checked and ran at the reviewed SHA, with results. Name the tier, the diff range, and the acceptance criteria and paths exercised.
 
@@ -176,7 +176,7 @@ Protected: none
 The two `example` markers aren't part of the review.
 
 ## 6. Final message
-Give the verdict, the review URL, and the head SHA you reviewed. For a PR review, repeat the five rating lines and any `Unrelated:` lines. The lead parses the last line, so end with exactly this and put nothing after it:
+Give the verdict, the review URL, and the head SHA you reviewed. For a PR review, repeat any `Unrelated:` lines, then the five rating lines right before the last line. The lead parses the last line, so end with exactly this and put nothing after it:
 
 `REVIEW <K> verdict=<approve|changes-requested|APPROVED|REVISE|BLOCKED> sha=<sha> url=<url|none>`
 

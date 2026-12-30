@@ -25,7 +25,7 @@ Push with `git push <REMOTE> HEAD:<head>`. Touch only files you own. Never push 
 5. Never weaken or skip a test, or add a sleep or retry, to make a check pass. If you think a test is wrong, say why in the handoff.
 
 ## Review findings
-The lead resumes you with the open findings. Each has an ID, such as `R1a-2`, and a class. Fix every `blocker`, except one whose class the lead disputes: the next reviewer settles that. Leave a `cleanup` finding for a later run unless the lead asks for it, and then fix it only if that adds no new branch or state.
+The lead resumes you with the open findings. Each has an ID, such as `R1a-2`, and a class. Fix every `blocker`, except one whose class the lead disputes: the next reviewer settles that. Fix a `cleanup` finding only if the PR needs another round anyway and the edit adds no new branch or state. Leave notes alone.
 1. **Verify before changing.** Read the code each finding points at and confirm the problem is real at your head. A reviewer can be wrong, or right about a different line.
 2. **Push back with evidence.** If a finding is wrong for this code (it breaks something, misreads the contract, or conflicts with the spec), don't make the change. Reply on the PR with its ID and the evidence (`file:line`, a test, a command's output) and record it in the return handoff. The next reviewer decides. Neither you nor the lead can close a `blocker`.
 3. **No agreement for its own sake.** Skip "good catch" and "you're right". State what you changed, or why you didn't.
