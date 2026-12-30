@@ -43,7 +43,7 @@ In `.ph-orch.json`, read from the PR's base branch:
 
 **The input file** is stored whole in the record, so a new session can finish the job:
 
-- `key`, `kind` (`planned` or `quick`), `autonomy`, `implementer` (`vendor`, `thread`)
+- `key`, `kind` (`planned`, `quick` or `adopted`), `autonomy`, `implementer` (`vendor`, `thread`)
 - `group`: tasks that only work together, each with its PR number, or `null` and a line estimate if it has no PR yet. An unknown total goes to the human
 - `splitFrom`: the PR or branch this was split from after it hit a limit
 - `unrelated`: PRs a reviewer excluded from the size, with the reason and review URL
@@ -51,11 +51,19 @@ In `.ph-orch.json`, read from the PR's base branch:
 - `justification`: text
 - `humanApproval`: `source` (`thread` or a Mybuddy marker), `quote`, `pr` and `sha`. For a marker the gate runs `buddy-verify` itself, with the lead's thread id, and uses the decision it returns
 
-The final run compares the input with GitHub and the base branch's ledger row and spec. Anything missing or contradictory is refused. `autonomy` must match the ledger row, and the lower level wins.
+Every run compares the input with GitHub and with these files on the base branch. A required item that is missing, or anything that contradicts them, is refused:
+
+| `kind` | Required | Autonomy |
+|---|---|---|
+| `planned` | ledger row, approved spec, plan task, implementer | the lower of the ledger row and the spec header |
+| `quick` | ledger row, implementer. No spec or plan | always `gated` |
+| `adopted` | ledger row. No spec, plan or handoff | always `gated`. An unknown implementer goes to the human |
+
+For `planned`, the gate reads the task's `Stands alone` line and those of the item's other tasks, and works out the group itself, in both directions. An input `group` that leaves one out is refused. A plan without those lines gives an unknown total, which goes to the human.
 
 ### Reviews
 
-- The gate reads **every** review on the PR, whoever posted it. A review with a verdict, or with findings, that isn't in `reviews` is refused. The account filter applies only to gate records.
+- The gate reads **every** review on the PR, whoever posted it. Each review with a verdict or findings must be in `reviews`, or be named by a valid `Recovers:` line in a review that is. Anything else is refused. A recovered original needs no seat, thread or vendor and never counts as an approval. Its unresolved threads still block. The account filter applies only to gate records.
 - Each seat's first entry must be `full`. A `delta` counts only if the same vendor has an earlier `full` review on this PR.
 - Two seats must have different `thread` and `vendor` values, and neither can match the implementer's. Both must approve the current head.
 - The strictest door, risk, `Tests`, `Scope` and `Protected` answer wins.
@@ -114,12 +122,13 @@ One PR comment by the authenticated account. It starts with `<!-- ph-orch:gate v
 | `findings` | full ID, class, module, `file:line`, text, state (`open`, `fixed`, `withdrawn`, `deferred`) and closing review |
 | `input` | the whole input file |
 | `authorised` | `{by, sha, at}`, written **before** the merge |
-| `result` | `mergeCommit` and `verify`, a list of `{at, commit, outcome}` that is only ever added to |
+| `result` | `mergeCommit` and `verify`, a list of `{at, commit, outcome}` that is only ever added to. `outcome` is `passed`, `failed` or `interrupted` |
 
 ### Stops
 
 - An autonomous merge is a merged PR whose record has `authorised.by: policy`. The gate finds the latest one from GitHub's merged PRs, not from `result`.
-- It is a stop if any `verify` entry says `failed`, or if there's no entry at all. **A later pass doesn't clear it**, so running `orch-merge` again can finish the paperwork but can't restart autonomy.
+- `orch-merge` that finds its PR already merged, with `authorised` set and no `verify` entry, adds `interrupted` **before** it verifies again.
+- It is a stop if any `verify` entry says `failed` or `interrupted`, or if there's no entry at all. **A later pass doesn't clear it**, so running `orch-merge` again can finish the paperwork but can't restart autonomy.
 - Three autonomous merges reverted in 30 days is also a stop. A revert PR's body has the line `Reverts: #<n>`.
 - The human clears a stop by having its PR number added to `AUTO_MERGE_RESUMED`. For the reverts rule, that is the latest reverted PR.
 
@@ -134,7 +143,7 @@ A commit that loosens a gate setting has a `Human: "<quote>"` line in its messag
 
 - **Ledger:** a `## Cleanup` table with columns `ID | Module | Finding | Evidence | PR | Date | Deferred | Status`.
 - **Plan template:** each task gets `- **Stands alone:** yes | no, with <tasks>`.
-- **Merge alert key:** `merge:<owner>/<repo>#<n>@<full sha>`, in lower case.
+- **Mybuddy support check:** `buddy supports merge-records` exits `0` once Mybuddy sends merge alerts from gate records. Older versions exit with an error, which means no.
 - **Runner check:** `orch-runners` prints one JSON object with `visibility`, `owner`, `blacksmithInstalled` (`true`, `false` or `"unknown"`) and `mismatches` (`file`, `line`, `runner`, `expected`). A runner name it can't resolve from a matrix or variable is listed as `unresolved`.
 
 ## Verification risks
@@ -153,7 +162,7 @@ A commit that loosens a gate setting has a `Human: "<quote>"` line in its messag
 - **Owns:** `scripts/orch-gate` (new), `scripts/orch-merge`, `hooks/lib.sh`, `tests/gate-test.sh` (new), `tests/scripts-test.sh`
 - **Acceptance:** spec section C and the whole contract above, except `lead-guard` and `orch-runners`; every `orch-gate` and `orch-merge` acceptance criterion
 - **Verify:** `bash tests/gate-test.sh`, `bash tests/scripts-test.sh`, `bash tests/hooks-test.sh`
-- **Notes:** Bash and `jq`, in the style of `orch-merge`. Paginate everything read from GitHub, and refuse an incomplete list. Merges into `orch/NNNN-int` don't use the gate. If the band changes between `check` and `final`, refuse with the number of reviews now needed. Test each decision row, an interruption before and after `authorised`, the merge and `result`, later commits on main, and running recovery twice.
+- **Notes:** Bash and `jq`, in the style of `orch-merge`. Paginate everything read from GitHub, and refuse an incomplete list. Merges into `orch/NNNN-int` don't use the gate. If the band changes between `check` and `final`, refuse with the number of reviews now needed. Test each decision row, an interruption before and after `authorised`, the merge and `result`, later commits on main, and running recovery twice before any other gate run. Test each `kind`, a sibling task left out of `group`, and an adopted PR with a recovered prose review.
 
 ### T2: Guarding the settings, and the runner check
 - **Depends on:** —
@@ -196,9 +205,9 @@ A commit that loosens a gate setting has a `Human: "<quote>"` line in its messag
 - **Kind:** impl
 - **Risk:** low
 - **Owns:** `scripts/orch-ledger`, `tests/scripts-test.sh` (after T1 has merged)
-- **Acceptance:** a merge wait notifies once, using the merge alert key
+- **Acceptance:** with a Mybuddy that supports merge records, a merge wait sends nothing from `orch-ledger`, and Mybuddy's own alert is the only one
 - **Verify:** `bash tests/scripts-test.sh`
-- **Notes:** `orch-ledger` sends plain text today, which Mybuddy can't match to its own alerts. Pass the key when the installed Mybuddy accepts it. When it doesn't, send what it sends now: a double alert is better than none.
+- **Notes:** `orch-ledger` sends plain text today, which can't be approved by replying. Mybuddy's alert can, so that is the one to keep, even though it can come up to 10 minutes later. Skip only a wait on a merge whose PR has a gate record. Every other `human:` wait, and any Mybuddy without support, works as it does now.
 
 ### T6: Install, upgrade and release
 - **Depends on:** T1, T2, T3, T4, T5, T5b
@@ -214,7 +223,7 @@ A commit that loosens a gate setting has a `Human: "<quote>"` line in its messag
 - **Kind:** impl
 - **Risk:** high
 - **Owns:** its own spec, plan and PR in that repo, through its lead
-- **Acceptance:** spec section F and its two acceptance criteria; `buddy notify --text` accepts the merge alert key and sends one alert per key
+- **Acceptance:** spec section F and its two acceptance criteria; `buddy supports merge-records` exits `0`; a merge alert built from a record can be approved by replying to it, and goes out once per PR and head
 - **Verify:** `bun run ci`
 - **Notes:** It reads the record and never writes it. It ships after the v14 release, with prompting switched off at first. `merge: ask` for other repos can go in earlier, because it only tightens.
 
