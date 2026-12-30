@@ -2,7 +2,7 @@
 
 - **Status:** draft
 - **Author:** lead (Claude) · **Date:** 2026-12-30
-- **Base:** kit v13 (PR #31), which must merge first. This builds on `orch-merge`, `LEAD.md` and the autonomy levels
+- **Base:** kit v13, merged in #31 on 2026-12-30. This builds on `orch-merge`, `LEAD.md` and the autonomy levels
 - **Companion:** a change to `pepperhorn/mybuddy` (section F), specced and shipped there
 
 ## Problem
@@ -72,7 +72,7 @@ Take the first row that matches:
 |---|---|---|
 | high | one-way, or impact 3, or score 6 or more | the human decides |
 | medium | score 3–4 | eligible up to 250 lines |
-| low | score 1–2 | eligible up to 1,000 lines |
+| low | score 1–2 | eligible up to 1,000 lines, or more for an item approved at `item` or `e2e` |
 
 A missing or malformed rating counts as high. If two reviewers differ, the stricter rating applies.
 
@@ -86,7 +86,7 @@ A missing or malformed rating counts as high. If two reviewers differ, the stric
 | `small` | this section's rules, up to `AUTO_MERGE_MAX_LINES` and never above 250 |
 | `policy` | this section's rules in full |
 
-So `item` and `e2e` no longer mean "no line limit". They still decide planning, dispatch and follow-ups. A swarm's shard merges into its integration branch keep v13's rules. The final PR into the main branch goes through this gate at its full size.
+At `gated`, and for quick items, 1,000 lines is the ceiling. If the human approved the item to run at `item` or `e2e`, a PR over 1,000 lines may merge under the 501–1,000 rules. Every other limit still applies at those levels, which also decide planning, dispatch and follow-ups. A swarm's shard merges into its integration branch keep v13's rules. The final PR into the main branch goes through this gate at its full size.
 
 `orch-gate` makes two separate decisions.
 
@@ -105,7 +105,8 @@ So `item` and `e2e` no longer mean "no line limit". They still decide planning, 
 | up to 250 | one review | one review | human |
 | 251–500 | one review and targeted regression tests | human | human |
 | 501–1,000 | two reviews, targeted regression tests and a written justification | human | human |
-| over 1,000 | human | human | human |
+| over 1,000, item approved at `item` or `e2e` | two reviews, targeted regression tests and a written justification | human | human |
+| over 1,000, anything else | human | human | human |
 
 The human also decides when any of these is true:
 
@@ -115,7 +116,7 @@ The human also decides when any of these is true:
 - **Scope or subsystem.** The reviewer didn't answer both `Scope: inside` and `Protected: none`. `Protected` covers v13's tripwires by meaning, not filename: auth, permissions, secrets, payments, schema, production data, CI, deploys, dependencies and public APIs.
 - **Protected paths.** The diff touches one, including the old name of a renamed file. The defaults cover CI workflows, migrations, env and secret files, Docker and deploy config, auth, payments, dependency manifests and lockfiles, plus `.ph-orch.json`, `AGENTS.md` and `LEAD.md`. `PROTECTED_PATHS` adds more.
 - **Deploys.** `MERGE_DEPLOYS` is `unknown` or missing. `yes` allows only low-risk PRs of up to 250 lines.
-- **Stopped, or not yet at this rollout stage** (below, and section G).
+- **Stopped, or not yet at this rollout stage** (below, and section H).
 
 **Human approval** lifts these limits for one PR at one full SHA. It must come from the human in the lead's own thread or through a relay that `buddy-verify` confirms, as in v13. The record quotes it with its source. If the head moves, it lapses.
 
@@ -167,9 +168,17 @@ Its sweep keeps running every 10 minutes and gains one job: get stalled PRs movi
 - **Non-ph-orch repos.** Set `merge: ask`. That gate doesn't check for a review, so turning dry run off as things stand could merge unreviewed PRs.
 - Prompting gets its own on switch, so it can go live while everything else stays in dry run.
 
-### G. Rollout
+### G. CI runners
 
-1. Merge v13, and use it for real merges with approval first. `orch-merge` hasn't yet merged a real PR.
+Private repos run CI on Blacksmith, and public repos on GitHub's own runners.
+
+- `orch-init` and `orch-sweep` compare the repo's visibility with every `runs-on`, including runner names in a matrix or variable, and report a mismatch. The fix is a normal PR. Changing CI is a tripwire, but the human has approved this one change.
+- Blacksmith needs its GitHub app installed on the organisation that owns the repo. Where it isn't, the sweep reports that and changes nothing, because the jobs would wait forever.
+- A repo that becomes public or private gets the matching change.
+
+### H. Rollout
+
+1. Use v13 for real merges with approval first. `orch-merge` hasn't yet merged a real PR.
 2. **`shadow`.** The gate records what it would decide. The human still merges. Check it against at least 10 PRs.
 3. **`first`.** Live up to 250 lines at low risk, in repos the human picks. They need `MERGE_DEPLOYS: no` and either CI or a confirmed `VERIFY_CMD`.
 4. **`full`.** Everything in section C, after 10 autonomous merges with no revert.
@@ -202,11 +211,17 @@ Its sweep keeps running every 10 minutes and gains one job: get stalled PRs movi
 
 - [ ] The review and dispatch skills carry the three finding classes, the narrowing rule and the stop sign, and the brief asks for `Door:` and `Risk:`.
 - [ ] The sweep files, merges and proposes cleanup rows at the thresholds above.
+- [ ] A low-risk PR of 1,200 lines goes to the human at `gated`, and is allowed at `item` with two reviews, targeted tests and a justification.
+- [ ] The runner check flags a private repo on GitHub runners and a public one on Blacksmith, and proposes no change where Blacksmith isn't installed.
 - [ ] Mybuddy prompts once per head, including in a thread with no new activity. `reconcile` accepts the marker and `buddy-verify` rejects it as a decision.
 - [ ] A PR that needs the human produces one alert, even if its record is missing.
 
+## Decisions by the human (2026-12-30)
+
+1. The 1,000-line stop doesn't apply to an item already approved to run on its own (`item` or `e2e`).
+2. `orch-merge`'s own test of the combined result is enough. No server-enforced freshness or merge queue.
+3. Private repos use Blacksmith and public repos use GitHub's runners.
+
 ## Open questions
 
-1. Does the 1,000-line stop apply to an item approved at `item` or `e2e`? v13 sets no limit there. This draft applies it everywhere, as the policy says. On recent numbers that leaves about 1 PR in 7 for the human on size alone.
-2. Is `orch-merge`'s own test of the combined result enough, instead of GitHub enforcing an up-to-date branch or a merge queue? Suggested: yes. Enforcing it would need a new commit, and so a new review, each time the main branch moves, and the lead's ledger updates move it often. The known gap above is the cost.
-3. Which repos go live first? Suggested: `new-rangesevents`, which has CI, once it's confirmed that a merge doesn't deploy it automatically (it is deployed through Coolify). Then `scale-to-song`, which has no CI but whose `VERIFY_CMD` runs typecheck, tests and build, once the human confirms that command and its deploy setting. Not `mybuddy`: it runs from its main checkout, so a merge goes live as soon as that checkout updates.
+1. Which repos go live first? Suggested: `scale-to-song`, once the human confirms its `VERIFY_CMD` (typecheck, tests and build) and that nothing deploys from it. It isn't among the Coolify apps. `new-rangesevents` can't be in the `first` stage: Coolify deploys its main branch to production automatically. `mybuddy` can't either, because it runs from its main checkout.
