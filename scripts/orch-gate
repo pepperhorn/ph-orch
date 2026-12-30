@@ -112,6 +112,7 @@ read_comments() { pr_gql "$1" comments "$COMMENT" "${2:-$PR}"; }
 
 read_pr() { # the PR, open and into the main branch, or stop
   ph_cli_pr "$PR" || unread "can't read PR $PR: $(ph_said "$PH_TMP/err")"
+  [ "$FORK" = false ] || refuse "outside PR #$PR: only a confirmed same-repo PR can go through orch-gate"
   [[ "$URL" =~ ^https?://[^/]+/([^/]+)/([^/]+)/pull/$PR$ ]] || unread "can't read the repo from $URL"
   OWNER="${BASH_REMATCH[1]}" NAME="${BASH_REMATCH[2]}"
   [ "$PR_BASE" = "$MAIN" ] || refuse "the PR targets $PR_BASE. The gate is only for merges into $MAIN"

@@ -213,6 +213,7 @@ You control it in `.ph-orch.json`. Loosening a setting needs your words in the c
 - **A bug in the kit** is fixed with a new kit version. Don't revert the release: that leaves upgraded projects on scripts without the gate.
 
 ## Rules worth knowing
+- The sweep reports PRs from forks or with unknown head repositories. Review one only if you ask for that PR, using GitHub's diff unless you explicitly ask to run its code.
 - Uncommitted files never reach worktrees, so the lead commits the spec, plan, and handoffs before dispatching.
 - Only the lead edits the ledger, and only on main. Code reaches main only through PRs.
 - All agents share one GitHub account, which can't approve its own PR, so verdicts are posted as review comments.

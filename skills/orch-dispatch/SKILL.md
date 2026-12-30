@@ -103,6 +103,8 @@ The gate needs the implementer's thread and vendor, fix rounds the thread, and c
    - **`done` or `partial` with `pr=none`**: resume the implementer to push and open the PR.
 
 ### Resuming an implementer (blocked answers and fix rounds)
+When there is a PR, confirm its `isCrossRepository` is the boolean `false` before resuming or replacing the implementer. For outside PRs, follow `orch-sweep` §2.
+
 Send the follow-up with `t3_thread_send` to the logged `childThreadId`. Then run `orch-ledger set <K> --status <status> --waiting "child <clientRequestId>" --log "<why, and any new task ID>"`, with status `dispatched` after a blocked answer and `changes-requested` for a fix round.
 
 If the child thread is gone, make a fresh `delegate_task` with `isolation:"worktree"` (round `rN`). `<head>` is the PR's `headRefName` (`gh pr view <n> --json baseRefName,headRefName`), or the handoff's branch before there is a PR. The start point is `$REMOTE/<head>` if that branch was pushed (`git ls-remote $REMOTE <head>`), otherwise the last head SHA in the ledger.
@@ -110,6 +112,8 @@ If the child thread is gone, make a fresh `delegate_task` with `isolation:"workt
 Its brief names the PR base and `<head>`, and says: `git fetch $REMOTE`, then `git switch -c <local> --no-track <start point>`. `<local>` is `<head>-rN`, or `orch/K-<slug>-rN` if `<head>` isn't an `orch/` branch. It then reads the answers or review with `git show <sha>:<path>` (put both in the brief), works, runs `git push $REMOTE HEAD:<head>`, opens the draft PR if there is none, and ends with the same `RESULT` line. Record it as in C, with `<local>`.
 
 ## E. Review rounds (on the PR)
+Confirm the PR's `isCrossRepository` is the boolean `false` before sizing it or dispatching a review. For outside PRs, follow `orch-sweep` §2.
+
 Pick the tier and the route from `LEAD.md` §Review routing and tiers, and log the tier. If no eligible reviewer resolves, tell the human.
 
 **1. Size.** Keep the gate's input in a file outside the checkout, current until the merge. If lost, rebuild it from the log or `input` in the PR's gate comment. `reviews` starts as `[]`, `humanApproval` as `null`.
@@ -126,7 +130,7 @@ Pick the tier and the route from `LEAD.md` §Review routing and tiers, and log t
 
 Then run `orch-gate size <n> --input <input file>`. `reviewsNeeded` is the number of seats, and `size.related` lists the other PRs in the total.
 
-**2. Delegate.** Each round is a **new** `delegate_task` per seat: `role:"review"`, `isolation:"worktree"`, `clientRequestId: "K-review-rN-<a|b>"`. A single review is seat `a`. For two, start both in one turn, from two vendors that aren't the implementer's. If only one such vendor resolves, start two sessions on it, and the gate asks the human. Neither sees the other's findings until both return, and a seat added later isn't told them. A round is `full` until that seat has a parsed review and its vendor has read the whole PR, then `delta`. Every seat you have used reviews every new head. `<head ref>` is the PR's `headRefName`, or `refs/pull/<n>/head` if that branch isn't on `$REMOTE` (a fork). Brief:
+**2. Delegate.** Each round is a **new** `delegate_task` per seat: `role:"review"`, `isolation:"worktree"`, `clientRequestId: "K-review-rN-<a|b>"`. A single review is seat `a`. For two, start both in one turn, from two vendors that aren't the implementer's. If only one such vendor resolves, start two sessions on it, and the gate asks the human. Neither sees the other's findings until both return, and a seat added later isn't told them. A round is `full` until that seat has a parsed review and its vendor has read the whole PR, then `delta`. Every seat you have used reviews every new head. `<head ref>` is the PR's `headRefName`. Brief:
 ```
 You are the reviewer for K, round <N>, seat <a|b>. Tier: <light|standard|high>. Do not edit files, read the ledger or call GBrain.
 <two seats only: This is one of two reviews of this head, so work blind.>

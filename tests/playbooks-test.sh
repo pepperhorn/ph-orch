@@ -82,6 +82,7 @@ cat > "$T/first/gh" <<'EOG'
 # What the other fake doesn't know: the merged PRs of $FAKE/merged.json, a PR with its comments, a merge into another
 # base than main, and the repo for orch-runners
 case "$*" in
+  "pr list --state open --json "*) cat "$FAKE/open.json" ;;
   "pr view "*" --json number,mergedAt,reviews") jq -ce --argjson n "$3" '.[] | select(.number == $n)' "$FAKE/merged.json" ;;
   "pr view "*" --json number,url,state,headRefOid,comments") jq -c --arg h "$(git -C "$FAKE/../origin.git" rev-parse "refs/pull/$3/head")" '{number, url, state, headRefOid:$h, comments}' "$FAKE/prs/$3.json" ;;
   "pr merge "*) p="$FAKE/prs/$3.json"; base="$(jq -r .base "$p")"; [ "$base" != main ] || exec "$FAKE/../bin/gh" "$@"
@@ -408,6 +409,14 @@ if part spec; then   # orch-spec: the author's branch, and the lead that merges 
 fi
 if part sweep; then   # orch-sweep around the Cleanup table
   fresh; onmain "mkdir -p docs/handoffs; echo x > docs/handoffs/0007-x--codex-to-lead.md" docs
+  cat > "$FAKE/open.json" <<'JSON'
+[{"number":10,"isCrossRepository":true,"title":"Outside","author":{"login":"guest"},"url":"https://github.com/o/r/pull/10"},
+ {"number":11,"title":"Unknown","author":{"login":"guest"},"url":"https://github.com/o/r/pull/11"},
+ {"number":12,"isCrossRepository":false,"title":"Same repo","author":{"login":"member"},"url":"https://github.com/o/r/pull/12"}]
+JSON
+  play orch-sweep 'gh pr list --state open --json'
+  same "sweep: only same-repo PRs are adoption candidates" "$(jq -c '[.sameRepo[]?.number]' <<< "$O" 2>/dev/null)" '[12]'
+  same "sweep: outside and unknown PRs have the metadata for the report" "$(jq -c '[.outside[]? | [.number,.author,.url,.title]]' <<< "$O" 2>/dev/null)" '[[10,"guest","https://github.com/o/r/pull/10","Outside"],[11,"guest","https://github.com/o/r/pull/11","Unknown"]]'
   runs "sweep: settings, pull and the ledger's size" orch-sweep 'wc -c "$LEDGER"'; same "sweep: measures the ledger" "$(tail -n 1 <<< "$O")" "$(wc -c < "$R/$L") $L"
   gives "sweep: the newest return handoffs" docs/handoffs/0007-x--codex-to-lead.md orch-sweep 'ls -t <DOCS>' '<DOCS>' docs
   gives "sweep: worktrees" "$(git -C "$R" worktree list)" orch-sweep 'git worktree list'; git -C "$R" branch orch/0009-z; git -C "$R" branch t3/a; git -C "$R" branch other; gives "sweep: branches" $'orch/0009-z\nt3/a' orch-sweep 'git for-each-ref'

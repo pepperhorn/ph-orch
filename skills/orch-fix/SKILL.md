@@ -5,7 +5,7 @@ description: Implementer fix-round playbook (Claude or Codex) for failing PR che
 
 # orch-fix
 
-You're in your own worktree. Before anything else, get the PR's real base and head: `gh pr view <n> --json baseRefName,headRefName`. They are `<base>` and `<head>` below. Before there is a PR, use the **PR base** and **Branch** in your handoff. Don't assume main or a branch name: a swarm shard's base is its integration branch, an adopted PR can have any head, and your local branch may be a `-rN` replacement. Run `git fetch <REMOTE> <base>`, and compare with `<REMOTE>/<base>`.
+You're in your own worktree. Before anything else, read the PR's base, head, and `isCrossRepository` with `gh pr view <n> --json baseRefName,headRefName,isCrossRepository`. Only proceed on a PR whose `isCrossRepository` is the boolean `false`. For an outside PR, follow `orch-sweep` §2. Before there is a PR, use the **PR base** and **Branch** in your handoff. Don't assume main or a branch name: a swarm shard's base is its integration branch, an adopted PR can have any head, and your local branch may be a `-rN` replacement. Run `git fetch <REMOTE> <base>`, and compare with `<REMOTE>/<base>`.
 
 Push with `git push <REMOTE> HEAD:<head>`. Touch only files you own. Never push to main or to the PR's base, never force-push, and never watch or poll checks.
 

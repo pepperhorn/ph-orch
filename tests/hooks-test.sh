@@ -15,7 +15,8 @@ cat > "$T/bin/gh" <<'EOF'
 [ -n "${FAKE_GH_FAIL:-}" ] && exit 1
 [[ "$*" == *headRefName* ]] || exit 1
 [ -z "${FAKE_GH_PR:-}" ] || { echo "$FAKE_GH_PR"; exit; }
-echo '[{"number":5,"title":"tracked by hash","headRefName":"fix/hash"},
+jq 'map(.isCrossRepository = false)' <<'JSON'
+[{"number":5,"title":"tracked by hash","headRefName":"fix/hash"},
 {"number":7,"title":"tracked by url","headRefName":"fix/url"},
 {"number":9,"title":"stray pr","headRefName":"orch/0001-t10-stray"},
 {"number":12,"title":"prefix of 123","headRefName":"fix/prefix"},
@@ -26,7 +27,8 @@ echo '[{"number":5,"title":"tracked by hash","headRefName":"fix/hash"},
 {"number":77,"title":"tracked in done","headRefName":"fix/done"},
 {"number":99,"title":"only in suggestions","headRefName":"fix/suggested"},
 {"number":100,"title":"only in suggestions by url","headRefName":"fix/suggested-url"},
-{"number":101,"title":"branch matches only a done row","headRefName":"orch/0010-done"}]'
+{"number":101,"title":"branch matches only a done row","headRefName":"orch/0010-done"}]
+JSON
 EOF
 chmod +x "$T/bin/gh"
 export PATH="$T/bin:$PATH" PH_ORCH_PR_CACHE_TTL=0 PH_ORCH_AUTOUPDATE=0   # no real kit updates from the session tests
@@ -494,11 +496,51 @@ o="$(stop s5 "$T/wt")"; [ -z "$o" ] && ok "stop: linked worktree silent" || bad 
 # --- session-start ---------------------------------------------------------------
 write_ledger; jq '.SWEEP_PRS=true' .ph-orch.json > .p && mv .p .ph-orch.json
 ss() { j --arg c "$1" --arg s "$2" --arg t "${3:-}" '{cwd:$c,source:$s,transcript_path:$t}' | bash "$H/session-start.sh"; }
+outside='[{"number":31,"headRefName":"fix/outside","isCrossRepository":true,"title":"OUTSIDE TITLE"},
+{"number":32,"headRefName":"fix/missing","title":"MISSING FIELD TITLE"},
+{"number":33,"headRefName":"fix/invalid","isCrossRepository":"false","title":"INVALID FIELD TITLE"}]'
+inside='{"number":34,"headRefName":"fix/inside","isCrossRepository":false,"title":"same repo title"}'
+cp docs/wip/LEDGER.md "$T/ledger-before-pr-test"
+: > docs/wip/LEDGER.md
+o="$(FAKE_GH_PR="$outside" stop outside)"
+[ -z "$o" ] && ok "stop: outside and unknown PRs leave the lead free to stop" || bad "stop: outside and unknown PRs leave the lead free to stop" "$o"
+cat > docs/wip/LEDGER.md <<'EOF'
+## Active
+| K | Status | Waiting on | PR |
+|---|---|---|---|
+| 0001 | in-review | lead: review | https://github.com/o/r/pull/31 |
+EOF
+o="$(FAKE_GH_PR="$outside" stop outside)"
+[ -z "$o" ] && ok "stop: a previously adopted outside PR leaves the lead free to stop" || bad "stop: a previously adopted outside PR leaves the lead free to stop" "$o"
+o="$(FAKE_GH_PR="$outside" ss "$R" startup)"
+if [[ "$o" == *"3 outside PR(s) (#31, #32, #33)"* && "$o" != *TITLE* && "$o" != *orch-sweep* ]]; then
+  ok "session: reports outside PRs by number without titles or a sweep nudge"
+else bad "session: reports outside PRs by number without titles or a sweep nudge" "$o"; fi
+: > docs/wip/LEDGER.md
+mixed="$(jq --argjson inside "$inside" '. + [$inside]' <<< "$outside")"
+o="$(FAKE_GH_PR="$mixed" stop outside)"
+if jq -e '.decision == "block" and (.reason | contains("PR #34 not in the ledger: same repo title"))' <<< "$o" >/dev/null && [[ "$o" != *TITLE* && "$o" != *"#31"* && "$o" != *"#32"* && "$o" != *"#33"* ]]; then
+  ok "stop: only the untracked same-repo PR blocks"
+else bad "stop: only the untracked same-repo PR blocks" "$o"; fi
+cat > docs/wip/LEDGER.md <<'EOF'
+## Active
+| K | Status | Waiting on | PR |
+|---|---|---|---|
+| 0001 | in-review | lead: review | #31, #34 |
+EOF
+o="$(FAKE_GH_PR="$mixed" stop outside)"
+jq -e '.decision == "block" and (.reason | contains("0001 (in-review): lead: review"))' <<< "$o" >/dev/null &&
+  ok "stop: a ledger row with same-repo work still blocks" || bad "stop: a ledger row with same-repo work still blocks" "$o"
+mv "$T/ledger-before-pr-test" docs/wip/LEDGER.md
 o="$(ss "$R" startup)"; m="$(printf '%s' "$o" | jq -r '.hookSpecificOutput.additionalContext // empty')"
 if [[ "$m" == *"3 ledger item(s) need you"* && "$m" != *0011-t4* && "$m" == *"5 open PR(s) not in the ledger (#9, #12, #99, #100, #101)"* && "$m" == *orch-sweep* ]]; then ok "session: lead status summary"; else bad "session: lead status summary" "$o"; fi
 printf '%s\n' '[{"number":21,"title":"tracked by branch only"}]' > .git/ph-orch-prs.json
 o="$(PH_ORCH_PR_CACHE_TTL=300 ss "$R" resume)"
 [[ "$o" == *"#9, #12, #99, #100, #101"* ]] && ok "session: refreshes PR cache without head branches" || bad "session: refreshes PR cache without head branches" "$o"
+printf '%s\n' '[{"number":31,"title":"OLD CACHE TITLE","headRefName":"fix/outside"}]' > .git/ph-orch-prs.json
+o="$(FAKE_GH_PR="$mixed" PH_ORCH_PR_CACHE_TTL=300 ss "$R" resume)"
+[[ "$o" == *"3 outside PR(s) (#31, #32, #33)"* && "$o" == *"open PR(s) not in the ledger (#34)"* && "$o" != *TITLE* ]] &&
+  ok "session: refreshes PR cache without source classification" || bad "session: refreshes PR cache without source classification" "$o"
 o="$(ss "$R" resume)"; [ -n "$o" ] && ok "session: resume also reports" || bad "session: resume also reports" "$o"
 [[ "$m" == *"set up with kit unknown"*"orch-init"* ]] && ok "session: old kitVersion offers upgrade" || bad "session: old kitVersion offers upgrade" "$m"
 [[ "$(ss "$R" resume)" != *"set up with kit"* ]] && ok "session: upgrade offer only on startup" || bad "session: upgrade offer only on startup"

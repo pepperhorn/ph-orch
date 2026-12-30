@@ -72,6 +72,7 @@ head_moved() { note --arg h "$PR_HEAD" '.evidence.head = $h'; report head-moved 
 # refresh: read the PR again and stop if it is no longer the one that was asked for
 refresh() {
   ph_cli_pr "$PR" || fail "can't read PR $PR: $(ph_said "$PH_TMP/err")"
+  [ "$FORK" = false ] || refuse "outside PR #$PR: only a confirmed same-repo PR can be merged by orch-merge"
   [ "$PR_BASE" = "$BASE" ] || refuse "the PR targets $PR_BASE, not $BASE"
   [ "$STATE" != CLOSED ] || refuse "the PR is closed"
   [ "$PR_HEAD" = "$SHA" ] || head_moved

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stop hook (Claude Code + Codex): while the lead has outstanding ledger work or untracked open
-# PRs, block the stop and list them. Releases after STOP_MAX_BLOCKS identical blocks so it can't wedge.
+# same-repo PRs, block the stop and list them. Releases after STOP_MAX_BLOCKS identical blocks so it can't wedge.
 . "$(dirname "$(readlink -f "$0")")/lib.sh" 2>/dev/null || exit 0
 ph_read_input
 ph_lead_context || exit 0
@@ -12,13 +12,15 @@ cur="$(cat "$state" 2>/dev/null)"
 printf '%s' "$cur" | jq -e 'type == "object"' >/dev/null 2>&1 || cur='{}'
 save() { printf '%s' "$cur" | jq "$@" > "$state.tmp.$$" 2>/dev/null && mv -f "$state.tmp.$$" "$state" 2>/dev/null; }
 
-items="$(ph_ledger_needs_lead)"
+open_prs="$(ph_open_prs)"
+outside="$(ph_outside_prs <<< "$open_prs")"
+items="$(ph_ledger_needs_lead "$outside")"
 mapfile -t up < <(ph_bad_unpushed)
 if [ "${#up[@]}" -gt 0 ]; then
   items="code commits on $(ph_cfg MAIN_BRANCH main) not on $(ph_remote_main): $(ph_list "${up[@]}"). Undo with git reset --soft $(ph_remote_main) and dispatch the code${items:+
 $items}"
 fi
-prs="$(ph_untracked_prs)"
+prs="$(ph_untracked_prs <<< "$open_prs")"
 if [ -z "$items" ] && [ -z "$prs" ]; then
   [ -f "$state" ] && save --arg s "$sid" 'del(.[$s])'
   exit 0
