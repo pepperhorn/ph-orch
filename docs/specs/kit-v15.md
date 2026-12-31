@@ -44,7 +44,7 @@ At setup, migration or route change show recipients and review consequences. Sav
 
 On Alibaba use `qwen4-max` or `deepseek-v4-pro-0813` with `{}`. Use `null` for disabled optional roles. A missing required role blocks its assignment. Drop alternate rows and free-form overrides from new plans.
 
-**Outages.** Offer one optional backup per role in `FALLBACKS`, keyed by role including derived `challenge`, `highOpenAI`, `highAnthropic` and `final`. Require explicit approval for each. Use only on confirmed unavailability or exhaustion. Recheck independence and log cause, targets and vendors. A lost reply or low balance never triggers a switch. No eligible substitute means wait and notify the human. A lead change needs the human to open the new thread. An architect change still needs §B.
+**Outages.** Offer one optional backup per role in `FALLBACKS`, keyed by role including derived `challenge`, `highOpenAI`, `highAnthropic` and `final`. Require explicit approval for each. Use only on confirmed unavailability or exhaustion. Recheck independence and log cause, targets and vendors. A lost reply or low balance never triggers a switch. When only one outside vendor resolves, log `single-seat` for plan review or use two fresh sessions from that vendor for a two-seat PR with human merge approval. If a required role still cannot be filled, wait and notify the human. A lead change needs the human to open the new thread. An architect change still needs §B.
 
 ### B. Who answers and owns the work
 
@@ -61,14 +61,14 @@ Replace inline authorship with one continuing `delegate_task` per planned item (
 
 The architect runs `orch-grill` one batch per turn. The lead relays each batch intact, once each way, through summary confirmation, section sign-offs, §C and approval of spec and autonomy together. On request or standing authorisation, link the same architect for direct conversation. Verify actual human turns and keep `orch-spec` §A's handback checks and narrow autonomy exception. Below `e2e` get plan approval again after edits unless the human explicitly included meaning-preserving wording fixes. Log the two revisions and reason. Any doubt requires sign-off. Required plan reviews still cover every new blob.
 
-Recover a lost thread on the same model from a written handoff and verified tip. If the design premise fails, stop dependent work. Switching architects needs a human decision, retiring the old writer and a committed handoff of decisions, rationale, alternatives, open findings, SHA and next action. Reopen a redesign as draft.
+Recover a lost thread on the same model from a written handoff and verified tip. If the design premise fails, stop dependent work. Switching architects needs a human decision, retiring the old writer and a committed handoff of decisions, rationale, alternatives, open findings, SHA and next action. Confirm a different-vendor challenger with every architect switch, including a backup, overriding the default challenge route if needed. Reopen a redesign as draft.
 
 ### C. Challenge before approval
 
 The lead runs `orch-spec` §D for **every** planned draft, even low-risk `gated`. Quick fixes skip this. Keep v14's plan review triggers and seats. By default Opus challenges Astra, joined by DeepSeek for required plan review. Use fresh different-vendor reviewers.
 
 1. Budget one fresh read per challenge. Give each reviewer the pinned document, original human request verbatim and corrections in order. Redact secrets. Keep raw requests out of commits. Supply settled constraints without author commentary, peer findings or conversation history. From round two include earlier findings and dispositions. Reopen settled points only on new evidence.
-2. Each reviewer compares requirements to the document and records findings by ID in its completed reply before seeing responses to this round. Log thread, vendor, blob, IDs and verdict. Wait for all seats before sharing.
+2. Each reviewer compares requirements to the document and records findings by ID in its completed reply before seeing responses to this round. Log thread, vendor, blob, IDs and verdict. Wait for all seats before sharing. Remove challenger worktrees only after reconciliation. If a challenger is lost, get a fresh independent challenge before sending the disputed response.
 3. The architect reconciles each ID. On rejection return the evidence to the challenger for one reply. Close only explicit withdrawals without a ruling and list them for the human. Otherwise show both sides and the reply to the human for a ruling. Silence leaves it open.
 4. Apply v14 freshness and approval tests. A settled `REVISE` on a current spec meets the review gate. A plan needs every appointed seat's `APPROVED` on the current blob. After three unsuccessful rounds stop for human rulings, then allow one confirmation round on rulings and edits. Broader changes restart full review. If confirmation fails, ask whether to cut scope, change architect or park. No ruling substitutes for review.
 
@@ -83,11 +83,13 @@ Use model vendors even through another provider. Sol and Astra share OpenAI, Son
 | DeepSeek | Sonnet, Sol | Opus, Astra |
 | Qwen | Sonnet, DeepSeek | Opus, DeepSeek |
 
-For `light` Qwen work prefer DeepSeek first. Simple alone never qualifies for `light`. Use a fresh architecture session for high review. Disclose when the review model also designed the item.
+For all `light` work use the ordinary seats with DeepSeek moved first unless it wrote the code or is unavailable. Simple alone never qualifies for `light`. Use a fresh architecture session for high review. Disclose when the review model also designed the item.
 
-**Final implementation.** Name the last task into main in the plan. Once the others land, fresh Opus checks the whole item, including that PR at its exact head, against the original request and corrections. Repeat on a new head. On a single-vendor PR put Opus first unless Anthropic built it. For Anthropic keep the outside seats and run a separate, labelled same-vendor Opus assessment first. This extra read posts no review and fills no seat. The outside reviewers must assess its findings after their blind pass and before posting. A different final model needs an explicit waiver of Opus in the backup approval. A missing final check blocks merge.
+**Final implementation.** For plans approved under v15 only, name the last task into main and require this check subject to the legacy exception in Upgrade path. Once the others land, fresh Opus checks the whole item, including that PR at its exact head, against the original request and corrections. On later heads check the delta and open findings, retaining any required full reads. On a single-vendor PR put Opus first unless Anthropic built it. For Anthropic keep the outside seats and run a separate, labelled same-vendor Opus assessment first. This extra read posts no review and fills no seat. After their blind pass and before posting, outside reviewers answer each assessment finding by ID and take rejected blockers to the human through the lead. A different final model needs an explicit waiver of Opus in the backup approval. A missing required final check blocks merge.
 
-**Mixed PRs.** Keep the actual writers in the log and `unknown` in the gate. For OpenAI plus Anthropic use DeepSeek first and fresh Opus when a second seat is needed. If Alibaba and any approved outside backup are unavailable, use fresh Opus and Astra together even below 501 lines. Label shared-vendor coverage `same-vendor fresh session, not an outside view`. Every mixed seat reads the whole PR. At `high` any shared-vendor seat needs explicit human opt-in to this change from v14 routing. Without it keep outside reviewers or wait. For other mixes choose the first non-writing vendors from Opus, Astra, DeepSeek. For final checks use the Opus seat if present, otherwise the separate assessment. All mixed merges into main need human approval for the exact head, separate from routing consent.
+An unmet original requirement blocks the last PR even when the gap is in a merged task. The last PR's writer fixes it within the task's files or, if other files must change, the architect adds a task that lands first.
+
+**Mixed PRs.** Keep the actual writers in the log and `unknown` in the gate. For OpenAI plus Anthropic use DeepSeek first and fresh Opus when a second seat is needed. If Alibaba and any approved outside backup are unavailable, use fresh Opus and Astra together even below 501 lines. Label shared-vendor coverage `same-vendor fresh session, not an outside view`. Every mixed seat reads the whole PR. Ask once per project at setup or migration and save `MIXED_HIGH_SAME_VENDOR` beside `FALLBACKS`. Only explicit `true` permits a shared-vendor seat at `high`. Otherwise use outside reviewers under §A or wait. For other mixes choose the first non-writing vendors from Opus, Astra, DeepSeek. For final checks use the Opus seat if present, otherwise the separate assessment. All mixed merges into main need human approval for the exact head, separate from routing consent.
 
 **One active writer per PR.** Opus owns UI tasks. The chosen builder owns inseparable mixed tasks with read-only Opus advice. The PR's writer fixes its findings, including UI issues. Separate UI work has its own task, branch and PR. The architect orders dependencies and names the integrated check owner.
 
@@ -99,7 +101,8 @@ The architect extracts independently testable mechanical tasks such as cases wit
 - Up to 250 additions plus deletions from the merge base with renames disabled. Exclude only handoffs. Unknown or binary changes fail. Verify actual size on return.
 - No design, UI, contracts, concurrency, data deletion, protected changes, dependencies, tripwires, swarms, reverts or adopted PRs.
 
-Use the simple route when enabled and available for eligible work. Otherwise use the normal owner. After one blocked, partial, oversized, out-of-scope or failed attempt (verification, CI or first blocker), stop the writer, recheck scope and transfer the exact head and evidence to the chosen builder under `orch-dispatch` §D. Preserve findings and round counts. Retaining work from both vendors adds another build, review and human merge decision.
+Use the simple route when enabled and available for eligible work. Otherwise use the normal owner. If the only issue is exceeding 250 lines, keep the in-scope, passing PR with its original writer and review at actual size.
+After one blocked, partial, out-of-scope or failed attempt (verification, CI or first blocker), have the original writer close any PR it opened and stop. Recheck scope and have the chosen builder restart from the task base on a new branch and PR under normal review and gate rules, carrying over evidence, findings and round counts but none of the code.
 
 **Capacity.** Add provider, model, role and effort to existing task launch logs and keep verdicts. Report directly available measured usage separately. Check headroom before new builds and prioritise reviews. When a current Codex window is visible, show remaining percent and reset. Warn at 20% or less, even on weekly windows. Claude token counts give no allowance. Missing or expired readings are unknown. No automatic holds or switches based on the warning.
 
@@ -122,7 +125,7 @@ Keep `orch-init` upgrade safeguards. Preserve all saved routes and pins. Ask aft
 Use one deterministic projection from template and config in `upgrade.sh` for validation, normal and preview renders, `old_block_rules` and `from_kit`. Compare previous managed text against committed settings. Derive stack lines and the `LEAD.md` table here only. Show each effective role's provider, model, options and fallback or disabled. Re-render on change. All playbooks use the same table.
 
 - With `ROLES` derive challenge, final and highOpenAI from UI, highAnthropic from architect. Invalid settings stop routing.
-- Without it, map the saved `SPEC`, `UI`, `IMPL`, `REVIEW`, `ALT_REVIEW`, `EXTRA_REVIEW` triples respectively to architect, UI, builder, reviewOpenAI, reviewAnthropic and outside. Challenge with the review route opposite the author's vendor. Keep `ARCH` and `ARCH_ALT` for high reviews. Leave new choices unset. In both modes honour old route names and kinds in existing plans through aliases from saved keys.
+- Without it, map the saved `SPEC`, `UI`, `IMPL`, `REVIEW`, `ALT_REVIEW`, `EXTRA_REVIEW` triples respectively to architect, UI, builder, reviewOpenAI, reviewAnthropic and outside. Challenge with the review route opposite the author's vendor. Keep `ARCH` and `ARCH_ALT` for high reviews. Use saved `UI` for `final` if it resolves to Opus. Otherwise retain v14 review and log the skipped final check. Leave other new choices unset. In both modes honour old route names and kinds in existing plans through aliases from saved keys.
 
 ## Delivery
 
@@ -142,16 +145,16 @@ Pilot the pinned integration tip on one isolated machine with automatic kit upda
 - [ ] **Script · G3** — Exercise §D's seat combinations with the gate fixtures at 500 and 501 lines, including a mixed outage. Verify human-only mixed merges and rejection of missing seats, stale heads and open blockers even with approval.
 - [ ] **Script · G1–G5** — Cap `wc -c template/AGENTS.md template/docs/LEAD.md skills/*/SKILL.md` combined at v14's 186,349 bytes, counting relocated required text too. Set a lower target after the pilot.
 - [ ] **Wording · G1, G2, G3** — Inspect briefs for quick exits, pure UI, handoffs, independent first findings, withdrawals, unsettled disputes, third-round recovery, plan edits and logged outages. No approval by proxy or vendor inferred from harness.
-- [ ] **Wording · G4–G5** — Check the plan template and examples for extraction at 250 lines, rejection at 251, mixed recovery cost, pnpm exceptions, database thresholds and both Directus conditions.
+- [ ] **Wording · G4–G5** — Check the plan template and examples for extraction at 250 lines, rejection of a 251-line estimate, size-only overruns, clean restarts, pnpm exceptions, database thresholds and both Directus conditions.
 - [ ] **Live · G1–G5** — Take a real planned item through startup, grill, challenge, sign-off, dispatch, review, merge and main verification with a Sol high Codex lead. Record integration SHA, the first challenge before author response, selected stack lines, all four hooks firing, actual T3 calls, revision order, roles, usage gaps, gate record and merged SHA. Demonstrate a factual question without a child, pure UI going only to Opus, the same architect returning, a simple task and final Opus coverage. Keep private evidence out of the public kit.
 
 ## Decisions for the human
 
 1. Ask at setup only or each new lead thread? **Each interactive thread**, one confirmation.
 2. Which reviews need Opus? **Every final planned implementation**, plus high-tier work where eligible. Prefer Sol builds. With Sonnet, pay for a separate Opus check alongside outside review. Keep ordinary rounds on Sonnet or Sol.
-3. Allow shared-vendor reviewers for mixed high-tier PRs? **Yes, only as labelled in §D**, retaining exact-head human approval.
+3. Allow shared-vendor reviewers for mixed high-tier PRs? **Ask once per project and save the answer.** Recommend yes under §D, with exact-head human approval still required.
 4. Allow one backup per role? **Yes, opt in for outages only**, with every use logged.
-5. How large can simple jobs be? **250 changed lines**, with the mechanical checks.
+5. How large can simple jobs be? **250 changed lines at dispatch.** Keep size-only overruns and restart failures from the base without reusing code.
 6. Ship automatic metering now? **Defer it**, report visible usage and warn at 20% without pausing builds.
 7. Repeat human plan sign-off for typos? **Let the human include wording-only edits at sign-off.** Keep every required blob review.
 8. Keep other package managers? **Only by recorded human exception.** Plan pnpm migrations separately.
