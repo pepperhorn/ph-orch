@@ -6,199 +6,153 @@
 
 ## Problem
 
-The lead can design a feature, choose its reviewer and dismiss a spec finding. A low-risk feature can reach implementation before anyone outside the author's vendor checks the design. Even a thorough review against the plan can miss that it solves the wrong problem.
-
-Eleven routes leave the next design question without a clear owner. A list of launches tells the lead little about whether either provider has capacity left to challenge the work.
+The lead can design a feature, choose its reviewer and dismiss a spec finding. A reviewer can approve a faithful implementation of a plan that missed the human's request. Eleven routes still leave the next design question without a clear owner.
 
 ## Goals
 
-- G1. Give each item one owner for the grill, spec, plan and revisions. Keep routine questions cheap and get UI advice from Opus.
-- G2. Challenge every planned feature against the human's request before approval. Make disagreement visible to the human.
-- G3. Confirm who leads and who builds. Keep roles stable and reviewers independent through fixes, outages and upgrades.
-- G4. Give a cheaper model small, verifiable jobs with a bounded cost of failure.
-- G5. Show measured usage and protect review capacity without filling the ledger.
-- G6. Start new work with a consistent stack and make departures explicit.
+- G1. Keep one architect through planning and revisions. Route questions to the right person.
+- G2. Challenge every planned feature against the request and surface disagreements.
+- G3. Confirm roles, protect independent review capacity and preserve existing assignments.
+- G4. Extract simple jobs with a cheap first attempt and a clear recovery path.
+- G5. Agree on project defaults without rewriting existing stacks.
 
 ## Non-goals
 
-- No rotation between features, equal token targets, model selector for a running lead, new scheduler or changes to T3.
-- No change to what qualifies for the quick lane, when plan review is required, who may authorise work, or the merge gate. No new source of approval.
-- No billing estimates, account polling or central store of conversations.
+No rotation, usage quotas or new scheduler. Keep v14 unless changed below. Leave `orch-gate`, `orch-merge`, all merge conditions, human approval sources, autonomy limits and tripwires intact. Recommendations below await the decisions at the end.
 
 ## Behaviour
 
-### A. Startup and roles
+### A. Starting the lead
 
-The human opens the lead thread. Recommend **Sol high**. `LEAD_HARNESS` still filters hook nudges and Stop blocks. It can't select a model.
+The human opens the lead, preferably **Sol high**. At the first direct human request in each new lead thread, including setup, ask once before new dispatch. Count explicit answers in that request. Show saved choices for one confirmation.
 
-An **interactive** start is the first direct human request to the lead in a new thread. A hook, schedule, relay, agent message, completion or other wake without that request is **unattended**. Treat uncertain origin as unattended. If a human joins later, ask then. Ask once at interactive setup or the first such request before new dispatch, including a sweep.
+> Keep the current lead (show actual model and effort)? Who builds code, Sol high or Sonnet high? I recommend Sol so Opus can independently review the final implementation. With Sonnet, Opus shares the builder's vendor and a separate outside review is needed. Work by both Sol and Opus on one PR requires human merge approval.
 
-> Keep the current lead (show actual model and effort)? Who should build code, Sonnet high or Sol high?
+Until a direct request, hooks, schedules, relays, agent messages and completions are unattended. Use saved choices. If origin is unclear treat it as unattended. With a required choice missing or an answer pending, continue existing assignments and lookups, hold new assignments at `human: routing`. Preserve immediate revert dispatch. No repeat on resume, clear or fixes unless a route fails or the human asks.
 
-Show saved choices. Count explicit answers in the request. For a different lead, wait for the human to open that thread. At setup, migration or a route change, show the assignments and providers, including §D's review seats. Offer Qwen Max, DeepSeek or off for simple work. Recommend Qwen Max to keep DeepSeek eligible for review.
+Show the startup nudge in the lead checkout on new threads before filtering by `LEAD_HARNESS`. That setting controls hook behaviour. It cannot change models. If it excludes the chosen lead, offer the matching harness or `any` in the same batch. Confirm and apply the correction before dispatch or wait for a matching lead. Run the missed sweep after correction.
 
-| Role | Proposed target | Work |
-|---|---|---|
-| `lead` | Sol high | Conversation, routing, handoffs, ledger, project records, verification and merges |
-| `architect` | Astra xhigh | Grill, spec, plan, design answers and revisions |
-| `ui` | Opus high | UI advice and implementation |
-| `builder` | Sonnet high or Sol high | Other implementation, including performance and interfaces |
-| `simple` | Qwen Max or DeepSeek on Alibaba | Only §E |
-| `reviewOpenAI`, `reviewAnthropic` | Sonnet high, Sol high respectively | Ordinary review of the named vendor's work |
-| `outside`, `reserve` | DeepSeek, Qwen Max respectively | Independent review, including mixed builds |
+At setup, migration or route change show recipients and review consequences. Save confirmed T3 targets (`providerInstanceId`, `model`, `options`) under these `ROLES` keys in `.ph-orch.json`. Keep v14 capability checks and family resolution. Pin each assignment through fixes.
 
-Save confirmed targets in `.ph-orch.json` under `ROLES`, keyed as above. Each holds `providerInstanceId`, `model` and `options`. Use `null` for disabled simple or unavailable outside or reserve. The lead entry is a preference. The challenger and high reviewers reuse UI and architect targets in fresh sessions (§D). Drop alternate, separate spec and performance routes from new setups. New plans use `Kind: impl` or `ui`, `Risk: low` or `high` and no route override.
-
-Keep pinned IDs and v14's `latest:<family>` resolution, `reasoningEffort` for Codex and `effort` for Claude. Propose the Alibaba instance with `qwen4-max` or `deepseek-v4-pro-0813` and `{}` for either. Validate each child target against `orchestrator_capabilities` before saving and dispatching. Pin assignments through fixes. New answers affect unassigned work only.
-
-No repeat on resume, clear, child start, task or fix unless requested or a route fails. While waiting, continue lookups and existing assignments. Unattended starts use saved choices. Without a required choice set `human: routing` and hold new assignments. Keep immediate v14 revert dispatch after failed main verification using the recorded builder. Route choices grant no work or merge authority.
-
-### B. Who answers and who writes
-
-| Incoming message | Lead's action |
+| Key | Proposed target |
 |---|---|
-| Status, check results, where something lives, what the code or an agreed decision says | Look it up and answer with evidence. No design call |
-| Approval, refusal, pause, priority or routing instruction | Verify its source, record and act within its scope. Pass on any resulting constraint |
-| Idea, suggestion, question about what to do, trade-off, change to requirements, plan or behaviour | Send the original question and constraints to the item's architect. Include suggestions the lead disagrees with |
-| Anything above needing judgement about layout, copy, interaction, accessibility or a user journey | Also ask UI for a read-only opinion. Give it the same question. Send its reply to the architect to reconcile |
+| `lead`, `architect`, `ui` | Sol high (preference), Astra xhigh, Opus high |
+| `builder` | Human's choice above |
+| `simple` | Qwen Max recommended, DeepSeek or off |
+| `reviewOpenAI`, `reviewAnthropic` | Sonnet high, Sol high respectively |
+| `outside` | DeepSeek |
 
-Split mixed messages. Apply this table to a child's `QUESTION` too, preserving reversible defaults and mandatory stops. The lead relays the architect's recommendation, evidence, alternatives and any UI disagreement to the sender. Put remaining decisions to the human and distribute confirmed answers via handoff and bulletin. A suggestion alone grants no implementation authority. Keep the existing quick-lane and follow-up permissions. For advice without an item, use a read-only brief and carry the answer forward if accepted.
+On Alibaba use `qwen4-max` or `deepseek-v4-pro-0813` with `{}`. Use `null` for disabled optional roles. A missing required role blocks its assignment. Drop alternate rows and free-form overrides from new plans.
 
-**One architect per item.** For planned work the lead creates the row, commits the spec handoff and starts a continuing `delegate_task` (`role: design`, `isolation: worktree`) on `spec/NNNN-<slug>`. Log the child and worktree. Resume that `childThreadId` with `t3_thread_send`, including after a restart. The lead alone dispatches, tracks reviews and writes the ledger, decisions, product docs and GBrain. It never writes code, specs or plans. The architect may search GBrain and writes only this item's spec, plan and spec handoffs.
+**Outages.** Offer one optional backup per role in `FALLBACKS`, keyed by role including derived `challenge`, `highOpenAI`, `highAnthropic` and `final`. Require explicit approval for each. Use only on confirmed unavailability or exhaustion. Recheck independence and log cause, targets and vendors. A lost reply or low balance never triggers a switch. No eligible substitute means wait and notify the human. A lead change needs the human to open the new thread. An architect change still needs §B.
 
-1. The architect runs `orch-grill`, returning one batch at a time and ending its turn. The lead relays questions intact and sends the human's answers back together. Update Waiting on at each turn. Preserve depth, open taste questions, alternatives, complexity check, autonomy last and explicit summary confirmation. Reuse confirmed answers. A quick exit keeps the row, resets autonomy to `gated` and follows `orch-dispatch` §Q.
-2. Relay section sign-offs, then self-review, challenge (§C) and explicit approval of spec and autonomy together. Only then may the architect mark it approved. The same architect writes and self-reviews the plan, including `Stands alone`, ownership, dependencies and integrated checks. Get human plan approval below `e2e`, including after edits. A spec-only request stops at `specced` until planning starts.
-3. On each return handoff the lead verifies the pushed SHA, linear history, every touched path including reverts, review evidence and human decisions per `orch-spec` §A. Merge only the checked docs, push and log. After each merge the architect fast-forwards to main before editing again. Keep this worktree through implementation, including sweeps. Run `orch-cleanup` at item close or quick exit.
+### B. Who answers and owns the work
 
-**Direct grill.** On request or standing authorisation, link the architect so the human can answer directly. Open a separate top-level spec session only if requested at the outset. Use one channel per round. Verify direct sign-offs from human turns with `t3_thread_read`. Keep the spec-session exception for autonomy only. Other work authorisations, tripwires and merge approvals still require the lead's thread or its verified relay. Agent messages alone prove none of these.
+| Message | Lead's action |
+|---|---|
+| Status, readable fact, approval or operational instruction | Look up, verify authority and answer or act within scope |
+| Clear fix meeting `orch-dispatch` §Q | Dispatch quick. Answer child questions from the handoff. A design choice takes it out of quick |
+| UI question or suggestion affecting no requirement, contract or plan | Ask Opus alone for read-only advice |
+| Design, requirements, contracts, plan or other suggestions | Send the original to the item's architect. For mixed work get Opus's UI advice too and have the architect reconcile |
 
-**Handoff.** For a lost thread, recover the same model from the verified tip and a written handoff. When a premise invalidates the approach, stop dependent work and ask the human whether to change architects. Retire the old writer before any replacement. Switching models needs the human's choice and a committed handoff covering requirements, decisions and reasons, discarded alternatives, findings, last SHA and next decision. A redesign returns to draft for fresh challenge and approval.
+Split mixed messages. Relay the answer, evidence and remaining choices to the sender. A suggestion without an item gets read-only advice. No suggestion by itself authorises work.
+
+Replace inline authorship with one continuing `delegate_task` per planned item (`design`, own worktree, existing spec branch and handoff). The lead logs and resumes the same child with `t3_thread_send` for questions, edits and plans. Keep that worktree through item closure or quick exit. The lead commissions reviews and owns dispatch, ledger, project records and merges. The architect writes the spec and plan, including swarm revisions.
+
+The architect runs `orch-grill` one batch per turn. The lead relays each batch intact, once each way, through summary confirmation, section sign-offs, §C and approval of spec and autonomy together. On request or standing authorisation, link the same architect for direct conversation. Verify actual human turns and keep `orch-spec` §A's handback checks and narrow autonomy exception. Below `e2e` get plan approval again after edits unless the human explicitly included meaning-preserving wording fixes. Log the two revisions and reason. Any doubt requires sign-off. Required plan reviews still cover every new blob.
+
+Recover a lost thread on the same model from a written handoff and verified tip. If the design premise fails, stop dependent work. Switching architects needs a human decision, retiring the old writer and a committed handoff of decisions, rationale, alternatives, open findings, SHA and next action. Reopen a redesign as draft.
 
 ### C. Challenge before approval
 
-Challenge every new or reopened spec, even at low risk and `gated`. Quick items skip spec and plan only. Keep v14 adoption rules for existing PRs.
+The lead runs `orch-spec` §D for **every** planned draft, even low-risk `gated`. Quick fixes skip this. Keep v14's plan review triggers and seats. By default Opus challenges Astra, joined by DeepSeek for required plan review. Use fresh different-vendor reviewers.
 
-1. **Freeze.** The architect pushes a clean `draft`. The lead records the commit and blob SHA. Start a fresh, read-only challenger in its own worktree (§D). Supply the human's original request verbatim with corrections and confirmed decisions in order. Keep raw requests in private briefs, redact secrets and mark omissions. Recover missing requirements with the human. Never substitute the author's summary.
-2. **Record before discussion.** Verify commit and blob. Check each requirement against the draft, code, product docs and ADRs for missing cases, extra scope, contradictions, ambiguity and untestable criteria. In round one withhold commentary, past reviews, author responses and conversation history. Supply settled constraints in place of reading handoffs and bulletin. From round two include prior IDs, findings and dispositions, including human rulings. Reopen settled points only with new evidence. Never pass a defence of the new changes or the other seat's current findings before the record.
-3. **Reconcile.** The challenger's completed reply records IDs, severity, evidence, fixes, decisions needed, coverage, limitations, blob and the v14 `REVIEW` line. Failed, wrong-revision or `BLOCKED` runs never count. Log thread, vendor, commit, blob, verdict and IDs before the architect responds. The architect fixes factual errors and takes choices to the human. On rejection send the reason and evidence to that challenger for one reply. Only an explicit withdrawal by the challenger closes the point without a separate ruling. Log it and list it for the human at sign-off or in the next report. Otherwise show both positions and the reply for a human decision. Silence leaves the dispute open.
-4. **Recheck.** The v14 spec gate accepts `APPROVED` or `REVISE` with every finding settled. Diff the reviewed blob against the clean committed candidate. Only status, autonomy and wording with identical meaning are exempt. Changed scope, criteria, contracts, substantive fixes or doubt require another challenge. Show revised sections before asking for approval. Substantive edits after approval reopen the draft. Only the human can raise autonomy.
+1. Budget one fresh read per challenge. Give each reviewer the pinned document, original human request verbatim and corrections in order. Redact secrets. Keep raw requests out of commits. Supply settled constraints without author commentary, peer findings or conversation history. From round two include earlier findings and dispositions. Reopen settled points only on new evidence.
+2. Each reviewer compares requirements to the document and records findings by ID in its completed reply before seeing responses to this round. Log thread, vendor, blob, IDs and verdict. Wait for all seats before sharing.
+3. The architect reconciles each ID. On rejection return the evidence to the challenger for one reply. Close only explicit withdrawals without a ruling and list them for the human. Otherwise show both sides and the reply to the human for a ruling. Silence leaves it open.
+4. Apply v14 freshness and approval tests. A settled `REVISE` on a current spec meets the review gate. A plan needs every appointed seat's `APPROVED` on the current blob. After three unsuccessful rounds stop for human rulings, then allow one confirmation round on rulings and edits. Broader changes restart full review. If confirmation fails, ask whether to cut scope, change architect or park. No ruling substitutes for review.
 
-**Plans.** Keep `orch-dispatch` §A's triggers, including every swarm, and its scope and verification checks. After docs land, start both reviewers together. Use the same request and dispute procedure. Wait for both records before sharing findings. Every appointed seat must return `APPROVED` for the current plan blob before dispatch. A dispute alone needs a fresh round for that seat with the resolution. A plan edit or substantive spec change repeats review for all seats. Recheck clean files and blobs at dispatch.
+### D. Reviewing and fixing PRs
 
-For either document stop after three rounds without approval. Human answers never replace required reviews. Keep each reviewer available through reconciliation, then clean up safely. If a challenger is lost before replying, get a fresh independent challenge, then put the outstanding dispute to that challenger before the human rules.
+Use model vendors even through another provider. Sol and Astra share OpenAI, Sonnet and Opus share Anthropic. Log DeepSeek as `deepseek` and Qwen as `alibaba`. Keep v14 sizing, fresh sessions, blind pairs, coverage and finding rules. The table shows defaults. Take the second seat when required.
 
-### D. Review assignments and fixes
-
-Use model vendors in log and gate input. Sol and Astra are `openai`, Sonnet and Opus `anthropic`, DeepSeek `deepseek` even on Alibaba, and Qwen `alibaba`. The architect alone writes the spec and plan. UI advice is read-only. Use the effective roles in the lead manual. The examples below assume §A defaults, with Opus challenging Astra's spec and reviewing its plan alongside DeepSeek when required.
-
-**PRs.** Take the first seat, then the second if `orch-gate size` requires it, including related changes. Keep one seat for swarm shards. Use v14's tier tests. Simple work never implies `light`.
-
-| Builder | Standard and light | High |
+| Writer | Ordinary seats in order | High seats in order |
 |---|---|---|
 | Sol | Sonnet, DeepSeek | Opus, DeepSeek |
-| Sonnet or Opus UI | Sol, DeepSeek | Astra, DeepSeek |
+| Sonnet or Opus | Sol, DeepSeek | Astra, DeepSeek |
 | DeepSeek | Sonnet, Sol | Opus, Astra |
 | Qwen | Sonnet, DeepSeek | Opus, DeepSeek |
-| Sol and Opus UI | DeepSeek, Qwen | DeepSeek, Qwen |
 
-For `light` Qwen work put DeepSeek first and Sonnet second when DeepSeek is available. For any mixed build use the first eligible vendors in order Sonnet, Sol, DeepSeek, Qwen (at `high`, Opus, Astra, DeepSeek, Qwen). The startup table explicitly designates DeepSeek for architecture review when both primary vendors wrote code and Qwen for the additional seat. On a high-tier PR both run the full high rubric without an effort option. Keep v14's latest implementer with vendor `unknown` for multiple vendors, including swarm finals. Adopted unknown authors retain `null` and use the Sol row with the limitation recorded. Both cases require human merge approval.
+For `light` Qwen work prefer DeepSeek first. Simple alone never qualifies for `light`. Use a fresh architecture session for high review. Disclose when the review model also designed the item.
 
-Each review round gets fresh sessions and worktrees. Paired seats launch together, blind, skipping discussion. Keep v14 finding classes, narrowing and proof. High-risk tasks, T0, interfaces and final swarm PRs use `high`. Escalate newly discovered high risk to a fresh high review. First reads per seat, replacements and the first high round cover the full PR. Later deltas follow v14.
+**Final implementation.** Name the last task into main in the plan. Once the others land, fresh Opus checks the whole item, including that PR at its exact head, against the original request and corrections. Repeat on a new head. On a single-vendor PR put Opus first unless Anthropic built it. For Anthropic keep the outside seats and run a separate, labelled same-vendor Opus assessment first. This extra read posts no review and fills no seat. The outside reviewers must assess its findings after their blind pass and before posting. A different final model needs an explicit waiver of Opus in the backup approval. A missing final check blocks merge.
 
-**Conflicts and outages.** Exclude every known writer's vendor for the artifact and the other seat's vendor. Keep all used seats on new heads. Refill a seat disqualified by a new writer and retain all reviews and blockers. If a required route fails, wait or ask the human to name an eligible same-tier replacement. Log the exception. Never substitute on timeout or count two sessions as two vendors. For plans only, log `single-seat` if just one eligible vendor resolves at selection. With none, stop. Never shrink a panel after launch.
+**Mixed PRs.** Keep the actual writers in the log and `unknown` in the gate. For OpenAI plus Anthropic use DeepSeek first and fresh Opus when a second seat is needed. If Alibaba and any approved outside backup are unavailable, use fresh Opus and Astra together even below 501 lines. Label shared-vendor coverage `same-vendor fresh session, not an outside view`. Every mixed seat reads the whole PR. At `high` any shared-vendor seat needs explicit human opt-in to this change from v14 routing. Without it keep outside reviewers or wait. For other mixes choose the first non-writing vendors from Opus, Astra, DeepSeek. For final checks use the Opus seat if present, otherwise the separate assessment. All mixed merges into main need human approval for the exact head, separate from routing consent.
 
-**Fix ownership.** Opus owns presentation and interaction. The chosen builder owns logic and contracts. Split disjoint files, order dependencies and name one integrated check owner. For an inseparable change the builder owns the entire task with read-only UI advice. Resume each affected file owner in plan order. The integration owner alone fixes a final swarm PR. For an already merged task use the existing follow-up or swarm repair procedure. New ownership or contracts require the architect to revise the plan and the lead to refresh approvals and handoffs first. At a stop sign the architect proposes the simpler design or scope cut. Only a later PR reviewer can close a blocker.
+**One active writer per PR.** Opus owns UI tasks. The chosen builder owns inseparable mixed tasks with read-only Opus advice. The PR's writer fixes its findings, including UI issues. Separate UI work has its own task, branch and PR. The architect orders dependencies and names the integrated check owner.
 
-### E. Simple jobs
+### E. Simple work and capacity
 
-While planning, the architect looks for mechanical work that can be delivered and tested separately, such as a batch of specified test cases, internal renames or documentation fixes. Split those out and mark each candidate `Simple: yes` with its example, estimated size and check. Keep work together when it needs one atomic change. Never split to evade a gate limit. Keep all related-PR counting rules.
+The architect extracts independently testable mechanical tasks such as cases with specified expected results or internal renames. Mark `Simple: yes` with estimate, example and check. Keep atomic changes together and preserve related sizing. The lead checks candidates and quick fixes against all three tests and records the decision in the handoff.
 
-The lead checks candidates and quick fixes before dispatch and records the decision in the handoff. Use the enabled simple builder when all hold.
+- One specified outcome, existing pattern or reproducer and deterministic local check. Planned tasks need `Kind: impl`, `Risk: low`, `Stands alone: yes`.
+- Up to 250 additions plus deletions from the merge base with renames disabled. Exclude only handoffs. Unknown or binary changes fail. Verify actual size on return.
+- No design, UI, contracts, concurrency, data deletion, protected changes, dependencies, tripwires, swarms, reverts or adopted PRs.
 
-- One specified result, existing example or reproducer and no design decision. A planned candidate needs `Kind: impl`, `Risk: low` and `Stands alone: yes`.
-- At most 250 added plus deleted lines across the named files, including tests and docs, excluding only handoffs. Count against the merge base with renames disabled. Unknown size or binary changes don't qualify. Check again on return. This caps rework at the first v14 size threshold without a file count limit. The gate still does its own count.
-- An existing local command tests the result deterministically. Keep failing regression evidence for bugs.
-- No UI, contract, concurrency, data deletion, protected path or subsystem, tripwire, dependency, swarm, revert or adopted PR.
+Use the simple route when enabled and available for eligible work. Otherwise use the normal owner. After one blocked, partial, oversized, out-of-scope or failed attempt (verification, CI or first blocker), stop the writer, recheck scope and transfer the exact head and evidence to the chosen builder under `orch-dispatch` §D. Preserve findings and round counts. Retaining work from both vendors adds another build, review and human merge decision.
 
-Use the chosen builder if the simple route is off, unavailable or would leave no independent reviewer.
+**Capacity.** Add provider, model, role and effort to existing task launch logs and keep verdicts. Report directly available measured usage separately. Check headroom before new builds and prioritise reviews. When a current Codex window is visible, show remaining percent and reset. Warn at 20% or less, even on weekly windows. Claude token counts give no allowance. Missing or expired readings are unknown. No automatic holds or switches based on the warning.
 
-One attempt. Stop on a blocked or partial return, failed final verification or CI, scope or size overrun, or first PR blocker. Confirm the old writer stopped, preserve its work, recheck lane and ownership, then use `orch-dispatch` §D replacement with the chosen builder, exact head, handoff, findings and failed proof. A lost response needs a state check first. Unrecoverable work waits for the human. A design choice leaves the quick lane. Carry forward contributors, blockers and round counts.
+**Deferred metering proposal.** Before building `orch-usage`, prove thread, session and log association in real Codex and Claude Stop hooks across concurrent children and resume. Unproven associations stay unknown. Keep samples local outside the ledger in a separate file keyed by provider instance, thread and session. Report deduplicated tokens per task and latest remaining percent, observation and reset per instance and window.
 
-### F. Usage and capacity
+### F. Project defaults
 
-**First implementation task.** Probe real Stop hooks in both Codex and Claude, in leads and concurrent T3 children. Check whether `T3CODE_THREAD_ID` matches the expected thread, `session_id` identifies that harness session and `transcript_path` names its readable log. Compare on resume too. Record pass or missing by harness and role, without values or content. A variable in a tool shell proves nothing about the hook.
+At setup or upgrade offer applicable defaults as a `STACK` array in config. Render only selected lines in managed `AGENTS.md`. Missing or empty means none. The architect reads these with `PRODUCT.md` before speccing. Offer `js` with `web`. Apply to new projects and undecided parts. Record human-approved exceptions and reasons under product constraints.
 
-Keep the ledger shape. Log thread, role, provider instance, resolved model, vendor and effort by task, including actual lead and design work on the item. Record overrides, verdicts and exceptions. Preserve the gate's review lines. Join local measurements by thread, counting shared lead usage once.
+- `js` — pnpm for every JavaScript package workflow, TypeScript for code and Zod for validation. Use pnpm in kit examples. Propose a separate migration from other managers, including intentional Bun setups, unless already tracked or explicitly excepted. Keep existing commands and lockfiles until migration.
+- `web` — Astro for web and PWAs, React for components.
+- `db` — SQLite first. Propose PostgreSQL for writes from multiple hosts or a repeatable failure of the agreed concurrent-write latency or error target. Use Directus when **both** a database admin UI and authentication are needed.
 
-Install one new script, `orch-usage`.
-
-- `sample` takes existing Stop hook input before the lead-only check in configured repos and worktrees. Respect guard opt-outs. Use only proven associations and that session's regular log under the harness root. If any part of the association is unproven, skip sampling and report `unknown` for that run. Never match by recency, directory or process. No failure can change a Stop decision.
-- Append cumulative samples to `ph-orch-usage.jsonl` under the Git common directory. Keep only thread, session, observation time, counts and window readings with source times. Owner-only, concurrent-safe appends. No symlinks, network, account IDs, prompt text or tracked files.
-- `report <thread>…` returns JSON per thread. Count only the latest cumulative sample per session. Use Codex input and output totals. For Claude sum input and output once per assistant message ID using its last usage record. Show cache counts separately and never add reasoning tokens twice. Mark partial totals. Missing or ambiguous values, including unsupported effort, display as `unknown`.
-
-At handback report usage per task. Before each batch the lead checks the latest window readings by logged provider instance. Show observation time, reset and remaining percentage (100 minus used percent). Treat expired windows or readings over 30 minutes old as unknown. Repeating an old reading doesn't refresh it. Claude message tokens alone leave allowance unknown.
-
-Start outstanding reviews first. Check that an independent reviewer can run before starting a build. At **20% or less** in any current window reserve that instance for reviews and hold new non-review assignments. Zero means unavailable. Report the reset and ask whether to wait or change the route. Keep the immediate revert exception in §A. Unknown alone doesn't block work. Never switch builders for balance. Other sessions can spend allowance between readings.
-
-### G. Project defaults
-
-Put the defaults once in the managed `AGENTS.md` block. `orch-init` offers them on new projects. The architect reads them with `PRODUCT.md` before the grill and applies them to new projects and new parts where the stack is open.
-
-- Standardise on **pnpm** everywhere a JavaScript package manager is used. For other managers, including deliberate Bun setups, propose a separate migration item or link the existing one. Keep current commands and lockfiles until migration. Retaining another manager needs an explicit human exception with the reason.
-- Use **Astro** for web and PWAs, **React** for components, **TypeScript** for code and **Zod** for runtime validation.
-- Start with **SQLite**. Propose **PostgreSQL** when the design needs writes from multiple hosts to one database or a repeatable test at the agreed concurrent write load misses the spec's latency or error target. Use **Directus** when the database needs an admin UI and authentication.
-
-Keep existing stacks elsewhere. The lead records human-approved departures and reasons under `PRODUCT.md` Constraints. No install, migration or rewrite during setup or upgrade. Dependency, auth and schema tripwires still apply.
-
-### H. Cost and limits
-
-| Change | Extra cost over v14 |
-|---|---|
-| Startup and defaults | One batch per interactive lead. Stack choices join setup. No extra child |
-| Routing and grill | One architect context per item, a relay each way per batch, one UI opinion and reconciliation per UI batch. No child for facts |
-| Challenge | One fresh read per newly covered draft or substantive revision. Rejection adds a reply and, if unresolved, a human decision |
-| Plan and PR | Same seat counts. Escalating to high adds a full read. Missing vendors can stall dispatch |
-| Simple jobs | One handoff, worktree and review per extracted task. Failure costs one wasted attempt |
-| Usage | One local sample per Stop and short report per batch. No model call or commit per sample |
-
-Keep `template/docs/LEAD.md` plus `skills/*/SKILL.md` at **175,000 bytes or less** combined (v14 measured 178,385). Remove duplicate instructions and inline authoring paths. Count any instructions moved into other files that these roles must read.
-
-**Constraints.** Keep the lower of ledger and spec autonomy. Preserve v14's tripwires, three-round stops, verified relays and safe removal rules. An approved spec covers work it names as an expected tripwire. Its merge still needs human approval for that PR and full SHA. Leave `orch-gate` and `orch-merge` unchanged, including size aggregation, exact-head approvals and counts, findings, CI, combined verification, records, stops and rollout stages. This kit's own merge stays with the human.
+No conversion at setup or upgrade. Existing stacks stay until separately changed.
 
 ## Upgrade path
 
-Ship through the existing installer, managed blocks and `orch-init`. Align the README, manuals, agent definitions, templates and affected skills. Add the routing nudge only on new lead startup. Keep v14's clean-tree, customisation, quote and gate-setting safeguards. The upgrade commit changes no gate settings or routes.
+Keep `orch-init` upgrade safeguards. Preserve all saved routes and pins. Ask after the upgrade commit, saving confirmed changes separately. A decline or silence keeps saved routes, including for unattended work. Confirm moving from inline authorship before assigning a new architect. Keep active assignments and approved plans.
 
-After that commit show saved and proposed assignments and ask §A at the first interactive opportunity. Keep every old key, pin and option. Commit `ROLES` separately only on acceptance. A decline or no answer keeps saved routing. An unattended sweep can still use it. Ask again next interactive startup. Invalid `ROLES` needs repair.
+Use one deterministic projection from template and config in `upgrade.sh` for validation, normal and preview renders, `old_block_rules` and `from_kit`. Compare previous managed text against committed settings. Derive stack lines and the `LEAD.md` table here only. Show each effective role's provider, model, options and fallback or disabled. Re-render on change. All playbooks use the same table.
 
-**One conversion.** In `orch-init/upgrade.sh` derive effective `ROLES` once for normal and preview rendering. Generate the `LEAD.md` routing table from it in both cases, with one row per effective role showing provider, model and options or disabled. Re-render on a routing change. Lead playbooks read only this table for routing. A stale rendering must be refreshed before dispatch. Keep pins and resolve families at launch.
+- With `ROLES` derive challenge, final and highOpenAI from UI, highAnthropic from architect. Invalid settings stop routing.
+- Without it, map the saved `SPEC`, `UI`, `IMPL`, `REVIEW`, `ALT_REVIEW`, `EXTRA_REVIEW` triples respectively to architect, UI, builder, reviewOpenAI, reviewAnthropic and outside. Challenge with the review route opposite the author's vendor. Keep `ARCH` and `ARCH_ALT` for high reviews. Leave new choices unset. In both modes honour old route names and kinds in existing plans through aliases from saved keys.
 
-- With saved `ROLES`, use §A. Map challenge and high review of OpenAI work to `ui`, high review of Anthropic work to `architect`. A changed architect needs an eligible challenger confirmed with the switch.
-- Without it, project the saved provider/model/options triples in memory. Map `SPEC`, `UI`, `IMPL`, `REVIEW`, `ALT_REVIEW`, `EXTRA_REVIEW` to architect, UI, builder, reviewOpenAI, reviewAnthropic and outside respectively. Use the review opposite the spec author for challenge. Use `ARCH` for high review unless its vendor wrote the work, then `ARCH_ALT`. Lead preference, simple and reserve stay unset. Label this table legacy. Confirm replacing inline authorship before a new design assignment. Missing or conflicting targets wait for the human.
-- In both cases render compatibility rows for saved v14 routes referenced by existing plan overrides and `arch` or `perf` kinds. Retain their original names and targets. Keep active assignments pinned. Never rewrite approved docs or restart work to migrate. Challenge at the next draft. Raising an older item to `item` or `e2e` without a covering review still requires reopening and fresh approval.
+## Delivery
+
+Land four reviewed PRs in order on a v15 integration branch. Each includes its tests.
+
+1. Roles, startup hooks, renderer and upgrades.
+2. Architect ownership, grill relay, challenge and escalation.
+3. PR review, fixes and capacity reporting.
+4. Stack defaults, simple jobs, size check, release docs and v15 version markers.
+
+Pilot the pinned integration tip on one isolated machine with automatic kit updates disabled. Complete the live criteria before opening the release PR to main. Recheck affected steps after fixes. Only the human approves that merge, which reaches other machines through automatic updates.
 
 ## Acceptance criteria
 
-Use temporary projects, synthetic session logs and recorded T3 call sequences. Exercise the commands in the playbooks against the real kit scripts. Run the existing hook, installer, template, playbook, script and gate suites.
-
-- [ ] **G1** — Status and a factual UI lookup launch no child. A mixed suggestion reaches the same architect and UI, the lead returns both positions, and no edit follows without authority.
-- [ ] **G1** — Trace a grill through confirmation, section edits, approval, plan, fix question and restart. One writer persists. A changed owner has a written handoff. A forged direct approval and a reverted out-of-scope commit both fail handback. A quick exit keeps its key.
-- [ ] **G2** — A low-risk gated draft omits an original requirement. Round one sees the request and no defence. Round two sees settled findings. Test withdrawal, continuing disagreement, silence and fresh evidence. Only unresolved rejections need a ruling. A substantive fix needs another challenge. A status-only edit doesn't.
-- [ ] **G2** — A failed run, wrong blob, dirty draft or stale plan blocks. Both required plan seats approve the final blob, including at `e2e`. Just one available seat logs `single-seat`. Three unsuccessful rounds stop.
-- [ ] **G3** — Compare actual and preview routing tables for fresh setup, declined upgrade and accepted upgrade twice. Preserve pins, custom text, old overrides and gate settings. Verify one prompt on a new direct request, none for child, resume or scheduled sweep. An unattended lead with no saved choice holds dispatch.
-- [ ] **G3** — Exercise each applicable §D row and tier. Cover 500 and 501 lines, Qwen light work, unavailable vendor, replacement, adopted unknown and mixed swarm. Pass the resulting logs through the unchanged gate. Check vendor separation, fresh high sessions, blind pairs and mandatory human merge for multiple writers' vendors.
-- [ ] **G3** — A mixed finding goes to each file owner with one integrated check. An inseparable change has one writer. Neither lead nor architect closes a PR blocker.
-- [ ] **G3** — Check the byte cap with `wc -c template/docs/LEAD.md skills/*/SKILL.md` plus any relocated instructions.
-- [ ] **G4** — From a larger feature extract and mark a three-file, 250-line mechanical task. Keep an atomic change together. Reject 251 lines, design choices, missing checks and protected changes. Escalate a failed attempt once with its exact head. Preserve related sizing and prior findings.
-- [ ] **G5** — Supply the real hook probe results. Test missing associations, repeated Codex totals, duplicate Claude messages, concurrent children and resume. Verify exact totals or explicit unknowns, no sensitive text or tracked changes and unchanged Stop decisions on error.
-- [ ] **G5** — At 21%, 20%, zero, stale and reset, check dispatch and displayed allowance. Tokens alone leave allowance unknown. Independent reviews start before competing builds.
-- [ ] **G6** — New web and PWA specs use the defaults. An existing Bun repo gets a migration proposal and no file conversion. Verify a recorded exception. Test one writer within target, a breached write target, multiple writer hosts and a request for database admin UI and auth.
-- [ ] **Live pilot (G1–G5)** — In a consenting project run a real planned item with Sol high as Codex lead from startup through grill, challenge, approvals, dispatch, independent PR review, gated merge and main verification. Record SessionStart, PreToolUse, PostToolUse and Stop hook evidence, usage gaps, ledger transitions, PR, reviewed SHA and gate result. Fixtures alone leave this open.
+- [ ] **Script · G3, G5** — Run the kit suites. Compare preview and installed tables for new, legacy and opted-in projects. Change routing and stack, commit and repeat. Expect `droppedRules: []`, no duplicate rows and unchanged custom text, pins and gate settings. A genuine local rule still surfaces.
+- [ ] **Script · G3** — With Codex and a Claude-only harness setting, assert the startup prompt appears. After correction show sweep and Stop firing. Resume and child starts add no routing prompt.
+- [ ] **Script · G3** — Exercise §D's seat combinations with the gate fixtures at 500 and 501 lines, including a mixed outage. Verify human-only mixed merges and rejection of missing seats, stale heads and open blockers even with approval.
+- [ ] **Script · G1–G5** — Cap `wc -c template/AGENTS.md template/docs/LEAD.md skills/*/SKILL.md` combined at v14's 186,349 bytes, counting relocated required text too. Set a lower target after the pilot.
+- [ ] **Wording · G1, G2, G3** — Inspect briefs for quick exits, pure UI, handoffs, independent first findings, withdrawals, unsettled disputes, third-round recovery, plan edits and logged outages. No approval by proxy or vendor inferred from harness.
+- [ ] **Wording · G4–G5** — Check the plan template and examples for extraction at 250 lines, rejection at 251, mixed recovery cost, pnpm exceptions, database thresholds and both Directus conditions.
+- [ ] **Live · G1–G5** — Take a real planned item through startup, grill, challenge, sign-off, dispatch, review, merge and main verification with a Sol high Codex lead. Record integration SHA, the first challenge before author response, selected stack lines, all four hooks firing, actual T3 calls, revision order, roles, usage gaps, gate record and merged SHA. Demonstrate a factual question without a child, pure UI going only to Opus, the same architect returning, a simple task and final Opus coverage. Keep private evidence out of the public kit.
 
 ## Decisions for the human
 
-1. Ask who leads and builds at setup only or every new interactive lead thread? **Recommend every new thread**, with saved choices shown together.
-2. Use Opus and Astra on every PR or only at `high`? **Recommend high only.** Keep ordinary review on Sonnet and Sol and the light Qwen exception. Every review round pays for its model.
-3. Limit simple work by size or use the mechanical checks alone? **Recommend 250 changed lines with no file cap** to bound a failed attempt.
-4. How much allowance should be reserved for reviews? **Recommend a trial at 20% per reported window.** Compare with actual second-round usage.
-5. Keep intentional package-manager exceptions automatically? **Recommend pnpm by default, including migrations**, with another manager only by explicit human decision and recorded reason.
+1. Ask at setup only or each new lead thread? **Each interactive thread**, one confirmation.
+2. Which reviews need Opus? **Every final planned implementation**, plus high-tier work where eligible. Prefer Sol builds. With Sonnet, pay for a separate Opus check alongside outside review. Keep ordinary rounds on Sonnet or Sol.
+3. Allow shared-vendor reviewers for mixed high-tier PRs? **Yes, only as labelled in §D**, retaining exact-head human approval.
+4. Allow one backup per role? **Yes, opt in for outages only**, with every use logged.
+5. How large can simple jobs be? **250 changed lines**, with the mechanical checks.
+6. Ship automatic metering now? **Defer it**, report visible usage and warn at 20% without pausing builds.
+7. Repeat human plan sign-off for typos? **Let the human include wording-only edits at sign-off.** Keep every required blob review.
+8. Keep other package managers? **Only by recorded human exception.** Plan pnpm migrations separately.
+9. Use Directus for either need or both? **Both admin UI and authentication.**
