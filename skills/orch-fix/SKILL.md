@@ -21,7 +21,7 @@ Push with `git push <REMOTE> HEAD:<head>`. Touch only files you own. Never push 
 1. **Root cause before any fix.** Read the whole error and stack trace. Reproduce the failure reliably. Check what changed recently (`git log -p`, `git diff <REMOTE>/<base>...HEAD`). In a multi-step path, log what goes in and out at each boundary to find the step that breaks, then trace the bad value back to where it starts.
 2. **Start from a failing test.** For a bug, write the smallest test that reproduces it and watch it fail for the expected reason before you change code. It becomes the must-not-break evidence in the return handoff.
 3. **One hypothesis at a time.** Write it down ("X fails because Y"), make the smallest change that tests it, and check. If it's wrong, undo it and form a new one. Don't stack fixes.
-4. **After 3 failed fixes, stop.** Three wrong fixes usually mean the design is wrong, not the last guess. Write `Blocked: …` with the hypotheses tried, what each showed, and the design question, so the lead can take it to an `arch` route or the human.
+4. **After 3 failed fixes, stop.** Three wrong fixes usually mean the design is wrong, not the last guess. Write `Blocked: …` with the hypotheses tried, what each showed, and the design question, so the lead can take it to the architect or the human.
 5. Never weaken or skip a test, or add a sleep or retry, to make a check pass. If you think a test is wrong, say why in the handoff.
 
 ## Review findings
@@ -38,7 +38,7 @@ Reply with `gh pr comment`, never `gh pr review`. The merge gate reads every rev
 1. `git fetch <REMOTE> <base>`, then `git merge --no-ff --no-commit <REMOTE>/<base>`. Merge, don't rebase a pushed branch. "Already up to date" means there's nothing to merge, so say so and hand back. A clean merge leaves `MERGE_HEAD` with no conflicts, so skip to step 4. Any other error: stop and write `Blocked: …`.
 2. List the conflicts: `git diff --name-only --diff-filter=U`. If any conflicted file is outside your files, run `git merge --abort` and write `Blocked: …`.
 3. Resolve each file with minimal edits. Keep both sides when that's safe. Otherwise keep the variant that compiles and preserves public behavior.
-4. **Lockfiles, for clean and conflicted merges alike.** Never hand-edit a lockfile. If the merge touched a lockfile or its manifest (package.json, Cargo.toml, pyproject.toml, go.mod, …) on either side, regenerate the lockfile with the package manager and check it with the frozen install (`npm ci`, `pnpm install --frozen-lockfile`, `cargo build --locked`, …). If that lockfile isn't yours, `git merge --abort` and write `Blocked: …`.
+4. **Lockfiles, for clean and conflicted merges alike.** Never hand-edit a lockfile. If the merge touched a lockfile or its manifest (package.json, Cargo.toml, pyproject.toml, go.mod, …) on either side, regenerate the lockfile with the package manager and check it with the frozen install (`pnpm install --frozen-lockfile`, `cargo build --locked`, …). If that lockfile isn't yours, `git merge --abort` and write `Blocked: …`.
 5. `git add` each file you resolved, reviewed, or regenerated. Then check that nothing is left: `git ls-files -u` prints nothing, and `git diff --cached --check` reports no conflict markers.
 6. Run the candidate **Verify with** checks. Commit (`git commit --no-edit`) only once they pass.
 

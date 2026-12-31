@@ -633,7 +633,21 @@ o="$(ss "$R" resume)"
 [[ "$o" == *orch-sweep* ]] && blocked "$(stop harness-unknown)" && ok "harness: unknown keeps sweep and Stop" || bad "harness: unknown keeps sweep and Stop" "$o"
 jq '.LEAD_HARNESS="claude"' .cfg > .ph-orch.json
 o="$(CLAUDE_PROJECT_DIR="$R" CODEX_HOME="$T/codex-data" ss "$R" startup "$T/codex-data/sessions/rollout-test.jsonl")"
-[ -z "$o" ] && [ -z "$(stop harness-claude-lead "$R" "$codex_log")" ] && ok "harness: Codex skips sweep and Stop for Claude lead" || bad "harness: Codex skips sweep and Stop for Claude lead" "$o"
+[[ "$o" == *"LEAD_HARNESS excludes this harness"*'`codex` or `any`'* && "$o" != *"first direct human request"* &&
+    "$o" != *"before acting as lead"* && "$o" != *orch-sweep* ]] &&
+  [ -z "$(stop harness-claude-lead "$R" "$codex_log")" ] &&
+  ok "harness: Codex startup offers routing correction while sweep and Stop stay filtered" ||
+  bad "harness: Codex startup offers routing correction while sweep and Stop stay filtered" "$o"
+jq '.LEAD_HARNESS="codex"' .cfg > .ph-orch.json
+for source in resume clear; do
+  o="$(ss "$R" "$source" "$codex_log")"
+  [[ "$o" == *orch-sweep* && "$o" != *"first direct human request"* ]] &&
+    blocked "$(stop "harness-corrected-$source" "$R" "$codex_log")" &&
+    ok "harness: $source after correction runs sweep and Stop without routing prompt" ||
+    bad "harness: $source after correction runs sweep and Stop without routing prompt" "$o"
+done
+o="$(ss "$R" compact "$codex_log")"
+[ -z "$o" ] && ok "harness: other start sources get no routing prompt" || bad "harness: other start sources get no routing prompt" "$o"
 jq '.LEAD_HARNESS="any"' .cfg > .ph-orch.json
 o="$(ss "$R" resume "$claude_log")"
 [[ "$o" == *orch-sweep* ]] && blocked "$(stop harness-any "$R" "$codex_log")" && ok "harness: any keeps sweep and Stop in both harnesses" || bad "harness: any keeps sweep and Stop in both harnesses" "$o"

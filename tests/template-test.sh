@@ -20,10 +20,11 @@ jq -n '{DOCS:"docs",DECISIONS:"docs/decisions",LEDGER:"docs/wip/LEDGER.md",DECIS
   PORT_BASE:"5200",REMOTE:"origin",MERGE:"squash",GBRAIN_PROJECT:"projects/sample",AUTO_MERGE:"small",AUTO_MERGE_MAX_LINES:"50"}
   + ([("SPEC","IMPL","ALT","UI","UI_ALT","ARCH","ARCH_ALT","PERF","REVIEW","ALT_REVIEW","EXTRA_REVIEW")
       | {(. + "_PROVIDER"):"codex",(. + "_MODEL"):"latest:sol",(. + "_OPTIONS"):"{\"reasoningEffort\":\"high\"}"}] | add)' > "$T/values.json"
-O="$T/out"; cp -r "$KIT/template" "$O"
-while IFS= read -r f; do
-  jq -Rjs --slurpfile v "$T/values.json" 'reduce ($v[0] | to_entries[]) as $e (.; split("{{" + $e.key + "}}") | join($e.value))' "$f" > "$T/r" && cat "$T/r" > "$f"
-done < <(find "$O" -type f)
+O="$T/out"; SAMPLE="$T/sample"
+git init -q -b main "$SAMPLE"
+jq '.REQUIRED_CHECKS=null' "$T/values.json" > "$SAMPLE/.ph-orch.json"
+o="$(cd "$SAMPLE" && bash "$KIT/skills/orch-init/upgrade.sh" --render "$O")"
+jq -e '.outcome == "done"' <<< "$o" >/dev/null && ok "render: real renderer previews the templates" || bad "render: real renderer previews the templates" "$o"
 A="$O/AGENTS.md"; L="$O/docs/LEAD.md"; H="$O/docs/handoffs/_TEMPLATE.md"
 IMP="$O/.claude/agents/orch-implementer.md"; REV="$O/.claude/agents/orch-reviewer.md"
 
@@ -31,6 +32,27 @@ o="$(grep -rn '{{' "$O")"; [ -z "$o" ] && ok "render: every placeholder has a kn
 o="$(grep -ohE '\{\{[A-Z_]+\}\}' -r "$KIT/template" | tr -d '{}' | sort -u | while read -r k; do
   grep -qF "\`$k\`" "$KIT/skills/orch-init/SKILL.md" || grep -qF "\`${k%_*}_*\`" "$KIT/skills/orch-init/SKILL.md" || echo "$k"; done)"
 [ -z "$o" ] && ok "render: orch-init defines every key" || bad "render: orch-init defines every key" "$o"
+
+# The same long setup fixture must fit with every stack line selected.
+jq '.STACK=["db","js","web"]' "$SAMPLE/.ph-orch.json" > "$T/stack-config"
+cp "$T/stack-config" "$SAMPLE/.ph-orch.json"
+o="$(cd "$SAMPLE" && bash "$KIT/skills/orch-init/upgrade.sh" --render "$T/full-stack")"
+n="$(wc -c < "$T/full-stack/AGENTS.md")"
+stack_placeholder='{{STACK_LINES}}'
+stack_delta=$((n - $(wc -c < "$A") - ${#stack_placeholder}))
+[ "$(grep -c '^- Stack ' "$T/full-stack/AGENTS.md")" = 3 ] && [ "$n" -le 8192 ] &&
+  ok "stack: all three lines fit the long fixture ($n bytes)" || bad "stack: all three lines fit the long fixture" "$n $o"
+has "stack: JS defaults" "$T/full-stack/AGENTS.md" 'pnpm for JavaScript packages, TypeScript for code, Zod for validation.'
+has "stack: web defaults" "$T/full-stack/AGENTS.md" 'Astro for web and PWAs, React for components.'
+has "stack: PostgreSQL thresholds" "$T/full-stack/AGENTS.md" 'SQLite first. Propose PostgreSQL for multi-host writes or repeatable misses of agreed concurrent-write latency or error targets.'
+has "stack: Directus needs both services" "$T/full-stack/AGENTS.md" 'Use Directus when both a database admin UI and authentication are needed.'
+for edit in '.STACK=null' '.STACK="js"' '.STACK=["js","js"]' '.STACK=["other"]' '.STACK=[1]' '.STACK_LINES="fake"'; do
+  jq "$edit" "$T/stack-config" > "$SAMPLE/.ph-orch.json"
+  o="$(cd "$SAMPLE" && bash "$KIT/skills/orch-init/upgrade.sh" --render "$T/invalid-stack")"
+  jq -e '.outcome == "refused" and (.needs | any(startswith("STACK")))' <<< "$o" >/dev/null && [ ! -e "$T/invalid-stack" ] &&
+    ok "stack: invalid selection is refused before rendering ($edit)" || bad "stack: invalid selection is refused ($edit)" "$o"
+done
+jq 'del(.STACK)' "$T/stack-config" > "$SAMPLE/.ph-orch.json"
 
 # --- managed blocks ----------------------------------------------------------------
 KV="$(cat "$KIT/VERSION")"
@@ -50,7 +72,7 @@ has "split: AGENTS.md sends the lead to LEAD.md" "$A" 'docs/LEAD.md'
 has "split: only the lead reads the ledger" "$A" 'Only the lead reads the ledger.'
 o="$(grep '^## ' "$L" | paste -sd'|')"
 [ "$o" = "## Routing|## Review routing and tiers|## Ledger rules|## Autonomy|## Tripwires|## Mybuddy relays|## GBrain" ] && ok "split: LEAD.md has the pinned headings" || bad "split: LEAD.md has the pinned headings" "$o"
-n="$(section "$L" Routing | grep -c '| codex | latest:sol |')"; [ "$n" = 11 ] && ok "split: LEAD.md renders all 11 routes" || bad "split: LEAD.md renders all 11 routes" "$n"
+n="$(section "$L" Routing | grep -Ec '^\| (lead|architect|ui|builder|simple|reviewOpenAI|reviewAnthropic|outside|challenge|final|highOpenAI|highAnthropic) \|')"; [ "$n" = 12 ] && ok "split: LEAD.md renders all 12 roles" || bad "split: LEAD.md renders all 12 roles" "$n"
 section "$L" "Mybuddy relays" | grep -qFx "~/.t3/projects/mybuddy/bin/buddy-verify --marker '[mybuddy #<id>]' --thread '<your own T3 thread id>'" \
   && ok "split: LEAD.md has the exact Mybuddy verifier command" || bad "split: LEAD.md has the exact Mybuddy verifier command"
 o="$(for s in 'Look it up' 'Ask only what' 'Suggest, with evidence' "Suggesting isn't doing" 'Blind architecture opinion' 'End reports with next steps' 'Be proactive' 'Where authorisation comes from'; do
@@ -63,7 +85,7 @@ done
 # sub <heading> → the body of one "### " section of LEAD.md
 sub() { awk -v h="### $1" '$0 == h { on = 1; next } /^##/ { on = 0 } on' "$L"; }
 o="$(grep '^### ' "$L" | paste -sd'|')"
-[ "$o" = "### What you do inline, and what you dispatch|### Routes (customise in \`.ph-orch.json\`; T3 \`delegate_task\` targets)|### Findings|### Merge policy|### Human approval|### Stops" ] \
+[ "$o" = "### What you own|### Routes (customise in \`.ph-orch.json\`; T3 \`delegate_task\` targets)|### Who answers|### Findings|### Merge policy|### Human approval|### Stops" ] \
   && ok "policy: LEAD.md has the subsections" || bad "policy: LEAD.md has the subsections" "$o"
 sub "Merge policy" > "$T/policy"; sub "Human approval" > "$T/approval"; sub Stops > "$T/stops"; sub Findings > "$T/findings"
 while IFS= read -r row; do has "policy: row: $(cut -d'|' -f2,3 <<< "$row" | xargs)" "$T/policy" "$row"; done <<'ROWS'
@@ -84,7 +106,7 @@ o="$(for c in Review Findings Tests Record; do grep -qF -- "- **$c:**" "$T/polic
 o="$(for k in AUTO_MERGE AUTO_MERGE_MAX_LINES AUTO_MERGE_STAGE AUTO_MERGE_RESUMED MERGE_DEPLOYS VERIFY_CONFIRMED PROTECTED_PATHS REQUIRED_CHECKS VERIFY_CMD; do grep -qF "\`$k\`" "$T/policy" || echo "$k"; done)"
 [ -z "$o" ] && ok "policy: names every gate setting" || bad "policy: names every gate setting" "$o"
 has "policy: over 500 lines, two approvals whatever the risk" "$T/policy" 'or from two when the total is over 500 lines, whatever the risk'
-section "$L" "Review routing and tiers" > "$T/routing"; has "policy: one vendor can give both reviews if the human decides" "$T/routing" 'the second review may be another session from it, and the human decides the merge'
+section "$L" "Review routing and tiers" > "$T/routing"; has "policy: one independent vendor can give both reviews if the human decides" "$T/routing" 'If only one target resolves, use two fresh sessions of it. Label the single-vendor pair and require human merge approval.'
 has "policy: above 250 lines only Tests: targeted counts" "$T/policy" "didn't answer \`Tests: targeted\`, \`Scope: inside\` and \`Protected: none\`. Up to 250 lines, \`Tests: relevant\` is enough"
 has "policy: without CI, the confirmed command runs real tests" "$T/policy" 'confirmed that `VERIFY_CMD` runs real tests, not only lint'
 has "policy: deploys on merge wait for stage full" "$T/policy" 'At stage `full`, `yes` allows only low-risk PRs of up to 250 lines'
@@ -107,10 +129,22 @@ awk '/^## /{on=($0=="## Cleanup")} on' "$O/docs/wip/LEDGER.md" > "$T/cleanup"
 has "cleanup: ledger columns" "$T/cleanup" '| ID | Module | Finding | Evidence | PR | Date | Deferred | Status |'
 has "cleanup: ledger statuses" "$T/cleanup" '`open` · `fixed` · `no longer applies` · `accepted risk`'
 o="$(grep '^|' "$T/cleanup" | tr -cd '|\n' | sort -u | wc -l)"; [ "$o" = 1 ] && ok "cleanup: header and separator match" || bad "cleanup: header and separator match" "$o"
-o="$(awk '/^##/{t = /^### T[0-9]/ ? $2 : ""; if (t) n[t] = 0} t && /^- \*\*Stands alone:\*\* yes \| no, with <tasks>$/{n[t]++} END{for (t in n) print t "=" n[t]}' "$O/docs/plans/_TEMPLATE.md" | sort | paste -sd' ')"
+o="$(awk '/^##/{t = /^### T[0-9]/ ? $2 : ""; if (t) n[t] = 0} t == "T1" && /^- \*\*Stands alone:\*\* yes$/{n[t]++} t == "T2" && /^- \*\*Stands alone:\*\* yes \| no, with <tasks>$/{n[t]++} END{for (t in n) print t "=" n[t]}' "$O/docs/plans/_TEMPLATE.md" | sort | paste -sd' ')"
 [ "$o" = "T1=1 T2=1" ] && ok "plan: each task has one Stands alone line" || bad "plan: each task has one Stands alone line" "$o"
 
 hasnt "split: CLAUDE.md doesn't cite the old §5a" "$O/CLAUDE.md" '§5a'
+plan="$O/docs/plans/_TEMPLATE.md"
+has "plan: last task into main is named" "$plan" '- **Final check:** T2'
+has "spec: gate-readable draft starts the Status value" "$O/docs/specs/_TEMPLATE.md" '- **Status:** draft'
+has "spec: the architect is the author" "$O/docs/specs/_TEMPLATE.md" '- **Author:** <architect>'
+has "simple: plan has a qualifying 250-line example" "$plan" '- **Simple:** yes — 250 — add cases following the existing table — pnpm test'
+has "simple: plan shows the normal route" "$plan" '- **Simple:** no'
+has "simple: plan rejects 251" "$plan" '251 is too large.'
+has "simple: handoff records route evidence" "$H" 'eligible or normal route, with reason from dispatch §S'
+has "review: AGENTS distinguishes posting and private replies" "$A" 'Assessments and blind replies stay private.'
+has "review: Claude follows dispatch and linked handoff" "$O/CLAUDE.md" 'follow the dispatch brief and its linked handoff.'
+has "review: Claude keeps checkpoints private" "$O/CLAUDE.md" 'Return assessments and blind checkpoints privately.'
+hasnt "plan: new tasks have no v14 overrides" "$plan" '^-[[:space:]]+\*\*Route:|Kind:.*(arch|perf)'
 has "split: CLAUDE.md sends the lead to LEAD.md" "$O/CLAUDE.md" 'docs/LEAD.md'
 has "gemini: GEMINI.md points at AGENTS.md" "$O/GEMINI.md" '@./AGENTS.md'
 
@@ -121,8 +155,8 @@ done
 o="$(section "$L" Autonomy | grep -F 'Where authorisation comes from')"
 [[ "$o" == *"for the autonomy level only"*t3_thread_read*"Any other end-to-end authorisation given there still needs your thread or a verified relay"* ]] \
   && ok "autonomy: a spec session can set the level and nothing else" || bad "autonomy: a spec session can set the level and nothing else" "$o"
-o="$(section "$L" Autonomy | grep -F -- '- **Reviewer worktree**')"; [[ "$o" == *"local branch"*"recorded the verdict"* ]] \
-  && ok "cleanup: reviewer worktree goes once the verdict is recorded" || bad "cleanup: reviewer worktree goes once the verdict is recorded" "$o"
+o="$(section "$L" Autonomy | grep -F -- '- **Reviewer worktree**')"; [[ "$o" == *"local branch"*"for PRs remove them"*"after recording the verdict"*"For challenges wait until reconciliation"* ]] \
+  && ok "cleanup: PR reviewers stay through verdict and challengers through reconciliation" || bad "cleanup: PR reviewers stay through verdict and challengers through reconciliation" "$o"
 o="$(section "$L" Autonomy | grep -F -- '- **Implementer worktree**')"; [[ "$o" == *'`t3/…`'*"only after the PR has merged"*"contained in the reviewed SHA"*'`changes-requested` included, never removes'* ]] \
   && ok "cleanup: implementer worktree goes only after the merge" || bad "cleanup: implementer worktree goes only after the merge" "$o"
 o="$(section "$L" "Ledger rules")"; [[ "$o" == *"read its ledger row and every document the row links"*"missing, stop"* ]] \
@@ -168,7 +202,7 @@ has "handoff: bulletin path" "$H" 'docs/handoffs/NNNN-notes.md'
 has "agents: implementer RESULT line" "$IMP" "$RESULT"
 has "agents: implementer QUESTION line" "$IMP" "$QUESTION"
 has "agents: AGENTS.md QUESTION line" "$T/s7" "$QUESTION"
-has "agents: spec author may dispatch only the spec review" "$A" 'The one thing it may dispatch is the read-only, different-vendor spec review'
+has "agents: architect owns docs, lead launches challenges" "$A" 'Writes only those and its spec handoffs. The lead launches reviews.'
 o="$(grep -E '^7\. ' "$IMP")"; [[ "$o" == *"bulletin again"*"repeat steps 5 and 6"* ]] && grep -qE '^5\. \*\*Self-check' "$IMP" && grep -qE '^6\. .*orch-deslop' "$IMP" \
   && ok "agents: a bulletin edit repeats self-check and deslop" || bad "agents: a bulletin edit repeats self-check and deslop" "$o"
 has "agents: implementer self-check" "$IMP" 'Self-check: <n> found and fixed'
@@ -194,15 +228,17 @@ cp "$L" "$R/notes/LEAD.md"; cp "$LG" "$R/notes/wip/LEDGER.md"
 git -C "$R" add -A; git -C "$R" commit -qm init; git -C "$R" worktree add -q "$T/wt" -b orch/0001-x 2>/dev/null
 ss() { jq -n --arg c "$1" --arg t "${2:-}" '{cwd:$c,source:"startup",transcript_path:$t}' | bash "$KIT/hooks/session-start.sh" | jq -r '.hookSpecificOutput.additionalContext // empty'; }
 LINE='ph-orch lead: read `notes/LEAD.md` before acting as lead in this checkout.'
-o="$(ss "$R")"; [ "$o" = "$LINE" ] && ok "session: lead is told to read LEAD.md, and nothing else on a clean ledger" || bad "session: lead is told to read LEAD.md, and nothing else on a clean ledger" "$o"
+o="$(ss "$R")"; [[ "$o" == "$LINE"$'\n'*"first direct human request"* && "$o" != *orch-sweep* ]] &&
+  ok "session: clean ledger startup shows the manual and routing reminder" || bad "session: clean ledger startup shows the manual and routing reminder" "$o"
 [ -d "$T/wt/notes" ] || bad "session: worktree fixture built"
 o="$(ss "$T/wt")"; [ -z "$o" ] && ok "session: worktree gets nothing" || bad "session: worktree gets nothing" "$o"
 sed -i '/^## Active/,/^## Done/s/^|---.*/&\n| 0001 | x | ready | lead: merge | gated | | | | | | | | | |/' "$R/notes/wip/LEDGER.md"
 jq '.kitVersion="v1"' "$R/.ph-orch.json" > "$T/c" && cat "$T/c" > "$R/.ph-orch.json"
-o="$(ss "$R")"; [ "$(printf '%s\n' "$o" | wc -l)" = 3 ] && [ "$(printf '%s\n' "$o" | sed -n 2p)" = "$LINE" ] && [[ "$o" == *"0001 (ready): lead: merge"* ]] \
+o="$(ss "$R")"; [ "$(printf '%s\n' "$o" | wc -l)" = 4 ] && [ "$(printf '%s\n' "$o" | sed -n 2p)" = "$LINE" ] && [[ "$o" == *"0001 (ready): lead: merge"* ]] \
   && ok "session: upgrade offer, LEAD.md line and sweep nudge together" || bad "session: upgrade offer, LEAD.md line and sweep nudge together" "$o"
 jq --arg v "$KV" '.kitVersion=$v | .LEAD_HARNESS="codex"' "$R/.ph-orch.json" > "$T/c" && cat "$T/c" > "$R/.ph-orch.json"
-o="$(ss "$R" "$HOME/.claude/projects/x/s.jsonl")"; [ -z "$o" ] && ok "session: a harness that isn't the lead gets nothing" || bad "session: a harness that isn't the lead gets nothing" "$o"
+o="$(ss "$R" "$HOME/.claude/projects/x/s.jsonl")"; [[ "$o" == *'LEAD_HARNESS excludes'*'`claude`'* && "$o" != *"first direct human request"* && "$o" != *"before acting as lead"* && "$o" != *"Run the orch-sweep skill"* ]] &&
+  ok "session: other harness sees routing correction without a sweep" || bad "session: other harness sees routing correction without a sweep" "$o"
 rm "$R/notes/LEAD.md"; jq '.LEAD_HARNESS="any"' "$R/.ph-orch.json" > "$T/c" && cat "$T/c" > "$R/.ph-orch.json"
 o="$(ss "$R")"; [[ "$o" != *LEAD.md* && "$o" == *orch-sweep* ]] && ok "session: no pointer to a LEAD.md the repo doesn't have yet" || bad "session: no pointer to a LEAD.md the repo doesn't have yet" "$o"
 
@@ -429,6 +465,252 @@ again; mv "$P/AGENTS.md" "$P/rules.md"; ln -s rules.md "$P/AGENTS.md"; save; hol
 again; jq '.SWARM_MAX=null' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"; save; holds "upgrade: SWARM_MAX null isn't 4" "$(up)"
 again; jq 'del(.SWARM_MAX)' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"; up >/dev/null; [ "$(jq .SWARM_MAX "$P/.ph-orch.json")" = 4 ] && ok "upgrade: SWARM_MAX defaults to 4" || bad "upgrade: SWARM_MAX defaults to 4"
 again; chmod 755 "$P/AGENTS.md"; save; up >/dev/null; [ "$(stat -c %a "$P/AGENTS.md")" = 755 ] && ok "upgrade: keeps a file's mode" || bad "upgrade: keeps a file's mode"
+
+# --- changes to routing, through the real renderer and project history ---------------------------
+routes_project() {
+  P="$(mktemp -d "$T/routes.XXXXXX")"; git -C "$P" init -q -b main
+  jq '. + {REQUIRED_CHECKS:["test"],LEAD_HARNESS:"any",
+    SPEC_PROVIDER:"codex",SPEC_MODEL:"gpt-6.3-astra",SPEC_OPTIONS:{reasoningEffort:"xhigh"},
+    UI_PROVIDER:"claudeAgent",UI_MODEL:"claude-opus-4-6",UI_OPTIONS:{effort:"high"},
+    IMPL_MODEL:"gpt-6.2-sol",REVIEW_PROVIDER:"claudeAgent",REVIEW_MODEL:"latest:sonnet",REVIEW_OPTIONS:{effort:"high"},
+    ARCH_MODEL:"latest:astra",ARCH_OPTIONS:{reasoningEffort:"xhigh"},
+    ARCH_ALT_PROVIDER:"claudeAgent",ARCH_ALT_MODEL:"latest:opus",ARCH_ALT_OPTIONS:{effort:"high"},
+    EXTRA_REVIEW_PROVIDER:"",EXTRA_REVIEW_MODEL:"",EXTRA_REVIEW_OPTIONS:"{}"}' "$T/values.json" > "$P/.ph-orch.json"
+}
+role_settings() {
+  jq '
+    def target($p; $m; $o): {providerInstanceId:$p,model:$m,options:$o};
+    def sol: target("codex"; "latest:sol"; {reasoningEffort:"high"});
+    def opus: target("claudeAgent"; "latest:opus"; {effort:"high"});
+    .ROLES = {
+      lead:sol, architect:target("codex";"latest:astra";{reasoningEffort:"xhigh"}), ui:opus, builder:sol,
+      simple:target("claudeAgent_alibaba";"qwen4-max";{}),
+      reviewOpenAI:target("claudeAgent";"latest:sonnet";{effort:"high"}), reviewAnthropic:sol,
+      outside:target("claudeAgent_alibaba";"deepseek-v4-pro-0813";{})
+    }' "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"
+}
+routes_edit() { jq "$1" "$P/.ph-orch.json" > "$T/c" && cat "$T/c" > "$P/.ph-orch.json"; }
+role_row() {
+  local n
+  n="$(grep -Fc -- "$2" "$P/docs/LEAD.md")"
+  [ "$n" = 1 ] && ok "$1" || bad "$1" "$n matches for $2"
+}
+routes_preview() {
+  local dest="$T/routes-preview" report
+  rm -rf "$dest"; report="$(up --render "$dest")"
+  if seen "$report" '.outcome == "done"' &&
+    cmp -s "$dest/docs/LEAD.md" <(sed -n '/^<!-- ph-orch:begin/,/^<!-- ph-orch:end -->/p' "$P/docs/LEAD.md"); then
+    ok "$1: preview and installed block match"
+  else
+    bad "$1: preview and installed block match" "$report"
+  fi
+}
+# Work on copies to preserve the full config and file histories in each case.
+for mode in legacy roles; do
+  routes_project
+  [ "$mode" = legacy ] || role_settings
+  o="$(up)"; check "$mode: initialise through upgrade.sh" "$o" '.outcome == "done"'
+  printf '
+Keep this project note.
+' >> "$P/docs/LEAD.md"; save initial
+  routes_preview "$mode setup"
+  start="$P"
+  if [ "$mode" = legacy ]; then edit='.IMPL_MODEL'; else edit='.ROLES.builder.model'; fi
+  for history in render-first config-first restored-row rendered-file-first local-rule; do
+    P="$(mktemp -d "$T/history.XXXXXX")"; cp -a "$start/." "$P/"
+    routes_edit "$edit = \"gpt-6.4-sol\""
+    case "$history" in
+      render-first) ;;
+      config-first) save settings ;;
+      restored-row)
+        save settings
+        cp "$P/docs/LEAD.md" "$T/old-lead"
+        sed -i 's/gpt-6.2-sol/edited-sol/g; s/latest:sol/edited-sol/g' "$P/docs/LEAD.md"; save edited
+        cp "$T/old-lead" "$P/docs/LEAD.md"; save restored ;;
+      rendered-file-first)
+        o="$(up)"; check "$mode: first render before either commit" "$o" '.outcome == "done" and .droppedRules == []'
+        git -C "$P" commit -qm rendered -- docs/LEAD.md; save settings
+        routes_edit "$edit = \"gpt-6.5-sol\""; save settings ;;
+      local-rule)
+        save settings
+        sed -i '/^<!-- ph-orch:end/i Keep a genuine local rule.' "$P/docs/LEAD.md"; save local ;;
+    esac
+    expected='[]'
+    [ "$history" != local-rule ] || expected='[{file:"docs/LEAD.md",lines:["Keep a genuine local rule."]}]'
+    o="$(up)"; check "$mode $history: only genuine local rules surface" "$o" ".outcome == \"done\" and .gateSettings == \"same\" and .droppedRules == $expected"
+    pin=gpt-6.4-sol; [ "$history" != rendered-file-first ] || pin=gpt-6.5-sol
+    role_row "$mode $history: current builder row appears once" "| builder | codex | $pin |"
+    hasnt "$mode $history: stale rows and local rules are absent from the managed block" "$P/docs/LEAD.md" 'gpt-6.2-sol|edited-sol|Keep a genuine local rule'
+    has "$mode $history: text outside the block stays" "$P/docs/LEAD.md" 'Keep this project note.'
+    routes_preview "$mode $history"
+    save rendered
+    o="$(up)"; check "$mode $history: clean repeat" "$o" '.outcome == "done" and .written == [] and .droppedRules == [] and .gateSettings == "same"'
+    intact || bad "$mode $history: clean Git tree after repeat"
+  done
+done
+
+routes_project
+o="$(up)"; check "legacy: saved routes render without opt-in" "$o" '.outcome == "done"'
+role_row "legacy: OpenAI spec author gets an Anthropic challenge" '| challenge | claudeAgent | latest:sonnet | {"effort":"high"} | disabled |'
+role_row "legacy: high for OpenAI work uses ARCH_ALT" '| highOpenAI | claudeAgent | latest:opus | {"effort":"high"} | disabled |'
+role_row "legacy: high for Anthropic work uses ARCH" '| highAnthropic | codex | latest:astra | {"reasoningEffort":"xhigh"} | disabled |'
+role_row "legacy: the pinned Opus UI route gives a final seat" '| final | claudeAgent | claude-opus-4-6 | {"effort":"high"} | disabled |'
+role_row "legacy: empty extra review is disabled" '| outside | disabled | - | - | disabled |'
+role_row "legacy: lead choice is unset" '| lead | unset | - | - | disabled |'
+save installed
+cp "$P/.ph-orch.json" "$T/routes-before"
+for choice in decline silence; do
+  o="$(up)"; check "legacy $choice: rendering keeps saved routes" "$o" '.outcome == "done" and .written == [] and .droppedRules == []'
+  cmp -s "$P/.ph-orch.json" "$T/routes-before" || bad "legacy $choice: config changed"
+done
+routes_edit '
+  [.ARCH_PROVIDER,.ARCH_MODEL,.ARCH_OPTIONS] as $a |
+  [.ARCH_ALT_PROVIDER,.ARCH_ALT_MODEL,.ARCH_ALT_OPTIONS] as $b |
+  .ARCH_PROVIDER=$b[0] | .ARCH_MODEL=$b[1] | .ARCH_OPTIONS=$b[2] |
+  .ARCH_ALT_PROVIDER=$a[0] | .ARCH_ALT_MODEL=$a[1] | .ARCH_ALT_OPTIONS=$a[2] |
+  .SPEC_MODEL="CLAUDE-SONNET-4" | .ALT_REVIEW_MODEL="gpt-6.2-sol"'
+o="$(up)"; check "legacy: swapped high routes render" "$o" '.outcome == "done" and .droppedRules == []'
+role_row "legacy: swapped ARCH wins for OpenAI work" '| highOpenAI | claudeAgent | latest:opus | {"effort":"high"} | disabled |'
+role_row "legacy: swapped ARCH_ALT wins for Anthropic work" '| highAnthropic | codex | latest:astra | {"reasoningEffort":"xhigh"} | disabled |'
+role_row "legacy: a Claude author on a Codex provider gets an OpenAI challenge" '| challenge | codex | gpt-6.2-sol | {"reasoningEffort":"high"} | disabled |'
+save swapped
+routes_edit '.SPEC_MODEL="custom-pin" | .UI_MODEL="other-pin"'
+o="$(up)"; check "legacy: unknown pins are allowed" "$o" '.outcome == "done" and .droppedRules == []'
+role_row "legacy: unknown spec pin is displayed" '| architect | codex | custom-pin |'
+for key in challenge final; do role_row "legacy: unknown pins leave $key unset" "| $key | unset | - | - | disabled |"; done
+save unknown
+routes_edit 'del(.EXTRA_REVIEW_OPTIONS, .UI_PROVIDER, .SPEC_MODEL)'
+save missing
+o="$(up)"; holds "legacy: all missing keys are named before any writes" "$o" '.outcome == "refused" and (.needs | sort) == ["EXTRA_REVIEW_OPTIONS: missing","SPEC_MODEL: missing","UI_PROVIDER: missing"]'
+
+routes_project
+o="$(up)"; check "history: install before removing config" "$o" '.outcome == "done"'
+save installed
+cp "$P/.ph-orch.json" "$T/old-config"
+git -C "$P" rm -q .ph-orch.json; save removed
+git -C "$P" config log.showRoot false
+cp "$T/old-config" "$P/.ph-orch.json"
+routes_edit '.IMPL_MODEL="gpt-6.4-sol"'
+o="$(up)"; check "history: a missing HEAD config uses prior renders and an empty gate baseline" "$o" '
+  .outcome == "done" and .droppedRules == [] and .gateSettings == "looser"'
+role_row "history: restored config renders the current builder once" '| builder | codex | gpt-6.4-sol |'
+
+routes_project
+o="$(up)"; check "history: install before damaged config commits" "$o" '.outcome == "done"'
+save installed
+cp "$P/.ph-orch.json" "$T/valid-config"
+printf '{invalid\n' > "$P/.ph-orch.json"; save malformed
+printf '[]\n' > "$P/.ph-orch.json"; save nonobject
+cp "$T/valid-config" "$P/.ph-orch.json"
+routes_edit '.IMPL_MODEL="gpt-6.3-sol"'; save unreadable
+bad_blob="$(git -C "$P" rev-parse HEAD:.ph-orch.json)"
+routes_edit '.IMPL_MODEL="gpt-6.4-sol"'
+sed -i '/^<!-- ph-orch:end/i Keep this local rule.' "$P/docs/LEAD.md"
+save repaired
+start="$P"
+P="$(mktemp -d "$T/unreadable.XXXXXX")"; cp -a "$start/." "$P/"
+o="$(up)"; check "history: skip invalid commits and report only the genuine local rule" "$o" '
+  .outcome == "done" and .gateSettings == "same" and
+  .droppedRules == [{file:"docs/LEAD.md",lines:["Keep this local rule."]}]'
+P="$start"
+F="$T/damaged-history-faults"; mkdir "$F"
+breaks git "*cat-file\ blob\ $bad_blob*" 'exit 5'
+o="$(fup)"; check "history: skip only the unreadable blob and name the genuine rule with a warning" "$o" '
+  .outcome == "done" and .gateSettings == "same" and (.droppedRules | length == 1 and
+  (.[0] | .file == "docs/LEAD.md" and .lines == ["Keep this local rule."] and (.reason | contains("incomplete"))))'
+rm -f "$F/git"
+routes_project
+o="$(up)"; check "history: install before a shallow clone" "$o" '.outcome == "done"'
+save installed
+routes_edit '.IMPL_MODEL="gpt-6.4-sol"'; save config_first
+git clone -q --depth 1 "file://$P" "$T/shallow"
+P="$T/shallow"
+o="$(up)"; check "history: shallow comparison flags possibly generated lines instead of losing them" "$o" '
+  .outcome == "done" and .gateSettings == "same" and (.droppedRules | length == 1 and
+  (.[0] | .file == "docs/LEAD.md" and (.lines | length == 1 and (.[0] | contains("gpt-6.2-sol"))) and
+  (.reason | contains("incomplete"))))'
+
+routes_project
+routes_edit '.DECISIONS="docs/decisions-\uFFFD" | .DECISIONS_REL="decisions-\uFFFD"'
+o="$(up)"; check "history: install before docs move" "$o" '.outcome == "done"'
+# The README looks identical after jq decodes the invalid byte. Only a byte match qualifies.
+LC_ALL=C sed -i $'s/\xef\xbf\xbd/\xff/g' "$P/docs/README.md"
+cp "$P/docs/README.md" "$T/custom-readme"
+save installed
+git -C "$P" mv docs notes
+routes_edit '.DOCS="notes" | .DECISIONS="notes/decisions" | .DECISIONS_REL="decisions" | .LEDGER="notes/wip/LEDGER.md"'
+save move
+o="$(up)"; check "history: update an untouched file rendered with the old config" "$o" '
+  .outcome == "done" and .droppedRules == [] and (.written | index("notes/handoffs/_TEMPLATE.md"))'
+has "history: regenerated handoff uses the new docs path" "$P/notes/handoffs/_TEMPLATE.md" '`notes/handoffs/NNNN-notes.md`'
+check "history: customised file requires a byte match" "$o" '.customised == ["notes/README.md"]'
+cmp -s "$T/custom-readme" "$P/notes/README.md" || bad "history: the customised file changed"
+
+routes_project
+role_settings
+routes_edit 'with_entries(select(.key | test("_(MODEL|OPTIONS|PROVIDER)$") | not))'
+o="$(up)"; check "roles: new setup needs no legacy triples" "$o" '.outcome == "done"'
+role_row "roles: recommended simple model" '| simple | claudeAgent_alibaba | qwen4-max | {} | disabled |'
+role_row "roles: challenge derives from UI" '| challenge | claudeAgent | latest:opus | {"effort":"high"} | disabled |'
+role_row "roles: final derives from UI" '| final | claudeAgent | latest:opus | {"effort":"high"} | disabled |'
+role_row "roles: highOpenAI derives from UI" '| highOpenAI | claudeAgent | latest:opus | {"effort":"high"} | disabled |'
+role_row "roles: highAnthropic derives from architect" '| highAnthropic | codex | latest:astra | {"reasoningEffort":"xhigh"} | disabled |'
+save defaults
+row_bytes="$(grep -E '^\| (lead|architect|ui|builder|simple|reviewOpenAI|reviewAnthropic|outside|challenge|final|highOpenAI|highAnthropic) \|' "$P/docs/LEAD.md" | wc -c)"
+[ "$row_bytes" = 878 ] && ok "size: default roles expand to 878 bytes" || bad "size: default roles expand to 878 bytes" "$row_bytes"
+kit_bytes="$(wc -c "$KIT/template/AGENTS.md" "$KIT/template/docs/LEAD.md" "$KIT"/skills/*/SKILL.md | awk 'END {print $1}')"
+placeholder_bytes="$(printf '%s\n' '{{ROLE_ROWS}}' | wc -c)"
+charged_bytes=$((kit_bytes + row_bytes - placeholder_bytes))
+[ "$charged_bytes" -le 186349 ] && ok "size: templates and skills with the default rows fit the 186349-byte cap" ||
+  bad "size: templates and skills with the default rows fit the 186349-byte cap" "$charged_bytes"
+stack_charged_bytes=$((charged_bytes + stack_delta))
+[ "$stack_charged_bytes" -le 186349 ] &&
+  ok "size: default role rows and all stack lines fit the cap ($stack_charged_bytes bytes)" ||
+  bad "size: default role rows and all stack lines fit the cap" "$stack_charged_bytes"
+routes_edit '.ROLES.simple=null | .ROLES.outside=null | .MIXED_HIGH_SAME_VENDOR=true |
+  .FALLBACKS={final:{providerInstanceId:"test|instance",model:"test-model",options:{z:0,a:"a|b"}}}'
+o="$(up)"; check "roles: explicit consent and approved backup render" "$o" '.outcome == "done" and .droppedRules == []'
+role_row "roles: explicit null disables simple" '| simple | disabled | - | - | disabled |'
+role_row "roles: stable compact fallback with escaped pipes" '| final | claudeAgent | latest:opus | {"effort":"high"} | {"model":"test-model","options":{"a":"a\|b","z":0},"providerInstanceId":"test\|instance"} |'
+routes_preview "roles with backup"
+save backup
+routes_edit 'del(.ROLES.simple,.ROLES.outside)'
+o="$(up)"; check "roles: absent optional choices are unset" "$o" '.outcome == "done" and .droppedRules == []'
+role_row "roles: missing simple differs from explicitly disabled" '| simple | unset | - | - | disabled |'
+role_row "roles: missing outside differs from explicitly disabled" '| outside | unset | - | - | disabled |'
+save unset
+for invalid in '.ROLES=null' 'del(.ROLES.builder)' '.ROLES.ui=null' '.ROLES.architect.options="{}"' '.ROLES.lead.model=""' \
+  '.ROLES.extra=.ROLES.ui' '.FALLBACKS.final=null' '.FALLBACKS.extra=.ROLES.ui' '.MIXED_HIGH_SAME_VENDOR="true"' '.ROLE_ROWS="fake"'; do
+  routes_edit "$invalid"; save invalid
+  o="$(up)"; holds "roles: rejects $invalid before writing" "$o" '.outcome == "refused" and (.needs | length > 0)'
+  git -C "$P" reset -q --hard HEAD^
+done
+
+routes_project
+role_settings
+o="$(up)"; check "roles: install before testing derived seat eligibility" "$o" '.outcome == "done"'
+save defaults
+for pair in 'latest:astra latest:astra' 'latest:opus latest:opus' 'custom-ui custom-architect'; do
+  read -r ui_model architect_model <<< "$pair"
+  routes_edit ".ROLES.ui.model=\"$ui_model\" | .ROLES.architect.model=\"$architect_model\""
+  o="$(up)"; check "roles: preserve pins with derived-seat constraints ($pair)" "$o" '.outcome == "done" and .droppedRules == []'
+  role_row "roles: keep the UI pin ($pair)" "| ui | claudeAgent | $ui_model |"
+  role_row "roles: keep the architect pin ($pair)" "| architect | codex | $architect_model |"
+  case "$architect_model" in
+    latest:astra) challenger='| challenge | claudeAgent | latest:sonnet |' ;;
+    latest:opus) challenger='| challenge | codex | latest:sol |' ;;
+    *) challenger='| challenge | unset | - | - | disabled |' ;;
+  esac
+  role_row "roles: the challenge route stays independent ($pair)" "$challenger"
+  if [ "$ui_model" != latest:opus ]; then
+    role_row "roles: unavailable Opus leaves final unset ($pair)" '| final | unset | - | - | disabled |'
+    role_row "roles: same or unknown UI vendor leaves highOpenAI unset ($pair)" '| highOpenAI | unset | - | - | disabled |'
+  fi
+  if [ "$architect_model" != latest:astra ]; then
+    role_row "roles: same or unknown architect vendor leaves highAnthropic unset ($pair)" '| highAnthropic | unset | - | - | disabled |'
+  fi
+  save configured
+done
 
 # --- install.sh and share-gbrain.sh, with fake CLIs --------------------------------------------
 B="$T/bin"; IH="$T/ihome"; mkdir -p "$B" "$IH/.codex" "$IH/.gemini" "$IH/.config/ph-orch"
@@ -692,13 +974,13 @@ laptop; o="$(PH_ORCH_GBRAIN_ENV="$L" inst)"; rc=$?; r="$(regs https://seven.exam
 # --- update.sh: from the v12 updater, with this kit as the new version, until install.sh has worked ------
 UO="$T/uo.git"; UC="$T/uc"; UH="$T/uh"; git init -q --bare -b main "$UO"
 git clone -q "$KIT" "$UC" 2>/dev/null; git -C "$UC" checkout -q -B main 3c1026d; git -C "$UC" remote set-url origin "$UO"
-rm -rf "$UC"/*; (cd "$KIT" && git ls-files -z --cached --others --exclude-standard | tar -c --null -T -) | tar -x -C "$UC"; git -C "$UC" add -A; git -C "$UC" commit -qm v14
+rm -rf "$UC"/*; (cd "$KIT" && git ls-files -z --cached --others --exclude-standard | tar -c --null -T -) | tar -x -C "$UC"; git -C "$UC" add -A; git -C "$UC" commit -qm "$KV"
 git -C "$UC" push -q origin main 2>/dev/null; git -C "$UC" remote set-head origin main 2>/dev/null; git -C "$UC" reset -q --hard 3c1026d
 mkdir -p "$UH/.config/ph-orch" "$UH/.cache/ph-orch"; echo old > "$UH/.cache/ph-orch/update.log"; chmod 664 "$UH/.cache/ph-orch/update.log"
 printf 'GBRAIN_URL=%s\nGBRAIN_TOKEN=%s\n' "$U2" "$K2" > "$UH/.config/ph-orch/gbrain.env"
 upd() { HOME="$UH" XDG_CACHE_HOME="$UH/.cache" PH_ORCH_TOKENECONOMIZER=0 PATH="$B:$PATH" bash ${MODE:-} "$UC/update.sh" >/dev/null 2>&1; echo $?; }
 grep -q gbrain-client "$UC/install.sh" && bad "update: the test starts from the old kit" || ok "update: the test starts from the old kit"
-o="$(FAKE_FAIL=add upd)"; o+=" $(cat "$UC/VERSION") $(FAKE_FAIL=add upd)"; [ "$o" = "1 v14 1" ] && ok "update: a failed first install of v14 is still a failure next time" || bad "update: a failed first install of v14 is still a failure next time" "$o"
+o="$(FAKE_FAIL=add upd)"; o+=" $(cat "$UC/VERSION") $(FAKE_FAIL=add upd)"; [ "$o" = "1 $KV 1" ] && ok "update: a failed first install of $KV is still a failure next time" || bad "update: a failed first install of $KV is still a failure next time" "$o"
 o="$(upd)"; [ "$o $(jq -r .mcpServers.gbrain.url "$UH/.claude.json")" = "0 $U2" ] && ok "update: it runs again at the same commit until it works" || bad "update: it runs again at the same commit until it works" "$o"
 : > "$UH/calls"; rm "$UH/.claude.json"; o="$(upd)"; [ "$o" = 0 ] && [ ! -s "$UH/calls" ] && ok "update: and then it doesn't" || bad "update: and then it doesn't" "$o"
 HOME="$UH" PH_ORCH_TOKENECONOMIZER=0 PATH="$B:$PATH" FAKE_FAIL=add bash "$UC/install.sh" >/dev/null 2>&1; upd >/dev/null; [ -s "$UH/calls" ] && ok "update: a failed install by hand is tried again too" || bad "update: a failed install by hand is tried again too"
@@ -755,9 +1037,11 @@ o="$(grep '^[12]\. ' "$T/preflight" | head -2)"; [[ "$o" == *'"Levels that diffe
   && ok "autonomy: pre-flight settles the level before the plan gate, not from the log" || bad "autonomy: pre-flight settles the level before the plan gate, not from the log" "$o"
 section "$SK/orch-spec/SKILL.md" "D. Spec review (before approval)" > "$T/specreview"; section "$SK/orch-dispatch/SKILL.md" "E. Review rounds (on the PR)" > "$T/prreview"
 BLOCKED="\`BLOCKED\` (with \`url=none\`) is only for a review you couldn't do at all, such as a commit that won't check out. Give the reason above the line."
-for f in "$SK/orch-review/SKILL.md" "$KIT/template/.claude/agents/orch-reviewer.md" "$T/preflight" "$T/prreview" "$T/specreview"; do has "kit: one BLOCKED rule: $(basename "$f")" "$f" "$BLOCKED"; done
-for f in "$T/preflight" "$T/specreview"; do has "kit: $(basename "$f") brief: lead thread" "$f" 'Lead thread: <lead thread id'; grep -qE 'Bulletin: .*git show <REMOTE>/<MAIN>:' "$f" && ok "kit: $(basename "$f") brief: bulletin" || bad "kit: $(basename "$f") brief: bulletin"; done
-[ "$(cat "$KIT/VERSION")" = v14 ] && grep -qF '**Kit v14**' "$KIT/README.md" && ok "kit: v14 in VERSION and the README" || bad "kit: v14 in VERSION and the README"
+for f in "$SK/orch-review/SKILL.md" "$KIT/template/.claude/agents/orch-reviewer.md" "$T/prreview" "$T/specreview"; do has "kit: one BLOCKED rule: $(basename "$f")" "$f" "$BLOCKED"; done
+has "kit: shared challenge brief has lead thread" "$T/specreview" 'Lead thread: <lead thread id'
+has "kit: shared challenge brief has bulletin" "$T/specreview" 'git show <REMOTE>/<MAIN>:'
+has "kit: pre-flight sends plan reviewers to the shared brief" "$T/preflight" 'The lead runs orch-spec §D'
+[ "$(cat "$KIT/VERSION")" = v15 ] && grep -qF '**Kit v15**' "$KIT/README.md" && ok "kit: v15 in VERSION and the README" || bad "kit: v15 in VERSION and the README"
 
 echo "---"; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

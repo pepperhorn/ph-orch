@@ -1,17 +1,17 @@
-<!-- ph-orch:begin v14 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
+<!-- ph-orch:begin v15 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
 # Agent Operating Manual
 
 Every agent working in this repo (Claude, Codex, or anything else) reads this first. If you're the lead, read `{{DOCS}}/LEAD.md` next.
 
-## 1. Where things live
+{{STACK_LINES}}## 1. Where things live
 
 | What | Path | Who writes it |
 |---|---|---|
 | Doc index | `{{DOCS}}/README.md` | lead |
 | Lead manual | `{{DOCS}}/LEAD.md` | managed by orch-init |
-| Product vision | `{{DOCS}}/PRODUCT.md` | lead; spec authors propose changes |
-| Specs (what and why) | `{{DOCS}}/specs/NNNN-<slug>.md` | lead or spec author |
-| Plans (how, task breakdown) | `{{DOCS}}/plans/NNNN-<slug>.md` | lead or spec author |
+| Product vision | `{{DOCS}}/PRODUCT.md` | lead; architect proposes changes |
+| Specs (what and why) | `{{DOCS}}/specs/NNNN-<slug>.md` | architect |
+| Plans (how, task breakdown) | `{{DOCS}}/plans/NNNN-<slug>.md` | architect |
 | Handoffs | `{{DOCS}}/handoffs/YYYY-MM-DD-K-<slug>--<from>-to-<to>.md` | whoever is handing over |
 | Item bulletin | `{{DOCS}}/handoffs/NNNN-notes.md` | lead only, on `{{MAIN_BRANCH}}` |
 | Decisions (ADRs) | `{{DECISIONS}}/<next free number>-<slug>.md` | lead; implementers propose them in their return handoff |
@@ -27,9 +27,9 @@ Before starting, read every doc your brief and handoff link (a reviewer opens th
 
 Your role depends on where you're running and what your brief says, not on which model you are.
 
-- **Lead** (harness: `{{LEAD_HARNESS}}`, in the **main checkout**): talks with the human, owns specs, plans, decisions, the ledger and GBrain, and dispatches, reviews and merges work. It edits docs and project setup files only. Every code change is dispatched, however small.
-- **Implementer** (in its **own worktree**): carries out one plan task within its declared scope, opens a PR, and hands back.
-- **Spec author** (in its **own worktree** on `spec/NNNN-<slug>`): works a spec out with the human and hands it back to the lead. It writes only its own spec, plan and handoff docs, and never reviews or merges. The one thing it may dispatch is the read-only, different-vendor spec review that `orch-spec` requires.
+- **Lead** (harness `{{LEAD_HARNESS}}`, **main checkout**): carries human decisions, dispatches, reviews and merges. Owns project docs, setup, ledger and GBrain. Dispatches every code change.
+- **Implementer** (own worktree): builds one task, opens a PR and hands back.
+- **Architect** (also "spec author", own worktree on `spec/NNNN-<slug>`): grills, writes and revises the item's spec and plan. Writes only those and its spec handoffs. The lead launches reviews.
 - **Reviewer**: reviews a spec, plan or PR in a fresh session. It never edits files. See `orch-review`.
 
 **T3 tools** come from the `t3-code` MCP server. `delegate_task`, `mcp__t3_code__delegate_task` and (in Codex code mode) `tools.mcp__t3_code__delegate_task(...)` are the same tool.
@@ -53,13 +53,13 @@ When anyone says **"hand over"**, **"handover"**, **"hand off"**, **"handoff"** 
 - Touch only the files your handoff says you own, plus your own handoff files for `K`: the ack section and your return handoff. Parallel tasks own disjoint files.
 - **Code reaches `{{MAIN_BRANCH}}` only through a PR**: implementer opens it → reviewer reviews it → lead merges it.
 - Implementers push only their own branch (`git push -u {{REMOTE}} orch/K-<slug>`) and open a **draft PR** against `{{MAIN_BRANCH}}`, or the PR base their handoff names. Never merge, push to `{{MAIN_BRANCH}}`, rebase someone else's branch, or close someone else's PR or issue.
-- All agents share one GitHub account, which can't approve its own PRs. Reviewers post `gh pr review --comment` that starts `Verdict: approve` or `Verdict: changes-requested`. A `blocker` finding stops the merge. A `cleanup` or `note` doesn't.
+- All agents share one GitHub account, which can't approve its own PRs. PR review seats post `gh pr review --comment` starting `Verdict: approve` or `Verdict: changes-requested`. A `blocker` finding stops the merge. A `cleanup` or `note` does not. Assessments and blind replies stay private.
 - Worktrees don't get untracked files such as `.env`. The setup is: `{{WORKTREE_SETUP}}`.
 - Dev servers use the port from the handoff (`{{PORT_BASE}} + NNNN*10 + N`, N = 0 for a single-task item), always with `--host 0.0.0.0`.
 
 ## 5. Ledger
 
-Only the lead edits it. Everyone else reports status through their return handoff or review. The rules are in `LEAD.md`.
+Follow `LEAD.md` as lead. Other roles report through handoffs or reviews.
 
 ## 6. Definition of done (implementer)
 
@@ -80,8 +80,6 @@ First resolve what you can yourself: read the code, linked repos, packages and d
 - **You need an answer but can keep working**: send the lead's thread one line with `t3_thread_send`, then carry on with your default or another part of the task. No reply means the default stands; record it as `Assumed:`.
   `QUESTION <K>: <question> | default: <what I will do> | blocks: <what waits on this>`
 - **Stop with `Blocked: <question>`** in the return handoff for scope growth, a file you don't own, a contract change, anything irreversible, or anything that contradicts the spec, including a plan that turns out to be wrong.
-
-A short honest handback is better than a confident wrong one.
 
 ## 8. GBrain (cross-project memory)
 

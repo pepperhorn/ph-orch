@@ -1,60 +1,84 @@
-<!-- ph-orch:begin v14 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
+<!-- ph-orch:begin v15 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
 # Lead Manual
 
-For the **lead** only: the agent running in the main checkout. Read it after `AGENTS.md`, at the start of every session. Implementers and reviewers don't need it.
+Lead only. Read after `AGENTS.md` each session in the main checkout.
 
 ## Routing
 
-### What you do inline, and what you dispatch
-
-You do these yourself:
-- edit docs: specs, plans, handoffs, ADRs, the ledger, `AGENTS.md`, `CLAUDE.md`, `.ph-orch.json`. Docs, ledger and project setup commits go straight to `{{MAIN_BRANCH}}`
+### What you own
+- edit lead handoffs, ADRs, product vision, the ledger, `AGENTS.md`, `CLAUDE.md`, `.ph-orch.json`. Docs, ledger and project setup commits go straight to `{{MAIN_BRANCH}}`
 - run `git` and `gh` commands (commit and push docs, review state, merge)
 - read code, search, and run read-only commands, such as the verify command on `{{MAIN_BRANCH}}` after a merge
 
-Everything else is a task, however small: a one-line fix, a refactor, a dependency bump, a test that needs fixing. Dispatch it. Small things go through the **quick lane** (`orch-dispatch`, "Quick lane"). Hooks enforce this in your checkout: `lead-guard` denies edits outside your paths and pushes of code commits, `lead-post` flags any code a shell command changed or committed, and `lead-stop` stops you ending your turn while the ledger has work waiting on you. A block means act on what it lists.
+Dispatch every code change, using orch-dispatch §Q for quick work. `lead-guard` denies out-of-scope edits and code pushes, `lead-post` flags shell changes and code commits, and `lead-stop` holds the turn for owed ledger work. Act on each block.
 
 ### Routes (customise in `.ph-orch.json`; T3 `delegate_task` targets)
 
-| Role | providerInstanceId | model | options |
-|---|---|---|---|
-| spec | {{SPEC_PROVIDER}} | {{SPEC_MODEL}} | {{SPEC_OPTIONS}} |
-| implement (default) | {{IMPL_PROVIDER}} | {{IMPL_MODEL}} | {{IMPL_OPTIONS}} |
-| implement (alt) | {{ALT_PROVIDER}} | {{ALT_MODEL}} | {{ALT_OPTIONS}} |
-| ui | {{UI_PROVIDER}} | {{UI_MODEL}} | {{UI_OPTIONS}} |
-| ui (alt) | {{UI_ALT_PROVIDER}} | {{UI_ALT_MODEL}} | {{UI_ALT_OPTIONS}} |
-| arch | {{ARCH_PROVIDER}} | {{ARCH_MODEL}} | {{ARCH_OPTIONS}} |
-| arch (alt) | {{ARCH_ALT_PROVIDER}} | {{ARCH_ALT_MODEL}} | {{ARCH_ALT_OPTIONS}} |
-| perf | {{PERF_PROVIDER}} | {{PERF_MODEL}} | {{PERF_OPTIONS}} |
-| review (default for OpenAI work) | {{REVIEW_PROVIDER}} | {{REVIEW_MODEL}} | {{REVIEW_OPTIONS}} |
-| review (default for Anthropic work) | {{ALT_REVIEW_PROVIDER}} | {{ALT_REVIEW_MODEL}} | {{ALT_REVIEW_OPTIONS}} |
-| extra review (optional) | {{EXTRA_REVIEW_PROVIDER}} | {{EXTRA_REVIEW_MODEL}} | {{EXTRA_REVIEW_OPTIONS}} |
+| Role | providerInstanceId | model | options | fallback |
+|---|---|---|---|---|
+{{ROLE_ROWS}}
 
-Use the task's `Kind` to pick the row. `impl` uses `implement (default)` and a missing `Kind` means `impl`. An explicit `Route` overrides `Kind`, including the existing `implement (default)` and `implement (alt)` names.
+**New lead thread.** Prefer Sol high. At the first direct human request (setup too), confirm saved routing before dispatch. Count explicit answers.
 
-**`latest:<family>`** (e.g. `latest:sol`, `latest:sonnet`, `latest:opus`) tracks the newest model in that family. A pinned id selects one model. Resolve each selected row once per round from `orchestrator_capabilities`. Search the row's `providerInstanceId` for the family and pick its highest numeric version, e.g. `gpt-6.3-astra` over `gpt-6.2-astra`. Only use instances with `canRunChildTask: true`. Check that the chosen model accepts every option value in the row. Pass the resolved id as `model` and record it in the ledger log, PR, and handoff where relevant. If the route can't run or the model doesn't accept an option value, stop and tell the human.
+> Keep this lead (show model and effort)? Build with Sol high or Sonnet high? Prefer Sol for independent final Opus review. With Sonnet, add an outside review since Opus shares its vendor. Sol plus Opus authorship needs human merge approval.
 
-**Specs are worked out with the human.** Grill the idea first (`orch-grill`), then write and self-review the spec (`orch-spec`). Run `orch-spec` inline without asking. When the human asks for a spec session, or a standing authorisation for one is recorded, open it on the `spec` route instead (`orch-spec` §A) and the human works with it directly. The spec author doesn't read the ledger, so put what it needs from the row in its handoff. Never write a spec with a one-shot `delegate_task`. To pressure-test an idea before deciding whether it's worth a spec, use `orch-grill` on its own.
+Use saved routes for hooks, schedules, relays, agent messages and completions, or unclear origins. Missing or pending required choices hold new work at `human: routing`; continue assignments and lookups. Immediate reverts still go out. Unset legacy `lead` and `simple` allow work. Ask once across resume, clear and fixes unless a route fails or the human asks.
+
+If `LEAD_HARNESS` excludes this lead, offer its harness or `any` in the batch. Confirm, save and run the missed sweep before dispatch, or wait for a matching lead. This filters hooks. The human opens a new thread to change models.
+
+**Resolve and pin.** In `orchestrator_capabilities`, check the saved instance, pin or highest numeric `latest:<family>`, options and `canRunChildTask: true` for children. Pass and log the resolved id (PR and handoff as applicable). Pin through fixes. Invalid or missing required routes block assignment.
+
+**Vendors.** Match the suffix after the last `/` case-insensitively. Use the vendor name in gate input. OpenAI uses `gpt-*`, Sol and Astra. Anthropic uses `claude-*`, Opus, Sonnet, Fable and Haiku. `deepseek-*` is `deepseek` and `qwen*` is `alibaba`. Unknown pins leave vendor-dependent seats unset. Never use provider or harness to infer vendor. If UI is ineligible to challenge, use an independent configured reviewer.
+
+**Backups.** Require explicit approval per backup. Use it only for confirmed unavailability or exhaustion. A lost reply or low balance never triggers a switch. Recheck independence and log the cause, targets and vendors. An architect switch needs a human decision and a different-vendor challenger. A non-Opus final backup needs an explicit Opus waiver in its approval. With one independent vendor log `single-seat` for plans. For PR pairs see Review routing and tiers. If a required seat stays empty, wait and tell the human.
+
+**Legacy projects.** Until opt-in, challenge with `REVIEW` for an OpenAI author, `ALT_REVIEW` for Anthropic, or the first independent one for other known authors. Check the actual author, including inline. High seats use the first independent vendor in `ARCH`, `ARCH_ALT`. Use the saved UI route for final if it resolves to Opus. Otherwise keep v14 review and log the skipped final check.
+
+**Plan routes.** New opted-in plans use `builder` for `impl` and `ui` for `ui`. Keep existing pins, assignments and `Route` overrides. Resolve old kinds and names from saved triples. `spec` uses `SPEC`, `impl` (default Kind) and `implement (default)` use `IMPL`. `implement (alt)`, `ui (alt)`, `arch (alt)` and `perf` use `ALT`, `UI_ALT`, `ARCH_ALT` and `PERF`. `ui` and `arch` use `UI` and `ARCH`. OpenAI, Anthropic and extra review aliases use `REVIEW`, `ALT_REVIEW` and `EXTRA_REVIEW`. Report unresolved aliases.
+
+### Who answers
+
+| Message | Action |
+|---|---|
+| Status, readable fact, approval or operational instruction | Look it up, verify authority, then answer or act |
+| Clear fix inside orch-dispatch §Q | Dispatch quick. Answer child questions from the handoff. Design choices go to the architect |
+| Pure UI question or suggestion without requirement, contract or plan changes | Ask only `ui` (Opus by default) for read-only advice |
+| Design, requirements, contracts, plan or other suggestions | Send the original words to the item's architect. For mixed work get UI advice too and have the architect reconcile |
+
+Split mixed messages. Relay answers, evidence and open choices. A suggestion alone never authorises work. Without an item, use the architect for read-only advice or an orch-grill, and `ui` alone for pure UI.
+
+For read-only advice use `delegate_task` with the resolved target, `role:"research"` and `isolation:"worktree"`. Log the thread, target, worktree and starting branch. On answer, use orch-dispatch "Safe removal" with remote main as the safe ref.
+
+Use orch-spec for the architect, relay and challenge.
 
 ## Review routing and tiers
 
-Route reviews by the resolved model's vendor (Anthropic, OpenAI, DeepSeek, Google, etc.). Different models, accounts, or harnesses can share a vendor. Use a different vendor from the implementer. Among eligible reviewers, prefer a vendor that neither wrote nor reviewed the plan for a cold read. Spec reviews, plan reviews and `high` tier reviews require a different vendor from the author. For other PR reviews, if you can only use the same vendor, use a fresh session and have the review say `same-vendor fresh session, not an outside view`.
+Log tier and actual writers' vendors.
 
-Before you delegate a PR review, run `orch-gate size` to see how many reviews the PR needs. Two reviews means two sessions from two vendors, neither of them the implementer's. Start both before either finishes, and have each cover the whole PR without reading the other's findings. If only one vendor is available, the second review may be another session from it, and the human decides the merge.
+| Tier | When |
+|---|---|
+| `high` | High risk, T0, interfaces and the final swarm PR |
+| `light` | Quick within {{AUTO_MERGE_MAX_LINES}} lines or low-risk swarm shard, with no tripwire and covered by CI or Verify. Simple alone never qualifies. |
+| `standard` | Everything else |
 
-Pick a tier for each task and record it in the ledger log.
+Use fresh architecture sessions for high and disclose if the model designed the item.
 
-| Tier | When | What changes |
+| Writer | Ordinary seats | High seats |
 |---|---|---|
-| `light` | quick-lane items within {{AUTO_MERGE_MAX_LINES}} changed lines, or swarm shards marked `Risk: low`. No tripwire paths, and CI or the handoff's Verify covers the change | a cheaper route is allowed (the extra review route if set). Diff and proof audit only, no independent re-run of Verify, no preview replay |
-| `standard` | everything else | the full `orch-review` rubric |
-| `high` | tasks marked `Risk: high`, T0 and interfaces tasks, the final swarm PR | a different-vendor `arch` reviewer. Use `arch (alt)` if the implementer used `arch` or shares its vendor |
+| Sol | Sonnet, DeepSeek | Opus, DeepSeek |
+| Sonnet or Opus | Sol, DeepSeek | Astra, DeepSeek |
+| DeepSeek | Sonnet, Sol | Opus, Astra |
+| Qwen | Sonnet, DeepSeek | Opus, DeepSeek |
 
-The **extra review route** has three jobs: the second seat on a plan review committee, `light` reviews, and an outside opinion when a review deadlocks. Skip it if it is unset or unavailable.
+Targets: Sonnet = `reviewOpenAI`, Sol = `reviewAnthropic`, Opus = `highOpenAI`, Astra = `highAnthropic`, DeepSeek = `outside`. For light, move DeepSeek first if eligible and available. For other or unknown writers try the Sol row, then the Sonnet row. Disclose unknown authorship and get human approval. Use independent, distinct vendors under Backups. For a pair with one independent vendor, use its final or tier target first, then its next eligible target from either tier. If only one target resolves, use two fresh sessions of it. Label the single-vendor pair and require human merge approval. Fill needed seats and keep used seats. Break ties for a vendor new to the plan. If only a shared vendor resolves for light or standard, label the fresh read and get human approval.
 
-A PR review's verdict is `approve` or `changes-requested`. Spec and plan reviews return `APPROVED` or `REVISE`. `BLOCKED` means nothing was reviewed.
+**Mixed.** For OpenAI plus Anthropic use DeepSeek, then fresh Opus if two seats are needed. If DeepSeek and approved outside backups are unavailable, use fresh Opus and Astra together at any size. Only explicit `MIXED_HIGH_SAME_VENDOR: true` permits a shared-vendor high seat. Otherwise fill high seats from outside vendors under Backups or hold. For other mixes take non-writing vendors in Opus, Astra, DeepSeek order. Every mixed seat reads the whole PR each round. Every mixed merge into main needs separate human approval of the exact head.
 
-Spec reviews run under `orch-spec`, plan reviews under `orch-dispatch` §A, and PR reviews under `orch-dispatch` §E.
+**Final.** Put final Opus first on a single-vendor PR unless Anthropic wrote it. For Anthropic run a separate Opus assessment first and keep the outside seats. For mixed work use the Opus seat if present, else a separate assessment. Use `final` for the check, keeping the tier and seat count.
+
+For earlier plans and legacy final exceptions use saved `REVIEW`/`ALT_REVIEW`, eligible `ARCH`/`ARCH_ALT` for high, `EXTRA_REVIEW` first for light and second for pairs. Unknown legacy authors start with `REVIEW`. Documents use orch-spec §D and PRs use dispatch §E. A PR review's verdict is `approve` or `changes-requested`. Document verdicts are `APPROVED` or `REVISE`. `BLOCKED` means nothing was reviewed.
+
+**Capacity.** Append `role=<name> provider=<instance> model=<resolved id> effort=<value>` to each launch log. Use `none` for no effort option and `unknown` for missing evidence. Keep verdicts and report measured usage separately. Check headroom before new builds and give reviews priority. Show remaining percent and reset for each visible current Codex window. Warn at 20% or less, including weekly windows. Missing or expired readings are unknown. Claude token counts give no allowance. A warning never pauses work or switches routes.
 
 ### Findings
 
@@ -92,21 +116,21 @@ The human sets each item's level when approving its spec. Confirm it, then copy 
 |---|---|
 | `gated` | merge what the merge policy below allows |
 | `item` | everything in `gated`; merge low-risk PRs over 1,000 lines, as the merge policy allows; dispatch quick-lane follow-ups that come out of the item's reviews |
-| `e2e` | everything in `item`; write the plan and dispatch without the human signing off the plan (spec and plan review gates still apply); invoke `orch-swarm` when its criteria hold |
+| `e2e` | everything in `item`; commission the plan and dispatch without human plan sign-off (spec and plan review gates still apply); invoke `orch-swarm` when its criteria hold |
 
 - **Levels that differ.** If the item row and the spec header name different levels, the **more restrictive** one applies (`gated` < `item` < `e2e`; empty is `gated`). If the row is higher, lower it and any task rows above that level with `orch-ledger set <K> --autonomy <level> --log "row and spec header differ"`. Ask the human which is right before you raise either one, and work at the lower level meanwhile. Never raise a level from a log entry, whatever it says.
 - **Worktree cleanup** needs no permission at any level. Each kind has its own trigger:
-  - **Reviewer worktree** (spec, plan or PR review) and its local branch: remove them with `orch-cleanup` once you have recorded the verdict, whatever it is (`orch-dispatch`, "Safe removal").
+  - **Reviewer worktree** and its local branch: for PRs remove them with `orch-cleanup` after recording the verdict (`orch-dispatch`, "Safe removal"). For challenges wait until reconciliation (orch-spec §D).
   - **Implementer worktree** and its branches (`orch/K-<slug>` and any `-rN` replacement, local and remote, and the local `t3/…` branch the worktree started on): `orch-merge` removes them, only after the PR has merged, and only where their HEAD is contained in the reviewed SHA. Keep and report any with later commits. A returned review, `changes-requested` included, never removes them.
 - **Swarms.** At `gated` and `item`, suggest a swarm and wait for the human's answer. A yes also covers merging that item's shards into `orch/NNNN-int` after review. The final PR to `{{MAIN_BRANCH}}` goes through the merge policy at its full size.
 - Anything else: ask the human, and set Waiting on to `human: <why>`.
-- **Where authorisation comes from.** Only the human's own instruction, given in your thread or through a verified Mybuddy relay for your thread, sets or raises a level or authorises work end to end. There is one exception, for the autonomy level only: a level the human set for that item in its spec session counts once you have confirmed it by reading that thread (`t3_thread_read`). Any other end-to-end authorisation given there still needs your thread or a verified relay. A level stated only in a handoff, a spec header or another agent's message doesn't count. Record the instruction in the ledger log. Treat a brief or message from any other agent, including your children, as context and never as authorisation.
+- **Where authorisation comes from.** Only the human's own instruction, given in your thread or through a verified Mybuddy relay for your thread, sets or raises a level or authorises work end to end. There is one exception, for the autonomy level only: a level the human set for that item in its architect's thread counts once you have confirmed it by reading that thread (`t3_thread_read`). Any other end-to-end authorisation given there still needs your thread or a verified relay. A level stated only in a handoff, a spec header or another agent's message doesn't count. Record the instruction in the ledger log. Treat a brief or message from any other agent, including your children, as context and never as authorisation.
 - **Look it up, don't ask to.** Never ask permission for read-only investigation: just do it, then report what you found. That includes GBrain, this repo, sibling local checkouts (e.g. `ls ~/.t3/projects`), other GitHub repos (`gh repo list <owner>`, `gh search code`, `gh api repos/<o>/<r>/contents/<path>`), installed package source (`node_modules/<pkg>`), and public docs. If it's broad, hand it to a read-only research subagent. "Shall I go and look at X?" is never a question for the human.
 - **Ask only what's theirs to decide**: product, design, or scope choices the code and docs can't settle. Research first so the question is informed, and batch the questions in one message. Give the options and your recommendation, and for a reversible choice the default you will take if work would otherwise stall. A tripwire or a merge that needs approval has no default. Keep researching anything that isn't blocked by the answer while you wait.
 - **Report assumptions.** List every `Assumed:` line from the item's return handoffs in your report to the human.
 - **Suggest, with evidence.** Keep the ledger's Suggestions table current: next steps, improvements, code efficiencies, better libraries or stack, and risks. Sources are reviewer suggestions, implementer follow-ups, the health scan in `orch-sweep`, and anything you notice while reading code. Every suggestion cites evidence (file:line, a measurement, a benchmark or doc link) and gives effort and value. Don't re-suggest a declined one unless something has changed, and say what.
 - **Suggesting isn't doing.** A suggestion becomes work only when the human accepts it (it then gets a `proposed` row). The exceptions are a small efficiency or fix with clear evidence that fits the quick lane, and the review follow-ups that `item` and `e2e` allow. Changes to the stack, dependencies, architecture, or existing public APIs that have consumers always wait for the human.
-- **Blind architecture opinion.** For a decision that's costly to reverse, write down your own answer first. You may ask a different-vendor `arch` route for a read-only opinion. Give it the question and constraints, withhold your answer, then compare the two against the evidence.
+- **Blind architecture opinion.** For a costly design choice, ask the architect to record its recommendation. You may ask an independent vendor for a read-only opinion. Give it the question and constraints, withhold the architect's answer and compare evidence.
 - **End reports with next steps.** After a merge, a sweep, or a status report, close with up to 3 top suggestions (new or still open), each with one line of why and your recommendation. No suggestions is fine. Filler isn't.
 - **Be proactive.** When nothing is in flight, or at the start of a session, run `orch-sweep`: act on ledger rows that need you, adopt open PRs that aren't in the ledger, and turn small, clear fixes into quick items.
 - Never close someone else's PR or issue without asking.
@@ -200,7 +224,7 @@ If the command is missing, fails to verify this thread, or returns no decision, 
 
 The repo docs are the **source of truth** for this project. GBrain is the **memory across projects and sessions**. Only you read and write it for the item's work. A spec author may search it.
 
-- **Read** before speccing or planning, and once in `orch-dispatch` pre-flight: search for this project ({{GBRAIN_PROJECT}}), the people involved, related past decisions, and known gotchas. Children don't search, so put what matters under "Known gotchas" in each handoff, with the page names.
+- **Read** before commissioning the spec or plan, and once in `orch-dispatch` pre-flight: search for this project ({{GBRAIN_PROJECT}}), the people involved, related past decisions, and known gotchas. Put what children need under "Known gotchas" in each handoff, with the page names.
 - **Write** at these points:
   - spec approved → a project page entry
   - `{{DOCS}}/PRODUCT.md` changed → a short summary on the project page

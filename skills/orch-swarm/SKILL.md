@@ -28,7 +28,7 @@ It is a poor fit for coupled logic, uncertain design, refactors through shared f
 Add whether all, some (name them) or none of the shard PRs would run CI. If any would, offer to go ahead anyway. Log the answer on the item row with `orch-ledger set NNNN --log "swarm accepted, shard merges included: <where>"`. **Without that logged acceptance, don't merge T0 or any shard.** The one exception is autonomy `e2e`, which also lets you start unasked. It counts only if the human set it for this item and you confirmed that (`LEAD.md` §Autonomy); a spec header alone doesn't. Then put the CI finding in your report.
 
 ## Plan shape
-Fix the plan if any of this is missing, then get it through "Plan review" in `orch-dispatch` "A. Pre-flight", which every swarm needs.
+Have the same architect make every plan edit. Recheck sign-off (orch-spec §B) and review (orch-dispatch §A) before dispatch from the edit.
 
 - **T0, interfaces.** Runs alone, and merges before any shard starts. It owns contracts, types, schema, fixtures and the hot files: package manifests, lockfiles, barrel and index exports, shared config, route registries. Only T0 or a later interfaces task may own a hot file.
   - It installs **every dependency** the shards need. A runtime dependency the spec doesn't name is a tripwire (`LEAD.md` §Tripwires), so get them into the spec before approval.
@@ -58,7 +58,7 @@ A **wave** is the shards at one dependency level, including any fix or interface
 **Only a PASS releases the next wave, and only a PASS of the last wave starts the integration task.** This overrides "all its dependencies merged" in `orch-dispatch` "B. Write dispatch handoffs, commit, and push" and "now unblocked" in its "F. Merge". T0 comes before wave 1 and has no list: its merge releases wave 1.
 
 - **Launch** a released wave in one turn, up to `SWARM_MAX` (`.ph-orch.json`, default 4). It counts this item's **running implementers** only, fix rounds included. Reviewers don't count. When a slot frees, fill it in the same turn: waiting fix rounds first, then queued shards of the released wave.
-- **Reviews.** Shards skip `orch-gate size` and get one review each. Tiers (`LEAD.md` §Review routing and tiers): `high` for T0, later interfaces tasks, any `Risk: high` shard and the final PR. Other shards are `light` or `standard`. If no different-vendor `arch` reviewer resolves, that section decides what happens.
+- **Reviews.** Shards skip `orch-gate size`. Use dispatch §E with one seat, subject to LEAD.md's tier and mixed outage rules.
 - **Merge in approval order.** Take each shard through `orch-dispatch` "F. Merge" as soon as it is approved, one at a time. Plan order applies only across dependencies.
   ```bash
   orch-merge <PR> --sha <full reviewed sha> --base orch/NNNN-int --verify "<shard Verify>"
@@ -89,16 +89,16 @@ A **wave** is the shards at one dependency level, including any fix or interface
   6. `git push --no-follow-tags $REMOTE <repair sha>:refs/heads/orch/NNNN-int`
   7. `git worktree remove --force <path>`
   8. `orch-ledger set <K> --log "WORKTREE_SETUP repair: .ph-orch.json from <main sha> as <repair sha>"` on the integration row.
-- **Log the result** from your main checkout, on the integration row, after each verification, and when only blocked shards are left unmerged. Use `orch-ledger set <K> --waiting "deps: wave <n>" --log "…"`, where `<n>` is the wave still to pass (`lead: delegate` after the last PASS):
+- **Log the result** from your main checkout, on the integration row, after each verification, and when only blocked shards are left unmerged. Use `orch-ledger set <K> --waiting "deps: wave <n>" --log "…"`, where `<n>` is the wave still to pass (`lead: delegate` after the last ordinary PASS, `lead: update final head` after a corrective PASS):
   - `wave <n> PASS at <tip>: <commands>`
   - `wave <n> PARTIAL at <tip>: unmerged <shards>; failed <commands>; deferred <commands not run>`
 
   While shards are blocked you may run the commands that don't need them, but the result is PARTIAL. Once they merge, run the complete list on the new tip.
-- **A list command fails:** send it to the task that owns the broken files, as a fresh child on `orch/K-fix<n>` from `orch/NNNN-int`: same key, same Owns, normal review and merge. Set its row back to `dispatched`. If no task owns them, add one to this wave in the plan, get it reviewed, and add its row by hand, committed and pushed. A failure outside the list isn't a defect yet.
-- **A shard you give up on** leaves its wave only through a reviewed plan edit. If that drops an acceptance criterion, it is a spec change, so ask the human.
+- **A list command fails:** send it to the task that owns the broken files, as a fresh child on `orch/K-fix<n>` from `orch/NNNN-int`: same key, same Owns, normal review and merge. Set its row back to `dispatched`. If no task owns them, have the architect add one to this wave, clear plan review and sign-off, and add its row by hand, committed and pushed. A failure outside the list isn't a defect yet.
+- **A shard you give up on** leaves its wave only through a reviewed plan edit. Dropping a criterion also reopens the spec for challenge and human approval.
 - **Cross-shard notes.** The bulletin, `QUESTION`, `RESULT` and GBrain rules are those of `orch-dispatch` "C. Delegate (T3 orchestration v2)". Shards don't message each other: put what siblings need in the bulletin.
 - **A contract changes.** Update the bulletin and push it, then send each affected running shard the change and the `orch/NNNN-int` SHA that carries it with `t3_thread_send`. The message queues until its turn ends.
-- **Two or more shards block on the same missing contract.** Stop launching. Add an interfaces task to this wave in the plan, get the edited plan approved, add its row as above, and merge that task. Then resume the affected shards with the merged contract.
+- **Two or more shards block on the same missing contract.** Stop launching. Have the architect add an interfaces task to this wave and clear plan review and sign-off, add its row as above, and merge that task. Then resume the affected shards with the merged contract.
 
 ## Final PR
 **The final-PR test.** A branch name proves nothing: an ordinary PR can come from `orch/NNNN-int` too. Apply this before you close any row after such a PR merges. It is the item's final PR only when all three hold:
@@ -108,8 +108,8 @@ A **wave** is the shards at one dependency level, including any fix or interface
 
 Without that integration row it is an ordinary PR: only its own row may close (`orch-dispatch` "F. Merge" step 5). If only the last point fails, **close nothing**. Leave the rows as they are and report the item with each row that failed. Settle each one from its own PR or with the human, then apply the test again.
 
-1. When the last wave is PASS, dispatch the integration task with `orch/NNNN-int` in place of `orch/K-<slug>` in its handoff and brief, so it starts with `git fetch <REMOTE>`, then `git switch -c orch/NNNN-int <REMOTE>/orch/NNNN-int` and pushes there. It adds the end-to-end tests, runs the **full item Verify**, fixes what fails, and opens one draft PR to `$MAIN` titled `NNNN: <title>`. Nothing else merges into the branch from here on.
-2. Review it at tier `high`. Give each reviewer every task's return handoff path to exclude. The gate sizes this PR as the whole item, so the input's `key` is `NNNN`, and the item row needs what the gate reads: the PR (`orch-ledger set NNNN --pr <url>`), a log line with the `implementer`, and the review lines. If the item's tasks, T0 and fixes included, came from more than one vendor, follow "More than one vendor wrote it" in `orch-dispatch` E step 1. The integration row keeps the PR too. Above 500 lines it takes two reviews. Fix rounds, and a `conflict` with `$MAIN`, go to the integration task, which pushes to `orch/NNNN-int`.
+1. When the last wave is PASS, dispatch the integration task with `orch/NNNN-int` in place of `orch/K-<slug>` in its handoff and brief, so it starts with `git fetch <REMOTE>`, then `git switch -c orch/NNNN-int <REMOTE>/orch/NNNN-int` and pushes there. It adds the end-to-end tests, runs the **full item Verify**, fixes what fails, and opens one draft PR to `$MAIN` titled `NNNN: <title>`. Only a corrective shard added for the final check can merge into this branch now. After its PASS, ask the integration writer to include the fix in the open PR and rerun dispatch §E.
+2. Exclude every task's return handoff in the brief. The gate sizes this PR as the whole item. With `key` NNNN record the PR (`orch-ledger set NNNN --pr <url>`), writer and reviews on the item row under dispatch §E. Keep the PR on the integration row too. Count vendors from all tasks, T0 and fixes included. Fix rounds and `$MAIN` conflicts go to the integration task, which pushes to `orch/NNNN-int`.
 3. Run the gate (`orch-dispatch` "E. Review rounds (on the PR)" step 4), then merge as in "F. Merge", with one CI run:
    ```bash
    orch-merge <final PR> --sha <full reviewed sha> --base $MAIN --verify "<item Verify>"
@@ -118,7 +118,7 @@ Without that integration row it is an ordinary PR: only its own row may close (`
 4. After "F. Merge" has verified the item on `$MAIN` and the PR passes the test above, set the handoffs to `closed`, and commit and push that. It waits until now because `$MAIN` doesn't have the shards' return handoffs before this merge. File the `cleanup` findings of every shard PR and this one (`orch-sweep` "Cleanup table"). Write back to GBrain (`orch-dispatch` "G. GBrain write-back (lead only)"). Then close every row, in this order, also when `orch-sweep` recovers this merge or an interrupted close (skip rows already in Done):
    1. `orch-ledger set NNNN --waiting "lead: close"` on the item row, so an interruption stays visible.
    2. Each T0, shard and interfaces row: `orch-ledger set <K> --status closed --gbrain none`, or its slugs if it taught something on its own.
-   3. The integration row, then the item row `NNNN`, with the item's slugs.
+   3. The integration row, then the item row `NNNN`, with the item's slugs. Clean up the architect (orch-spec §A).
 
 ## Track and report
 - One ledger row per task key, T0 and integration included, all added on the first dispatch (`orch-dispatch` "B. Write dispatch handoffs, commit, and push") and kept as in `orch-dispatch` "Ledger discipline". Two waits are specific to a swarm, besides `deps: final PR` above:
