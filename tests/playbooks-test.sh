@@ -8,7 +8,7 @@
 set -u
 KIT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"; SK="${PLAYBOOKS:-$KIT/skills}"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-PARTS="policy shadow relay evidence recovery conditions pending stopped broken revert group pair vendors dispute refused swarm quick lead spec architect review-v15 sweep cleanup due settle runners gh wording"; PART="${1:-}"
+PARTS="policy shadow relay evidence recovery conditions pending stopped broken revert group pair vendors dispute refused swarm quick lead spec architect review-v15 simple sweep cleanup due settle runners gh wording"; PART="${1:-}"
 SKILLS="orch-dispatch orch-sweep orch-swarm orch-spec orch-grill"; REAL_GH="$(command -v gh)"
 # commands <skill>: every command it quotes, each ended by a NUL: a ```bash block, `code` on a line or in a brief, an
 # indented git or gh line of a brief, and `--options` that a sentence adds to a command
@@ -85,6 +85,7 @@ case "$*" in
   "pr list --state open --json "*) cat "$FAKE/open.json" ;;
   "pr view "*" --json number,mergedAt,reviews") jq -ce --argjson n "$3" '.[] | select(.number == $n)' "$FAKE/merged.json" ;;
   "pr view "*" --json number,url,state,headRefOid,comments") jq -c --arg h "$(git -C "$FAKE/../origin.git" rev-parse "refs/pull/$3/head")" '{number, url, state, headRefOid:$h, comments}' "$FAKE/prs/$3.json" ;;
+  "pr close "*) p="$FAKE/prs/$3.json"; jq '.state = "CLOSED"' "$p" > "$p.new" && mv "$p.new" "$p" ;;
   "pr merge "*) p="$FAKE/prs/$3.json"; base="$(jq -r .base "$p")"; [ "$base" != main ] || exec "$FAKE/../bin/gh" "$@"
     O="$FAKE/../origin.git"; [ "$(git -C "$O" rev-parse "refs/pull/$3/head")" = "${@: -1}" ] || exit 1
     rm -rf "$FAKE/clone"; git clone -q -b "$base" "$O" "$FAKE/clone" && cd "$FAKE/clone" && git fetch -q origin "refs/pull/$3/head" && git merge -q --squash FETCH_HEAD >/dev/null && git commit -qm "squash $3" && git push -q origin "HEAD:$base" || exit 1
@@ -372,7 +373,7 @@ if part lead; then
   gives "brief: the PR reviewer reads the bulletin" note orch-dispatch 'git show <REMOTE>/<MAIN>:<bulletin path>' '<REMOTE>' origin '<MAIN>' main '<bulletin path>' docs/handoffs/0007-notes.md
   AT=""
   # on completion, and a fresh implementer on the same branch
-  ref="$X"$'\trefs/heads/orch/0007-t1-x'; gives "lead: the head of the branch" "$ref" orch-dispatch 'git ls-remote $REMOTE <the PR' "<the PR's headRefName, or orch/K-<slug>>" orch/0007-t1-x; git -C "$R" fetch -q; gives "lead: the return handoff at that head" "done" orch-dispatch 'git show <sha>:<handoff>' '<sha>' "$X" '<handoff>' return.md
+  ref="$X"$'\trefs/heads/orch/0007-t1-x'; gives "lead: the head of the branch" "$ref" orch-dispatch 'git ls-remote $REMOTE <head ref>' '<head ref>' orch/0007-t1-x; git -C "$R" fetch -q; gives "lead: the return handoff at that head" "done" orch-dispatch 'git show <sha>:<handoff>' '<sha>' "$X" '<handoff>' return.md
   updated "lead: a blocked task" '--status blocked' '<K>' 0007-t1 '<question>' "which one?"; K=0007-t1; row_is "lead: waits on the human" "blocked, human: which one?"
   updated "lead: a resumed one" 'orch-ledger set <K> --status <status>' '<K>' 0007-t1 '<status>' changes-requested '<clientRequestId>' 0007-t1-impl-r2 '<why, and any new task ID>' "findings"; row_is "lead: waits on the child" "changes-requested, child 0007-t1-impl-r2"; K=0007
   gives "lead: was the branch pushed" "$ref" orch-dispatch 'git ls-remote $REMOTE <head>' '<head>' orch/0007-t1-x
@@ -787,7 +788,17 @@ assessment same-vendor label|dispatch|Label shared coverage `same-vendor fresh s
 assessment own namespace|dispatch|Assessment IDs: `A<N>-<n>`.
 assessment checkout|dispatch|Checkout: <filled PR checkout instructions>
 assessment whole item check|dispatch|Compare the whole item with <private request and corrections> and revisit <earlier assessment findings>.
-assessment final line|dispatch|ASSESS K sha=<full sha> verdict=<clear|blocked>
+assessment final line|dispatch|ASSESS K sha=<full sha> verdict=<clear|findings|BLOCKED>
+assessment class rubric|dispatch|Use orch-review §3 to class findings.
+assessment no PR discussion|dispatch|Read no PR reviews or comments.
+assessment blockers|dispatch|Use `findings` for open blockers. Cleanups allow `clear`.
+assessment final status|dispatch|Use `BLOCKED` only if the check could not run.
+assessment mode source|agent|as the assessment brief says.
+replacement runs both commands|dispatch|Give the replacement this brief: PR base, `<head>`, and commands to run in its worktree
+individual logs|dispatch|Log each posted review in its own call exactly as below.
+unknown authorship disclosure|lead|Disclose unknown authorship and get human approval.
+final clearance report|review|Report final clearance and coverage.
+standard tier row|lead|| `standard` | Everything else |
 assessment blind checkpoint|dispatch|BLIND K sha=<full sha>
 assessment checkpoint resume|dispatch|Resume each seat after its blind reply with the assessment findings.
 assessment cannot change review IDs|review|Never use `fixed` or `withdrawn` for assessment IDs.
@@ -806,6 +817,108 @@ RULES
   assessment="$(sed -n '/^Read-only final assessment for K/,/^ASSESS K/p' "$SK/orch-dispatch/SKILL.md")"
   grep -qF 'Paraphrase requirements. Never quote or attach the request or corrections in posts.' <<< "$assessment" &&
     ok "v15: assessment brief keeps the raw request private" || bad "v15: assessment brief keeps the raw request private"
+fi
+if part simple; then
+  dispatch="$SK/orch-dispatch/SKILL.md"
+  while IFS='|' read -r name phrase; do
+    grep -Fq -- "$phrase" "$dispatch" && ok "simple: $name" || bad "simple: $name" "$phrase"
+  done <<'RULES'
+qualifying outcome|One specified outcome, existing pattern or reproducer and deterministic local check.
+planned eligibility|Planned tasks need `Kind: impl`, `Risk: low` and `Stands alone: yes`.
+estimate threshold|Reject estimates above 250 additions plus deletions.
+quick eligibility|Check planned candidates and quick fixes against all three tests.
+exclusions|No design, UI, contracts, concurrency, data deletion, protected changes, dependencies, tripwires, swarms, reverts or adopted PRs.
+atomic work|Keep atomic changes together and preserve related sizing.
+route fallback|Use `simple` when enabled and available, otherwise the normal owner.
+handoff decision|Record the decision and reason in the dispatch or quick handoff.
+blocked return before ordinary completion|Before the actions below apply §S to a simple return.
+first failure|After one blocked, partial, out-of-scope or failed attempt (Verify, CI or first blocker)
+close before restart|have the original writer run `gh pr close <n>` for any PR it opened and stop.
+recheck scope|Confirm closure before dispatch. Recheck scope and the eligibility evidence.
+size-only overrun|If size alone exceeds 250, keep the in-scope, passing PR with its writer and review at actual size.
+clean branch|Start the chosen builder from the recorded task base on a new branch and PR.
+no inherited code|Carry evidence and old findings as context only. Reuse no code from that attempt.
+PR-local findings|Start the new PR with a full review and fresh IDs and gate input.
+restart dispatch IDs|Use a fresh request ID, update the handoff and row branch, and give the builder the committed handoff by SHA after switching.
+restart push and PR|Use the restart branch throughout C.
+restart log|Log the old PR, writer, head, cause and rounds. Clear the old PR column.
+retry execution actor|In C brief the builder to run `git switch -c <restart branch> <task base>` in its new worktree.
+route at launch|Use LEAD.md routing and capacity. Check §S before launching.
+protection reference|Check Owns, gate protection and tripwires.
+launch logs actual target|Log C with the actual target.
+exclude only handoffs|Use only the handoff directory as an exclusion.
+return exclusions|On return verify scope, test 3's exclusions, checks and actual size
+restart on exclusion breach|Restart on unknown size or any test 3 breach.
+fallback branch comes from handoff|Use the PR's headRefName or the current handoff's Branch as <head ref>.
+unreadable size|Discard output on nonzero exit.
+round stop|Continue round numbering and count earlier rounds towards the three-round stop.
+review failure|A first blocker on a simple attempt goes to §S.
+candidate failure|For simple Verify or CI failures go to §S when sending back.
+RULES
+  grep -Fq 'Simple alone never qualifies.' "${LEAD_MANUAL:-$KIT/template/docs/LEAD.md}" &&
+    ok "simple: never qualifies for light by itself" || bad "simple: never qualifies for light by itself"
+  quick="$(sed -n '/^## Q\./,/^## S\./p' "$dispatch")"
+  for rule in 'Add `--autonomy gated` if higher.' '`--safe` is `$REMOTE/$MAIN`'; do
+    grep -Fq -- "$rule" <<< "$quick" && ok "simple: quick reuse keeps $rule" || bad "simple: quick reuse keeps $rule"
+  done
+  item
+  lines 251
+  sized; want "simple: a passing overrun goes through ordinary sizing at 251" 0 '.size.total == 251 and .reviewsNeeded == 1'
+  same "simple: overrun keeps the original open PR" "$(jq -r .state "$FAKE/prs/1.json")" OPEN
+  change "printf '\\n# test' >> .github/workflows/ci.yml"
+  seat a 1 Anthropic
+  gated; want "simple: the gate detects protected changes" 2 "$(code protected-path)"
+  AT="$W"
+  runs "simple: original writer closes the failed PR" orch-dispatch 'gh pr close <n>' '<n>' 1
+  same "simple: verify original PR closed before dispatch" "$(jq -r .state "$FAKE/prs/1.json")" CLOSED
+  clone clean-restart
+  base="$(git -C "$R" merge-base HEAD "$SHA")"
+  runs "simple: chosen builder switches to a clean branch" orch-dispatch 'git switch -c <restart branch>' \
+    '<restart branch>' orch/0007-x-r2 '<task base>' "$base"
+  same "simple: old code stays behind" "$(git -C "$AT" rev-parse HEAD)" "$base"
+  same "simple: new branch is used" "$(git -C "$AT" branch --show-current)" orch/0007-x-r2
+  [ ! -e "$AT/src/new.js" ] && ok "simple: original candidate source is absent" || bad "simple: original candidate source is absent"
+  same "simple: lead stayed on main" "$(git -C "$R" branch --show-current)" main
+  printf 'replacement content\n' > "$AT/src/replacement.js"
+  git -C "$AT" add -A && git -C "$AT" commit -qm "builder retry" &&
+    git -C "$AT" push -q origin HEAD:refs/heads/orch/0007-x-r2 HEAD:refs/pull/2/head
+  new_pr 2 orch/0007-x-r2
+  same "simple: replacement is a different open PR" "$(jq -r '[.number,.state,.branch] | @tsv' "$FAKE/prs/2.json")" $'2\tOPEN\torch/0007-x-r2'
+  restart_head="$(git -C "$AT" rev-parse HEAD)"
+  unset AT
+  # A malformed RESULT without a PR must still identify the restart head.
+  gives "simple: missing RESULT resolves the branch in the restart handoff" \
+    "$restart_head"$'\trefs/heads/orch/0007-x-r2' orch-dispatch 'git ls-remote $REMOTE <head ref>' '<head ref>' orch/0007-x-r2
+  fresh
+  base="$(git -C "$R" rev-parse HEAD)"
+  git -C "$R" switch -qc simple-test
+  mkdir -p "$R/docs/handoffs" "$R/tests" "$R/generated"
+  seq 250 > "$R/tests/cases"
+  seq 5 > "$R/docs/handoffs/attempt.md"
+  git -C "$R" add -A && git -C "$R" commit -qm "250 lines and handoff"
+  AT="$R"
+  simple_size() { play orch-dispatch 'git diff --numstat --no-renames' '<PR base>' "$1" '<head>' "$2" '<DOCS>' docs; }
+  simple_size "$base" HEAD; same "simple: include tests and exclude handoff" "$RC $O" "0 250"
+  git -C "$R" switch -q main
+  seq 17 > "$R/src/base-only"
+  git -C "$R" add -- src/base-only && git -C "$R" commit -qm "main moves on"
+  git -C "$R" switch -q simple-test
+  simple_size main HEAD; same "simple: moving main counts from the merge base" "$RC $O" "0 250"
+  AT="$R/generated"
+  simple_size main HEAD; same "simple: size from a subfolder still counts the full repository" "$RC $O" "0 250"
+  AT="$R"
+  mv "$R/tests/cases" "$R/generated/cases"
+  git -C "$R" add -A && git -C "$R" commit -qm rename
+  first_candidate="$(git -C "$R" rev-parse HEAD^)"
+  simple_size "$first_candidate" HEAD; same "simple: count both sides of an exact rename" "$RC $O" "0 500"
+  seq 251 > "$R/generated/cases"
+  git -C "$R" commit -qam "251 lines"
+  simple_size "$base" HEAD; same "simple: 251 exceeds dispatch limit" "$RC $O" "0 251"
+  printf '\0\1' > "$R/generated/opaque"
+  git -C "$R" add -A && git -C "$R" commit -qm opaque
+  simple_size "$base" HEAD; [ "$RC" = 1 ] && ok "simple: binary diff fails" || bad "simple: binary diff fails" "$RC $O"
+  simple_size missing HEAD; [ "$RC" != 0 ] && ok "simple: unreadable diff fails" || bad "simple: unreadable diff fails" "$RC $O"
+
 fi
 if part wording; then
   D="$SK/orch-dispatch/SKILL.md"; section() { sed -n "/^## $1/,/^## [^$1]/p" "$D"; }; E="$(section E)"

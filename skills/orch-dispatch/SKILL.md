@@ -44,7 +44,7 @@ For a consequential fix or risky behavior change, fill in the template's must-no
 **Commit and push** handoffs and rows to `$MAIN` as the worktree base. After adding rows, run `orch-ledger set NNNN --status dispatched --waiting "deps: <task keys>"`.
 
 ## C. Delegate (T3 orchestration v2)
-Use LEAD.md routing and capacity. Separate UI work goes to `ui` in its own task, branch and PR. The builder owns inseparable mixed tasks with read-only UI advice. Make one `delegate_task` per task:
+Use LEAD.md routing and capacity. Check §S before launching. Separate UI work goes to `ui` in its own task, branch and PR. The builder owns inseparable mixed tasks with read-only UI advice. Make one `delegate_task` per task:
 ```json
 { "title": "K <short>", "role": "implementation", "isolation": "worktree", "mode": "async", "clientRequestId": "K-impl-r1",
   "target": { "providerInstanceId": "<route>", "model": "<route>", "options": { } }, "task": "<brief below>" }
@@ -79,8 +79,8 @@ Gate and fixes need threads and vendors; cleanup needs paths and branches. If th
 **A `QUESTION` line** doesn't stop the child. Reply with `t3_thread_send` to its `childThreadId` only when its default is wrong. Ask the human only what is theirs to decide. If siblings need the answer, add it to the bulletin (`LEAD.md` §Ledger rules).
 
 ## D. On completion
-1. **Read the `RESULT` line first**: `outcome`, `pr`, `head`, `handoff`, `assumptions`. If missing or malformed, use the reply and `git ls-remote $REMOTE <the PR's headRefName, or orch/K-<slug>>`. Read the return handoff or acknowledgement **at that head** (`git show <sha>:<handoff>`). Give siblings what they need in the bulletin.
-2. **Act on the outcome.**
+1. **Read the `RESULT` line first**: `outcome`, `pr`, `head`, `handoff`, `assumptions`. If missing or malformed, use the reply and `git ls-remote $REMOTE <head ref>`. Use the PR's headRefName or the current handoff's Branch as <head ref>. Read the return handoff or acknowledgement **at that head** (`git show <sha>:<handoff>`). Give siblings what they need in the bulletin.
+2. Before the actions below apply §S to a simple return. **Act on the outcome.**
    - **`blocked`** (maybe no PR yet): answer it yourself, or run `orch-ledger set <K> --status blocked --waiting "human: <question>"` and ask. Commit and push the answers in a handoff on `$MAIN`. **Resume the same implementer** (see below) with: "Answers are in `git show <sha>:<path>`. Continue the original handoff."
    - **`done` or `partial` with a PR**: `link_pull_request` and `orch-ledger set <K> --pr <url>` for all returned PRs before sizing any. In this turn size and start reviews (E), then log and wait on all seats together:
      ```bash
@@ -95,7 +95,7 @@ The PR's writer fixes its findings, including UI. Send the follow-up with `t3_th
 
 If the child thread is gone, make a fresh `delegate_task` with `isolation:"worktree"` (round `rN`). `<head>` is the PR's `headRefName` (`gh pr view <n> --json baseRefName,headRefName`), or the handoff's branch before there is a PR. The start point is `$REMOTE/<head>` if that branch was pushed (`git ls-remote $REMOTE <head>`), otherwise the last head SHA in the ledger.
 
-Brief the PR base and `<head>`. Run `git fetch $REMOTE` then `git switch -c <local> --no-track <start point>`. Use `<head>-rN`, or `orch/K-<slug>-rN` for a non-orch head. Supply answers or review via `git show <sha>:<path>`. The writer works, runs `git push $REMOTE HEAD:<head>`, opens a draft if needed and returns the same `RESULT`. Log C with `<local>`.
+Give the replacement this brief: PR base, `<head>`, and commands to run in its worktree: `git fetch $REMOTE` then `git switch -c <local> --no-track <start point>`. Use `<head>-rN`, or `orch/K-<slug>-rN` for a non-orch head. Supply answers or review via `git show <sha>:<path>`. The writer runs `git push $REMOTE HEAD:<head>`, opens a draft if needed and returns the same `RESULT`. Log C with `<local>`.
 
 ## E. Review rounds (on the PR)
 Confirm the PR's `isCrossRepository` is the boolean `false` before sizing it or dispatching a review. For outside PRs, follow `orch-sweep` §2.
@@ -142,21 +142,22 @@ REVIEW K verdict=<approve|changes-requested|BLOCKED> sha=<full sha> url=<review 
 **Separate assessment.** Use the same review delegate settings with `clientRequestId: "K-assess-rN"` and this brief:
 ```
 Read-only final assessment for K. Checkout: <filled PR checkout instructions>
-Read AGENTS.md and <item docs and landed heads>. Compare the whole item with <private request and corrections> and revisit <earlier assessment findings>.
+Read AGENTS.md and <item docs and landed heads>. Use orch-review §3 to class findings. Read no PR reviews or comments. Compare the whole item with <private request and corrections> and revisit <earlier assessment findings>.
 Paraphrase requirements. Never quote or attach the request or corrections in posts.
 Label shared coverage `same-vendor fresh session, not an outside view`.
 Assessment IDs: `A<N>-<n>`. Send blockers, cleanups and evidence privately to the lead; post no review and fill no seat.
-End with ASSESS K sha=<full sha> verdict=<clear|blocked>
+Use `findings` for open blockers. Cleanups allow `clear`. Use `BLOCKED` only if the check could not run. Give the reason.
+End with ASSESS K sha=<full sha> verdict=<clear|findings|BLOCKED>
 ```
 
 **3. When it returns.** Log final clearance by head. For separate assessments also log thread, routing limits and IDs. Resume each seat after its blind reply with the assessment findings. Take rejected assessment blockers to the human before merge. Log dispositions and keep unresolved blockers open. Clean up after reconciliation.
 
-Count only verdicts at the requested SHA. Log each posted review exactly as below. Wait on `review <its clientRequestId>` while a seat is out:
+Count only verdicts at the requested SHA. Log each posted review in its own call exactly as below. Wait on `review <its clientRequestId>` while a seat is out:
 ```bash
 orch-ledger set <K> --waiting "lead: run the gate" --log "review: round=<N> seat=<a|b> coverage=<full|delta>, thread <childThreadId>, <vendor>, sha=<full sha>, <review url>"
 ```
 For parsed reviews add the record to `reviews` and `{"pr": <n>, "url": "<review url>"}` to `unrelated` for each `Unrelated:` line. After any new commit, empty `unrelated` until a current approval repeats it. When all seats approve this head go to E4. After each verdict remove only that reviewer's logged worktree and starting branch ("Safe removal"; `--safe` is the reviewed SHA).
-- **`changes-requested`**: resume the implementer (D) with the PR URL, reviewed SHA, open findings by ID, and "Use the `orch-fix` skill". `LEAD.md` "Findings" says which to fix, and what a stop sign means.
+- **`changes-requested`**: A first blocker on a simple attempt goes to §S. Otherwise resume the implementer (D) with the PR URL, reviewed SHA, open findings by ID, and "Use the `orch-fix` skill". `LEAD.md` "Findings" says which to fix, and what a stop sign means.
 - **You dispute a class**: the next reviewer settles it, on the evidence in your brief. If you dispute every open blocker, start that round now, on the same head.
 - **A review that can't be parsed**, a bot's or a v13 `changes-requested` in prose included, blocks the PR. Leave it on GitHub and in the log, but out of `reviews`, and put its URL under `Recover:` in the next brief, to anyone but its author or the implementer. Paired reviews skip recovery: give it to seat `a` in a further round of its own, without the paired line.
 - **`BLOCKED`, a failed run or no verdict** isn't a round. Fix the cause and start again with a new `clientRequestId`. Twice for one cause: `human: <cause>`.
@@ -188,7 +189,7 @@ Merge in plan order, one at a time. For the final-check PR apply E's hold, also 
    ```
    - `VERIFY_CMD` runs anyway. Leave out broken-case setup and manual checks. The item's last PR into `$MAIN` adds the plan's whole-item verification. All of it runs on the candidate and again on the merged `$MAIN`, so pass the same in an ordinary rerun.
    - **Never end the turn with a merge in flight.** If verify is slow, run it in the background with output to a file and wait in short calls (`timeout 500 tail --pid=<pid> -f /dev/null`). Push nothing to its base meanwhile, ledger updates included, or it verifies again.
-4. **Act on the outcome.** Only `merged` closes the task. *Send back* means: resume the implementer (D, status `changes-requested`) with the evidence and "Use the `orch-fix` skill". Its new head goes through E first.
+4. **Act on the outcome.** Only `merged` closes the task. For simple Verify or CI failures go to §S when sending back. Otherwise *Send back* means: resume the implementer (D, status `changes-requested`) with the evidence and "Use the `orch-fix` skill". Its new head goes through E first.
 
    | `outcome` | Do this next |
    |---|---|
@@ -218,18 +219,36 @@ Merge in plan order, one at a time. For the final-check PR apply E's hold, also 
 Write what `LEAD.md` §GBrain lists, then close the row with the page slugs. Before the item's last task, `none` is right unless it taught something on its own. To settle a row closed as `pending`, write the pages and run `orch-ledger set <K> --gbrain "<slugs>"`.
 
 ## Q. Quick lane (small fixes)
-Use it for one small concern that needs no spec: a bug fix, a small follow-up, or an accepted cleanup run. Anything in `LEAD.md` §Tripwires, a schema or dependency change, a design choice or more than one concern takes the normal lane (a `proposed` row for the human).
+Use for one small concern (bug, follow-up or accepted cleanup) needing no spec. Tripwires, schema or dependency changes, design choices and multiple concerns need a `proposed` row for the human.
 
-1. **Row.**
-   - **The item already has one** (its architect sent `quick NNNN: …`): keep its row and key, and mark its title `[quick]` by hand.
-   - **No row**: add one with the next `NNNN`, title `[quick] <title>`, status `dispatched` and Waiting on `lead: delegate`.
-2. Write a handoff of type `quick`: only Goal, Files you own, Acceptance criteria, **Verify with** (as in B) and the header fields C's brief needs. Commit and push it with the row edit.
-3. For a reused row, run `orch-ledger set NNNN --status dispatched --waiting "lead: delegate" --log "<why it went quick>"`. Add `--autonomy gated` if the row had a higher level. Log the quick exit. Then remove the architect's worktree and its `spec/NNNN-<slug>` branch, local and remote ("Safe removal"; `--safe` is `$REMOTE/$MAIN`).
-4. Delegate it as in C, with any other ready work. Then D → E (`light` when `LEAD.md` allows it) → F → G.
+1. On `quick NNNN: …` from the architect, reuse the row and key and mark the title `[quick]` by hand. Otherwise add the next `NNNN` as `[quick] <title>`, `dispatched`, Waiting on `lead: delegate`.
+2. Write a `quick` handoff with C's header fields, Goal, Files you own, Acceptance criteria, Verify with (B) and §S's decision. Commit and push with the row edit.
+3. For reuse run `orch-ledger set NNNN --status dispatched --waiting "lead: delegate" --log "<why it went quick>"`. Add `--autonomy gated` if higher. Log the exit and remove the architect's worktree and local and remote spec branch (Safe removal, `--safe` is `$REMOTE/$MAIN`).
+4. Delegate with other ready work (C), then D → E (`light` only as LEAD.md allows) → F → G.
 
 **Revert PR.** When a merge makes `$MAIN` fail verify, dispatch the revert in that turn, before the human answers. It takes this lane whatever it touches, titled `[quick] revert <title>`. The handoff says to revert `<mergeCommit>` and nothing else, with `Reverts: #<n>` on a line of its own in the PR body. It goes through E and F like any PR, except that **the human approves every revert**. Run the gate first, then ask, even if it says `allowed` or only waits for checks, and merge only the exact head they approved.
 
 **Once it has merged** and `$MAIN` passes, finish the original PR's row. Its own checks may be gone, so run `orch-merge <reverted PR> --sha <its full reviewed sha>` without `--verify`. Close the row as in F step 5, with `reverted by <revert PR url>` first in the log. The stop stays until the human clears it (`LEAD.md` §Stops).
+
+## S. Simple work
+Check planned candidates and quick fixes against all three tests. The plan label alone grants nothing.
+
+1. One specified outcome, existing pattern or reproducer and deterministic local check. Planned tasks need `Kind: impl`, `Risk: low` and `Stands alone: yes`.
+2. Reject estimates above 250 additions plus deletions. Keep atomic changes together and preserve related sizing.
+3. No design, UI, contracts, concurrency, data deletion, protected changes, dependencies, tripwires, swarms, reverts or adopted PRs. Check Owns, gate protection and tripwires.
+
+Record the decision and reason in the dispatch or quick handoff. Use `simple` when enabled and available, otherwise the normal owner. Log C with the actual target.
+
+On return verify scope, test 3's exclusions, checks and actual size at the fetched PR base and reported head SHAs. Use only the handoff directory as an exclusion. A failed command or binary result is unknown size and fails eligibility. Discard output on nonzero exit.
+```bash
+set -o pipefail
+git diff --numstat --no-renames --no-ext-diff --no-textconv <PR base>...<head> -- ':(top)' ':(exclude,top)<DOCS>/handoffs' |
+  awk -F '\t' 'NF != 3 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ { bad=1; exit 1 }
+    { total += $1 + $2 } END { if (!bad) print total+0 }'
+```
+If size alone exceeds 250, keep the in-scope, passing PR with its writer and review at actual size.
+
+After one blocked, partial, out-of-scope or failed attempt (Verify, CI or first blocker), have the original writer run `gh pr close <n>` for any PR it opened and stop. Restart on unknown size or any test 3 breach. Confirm closure before dispatch. Recheck scope and the eligibility evidence. Start the chosen builder from the recorded task base on a new branch and PR. In C brief the builder to run `git switch -c <restart branch> <task base>` in its new worktree. Use the restart branch throughout C. Use a fresh request ID, update the handoff and row branch, and give the builder the committed handoff by SHA after switching. Log the old PR, writer, head, cause and rounds. Clear the old PR column. Carry evidence and old findings as context only. Reuse no code from that attempt. Start the new PR with a full review and fresh IDs and gate input. Continue round numbering and count earlier rounds towards the three-round stop.
 
 ## H. Before ending your turn or reporting
 1. Reread the human's latest request and the ledger. If an Active row waits on `lead…` and isn't `blocked` or `parked`, do it now (dispatch, review, merge, close).

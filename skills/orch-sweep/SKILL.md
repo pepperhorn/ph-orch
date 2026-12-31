@@ -97,7 +97,7 @@ Private repos run CI on Blacksmith, public ones on GitHub's own runners. Run `or
 Skip if the ledger's `Last health scan:` date is newer than `SCAN_DAYS` days, or `SCAN_DAYS` is `0`. Otherwise dispatch **one read-only research task** (a native read-only subagent, or `delegate_task` with `role:"review"` and `isolation:"worktree"` on a cheaper route) in parallel with the rest of the sweep. Record a delegated one in the ledger Log by hand at launch, worktree and branch included (`orch-dispatch` C), and commit and push that. Brief:
 ```
 Read-only. Do not edit files. Survey this repo and report at most 8 findings, ranked by value/effort, each with evidence (file:line, command output, or a doc/changelog link):
-- outdated or vulnerable dependencies (e.g. `npm outdated`, `npm audit --omit=dev`, or the stack's equivalent)
+- outdated or vulnerable dependencies (e.g. `pnpm outdated`, `pnpm audit --prod`, or the stack's equivalent)
 - duplicated or dead code, needlessly slow paths, slow or flaky tests
 - a better-supported library, framework feature, or stack choice for something hand-rolled here
 - risks: missing tests on critical paths, error handling gaps, config drift

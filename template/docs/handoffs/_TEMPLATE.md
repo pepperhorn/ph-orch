@@ -10,6 +10,7 @@
 - **Lead thread:** <T3 thread id, for `QUESTION` lines>
 - **Bulletin:** `{{DOCS}}/handoffs/NNNN-notes.md` on the main branch. Read it at the start and again before opening the PR. Missing means no notes yet
 - **Status:** open | acked | closed
+- **Simple decision (dispatch or quick):** <eligible or normal route, with reason from dispatch §S>
 
 ## Goal
 <!-- One paragraph. What "done" looks like. -->

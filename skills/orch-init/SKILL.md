@@ -39,9 +39,9 @@ Use saved values on upgrade. For setup infer these where possible and batch the 
 | `DECISIONS_REL`, `LEDGER_REL` | the same paths relative to `DOCS` (used in docs/README.md) |
 | `MAIN_BRANCH` | the current default branch |
 | `LEAD_HARNESS` | `any` (default), `claude`, or `codex`. Don't infer it. Only the lead harness gets sweep nudges and Stop blocks |
-| `VERIFY_CMD` | from scripts, e.g. `npm run lint && npm test && npm run build`. Use `TODO: set verify command` if there are none, and tell the user that merging stays off until a working command replaces it: `orch-merge` refuses a TODO even with `--verify` |
+| `VERIFY_CMD` | from scripts, e.g. `pnpm lint && pnpm test && pnpm build`. Use `TODO: set verify command` if there are none, and tell the user that merging stays off until a working command replaces it: `orch-merge` refuses a TODO even with `--verify` |
 | `REQUIRED_CHECKS` | JSON array of the check names a PR into the main branch must pass, as `gh pr checks` shows them. The user confirms it (step 3). Not a placeholder; `orch-merge` reads it |
-| `WORKTREE_SETUP` | e.g. `npm ci && cp "$(git worktree list \| head -1 \| cut -d' ' -f1)/.env" .env`. `orch-merge` runs it, so it must be a working shell command. Notes (how secrets get in, what T3 project setup covers) go after a `#`. `""` if nothing is needed |
+| `WORKTREE_SETUP` | e.g. `pnpm install --frozen-lockfile && cp "$(git worktree list \| head -1 \| cut -d' ' -f1)/.env" .env`. `orch-merge` runs it, so it must be a working shell command. Notes (how secrets get in, what T3 project setup covers) go after a `#`. `""` if nothing is needed |
 | `PORT_BASE` | `5200` |
 | `REMOTE` | `origin`. Check `git remote -v` and `gh repo view`. If there's no remote, ask whether to `gh repo create --private` |
 | `MERGE` | `squash` (or `merge` / `rebase`) |
@@ -83,9 +83,11 @@ After the upgrade commit, offer new routes in the startup batch. Decline or sile
 
 For upgrades from pre-v15 with no authorship answer, ask separately: “Use an architect for new specs and plans? Until you agree, new planned items wait at `human: routing`. Quick work and existing assignments carry on.” Log the answer. Revisit a decline only at the human's request.
 
+**Stack defaults.** Offer applicable `STACK` keys `js`, `web`, `db` (offer `js` with `web`). Show the guidance in `upgrade.sh` under `stack_lines` before consent. Save selected keys once. Missing or empty selects none. The renderer supplies `STACK_LINES` in AGENTS.md. On upgrade ask after the upgrade commit. Apply defaults to new projects and undecided parts. Setup and upgrades never convert a stack. For another JS package manager, including Bun, propose a separate pnpm migration unless tracked or explicitly excepted. Keep existing commands and lockfiles until migration. Record approved exceptions and reasons under PRODUCT.md constraints.
+
 ## 3. Write files
 
-1. **Settings.** Write `.ph-orch.json` using step 1 and confirmed routes from step 2. On upgrade keep existing keys, including `context`. Leave `kitVersion` alone, because the script below sets it to the value in `$KIT/VERSION` (v14).
+1. **Settings.** Write `.ph-orch.json` using step 1 and confirmed routes from step 2. On upgrade keep existing keys, including `context`. Leave `kitVersion` alone, because the script below sets it to the value in `$KIT/VERSION` (v15).
    - **Gate settings.** `AUTO_MERGE`, `AUTO_MERGE_MAX_LINES`, `AUTO_MERGE_STAGE`, `AUTO_MERGE_RESUMED`, `MERGE_DEPLOYS`, `VERIFY_CONFIRMED`, `PROTECTED_PATHS`, `REQUIRED_CHECKS` and `VERIFY_CMD` decide what the lead may merge without asking (`LEAD.md` §Merge policy).
      - **On an upgrade, change none of them before the upgrade commit.** Leave `AUTO_MERGE` as it is, also when it's missing, which means `off`. Of the missing ones, write only `"REQUIRED_CHECKS": null` and `"AUTO_MERGE_MAX_LINES": "50"`, which mean the same as no key.
      - **Never write `AUTO_MERGE_STAGE` or `AUTO_MERGE_RESUMED`** unless the user tells you to. Don't suggest a higher stage here.
@@ -124,12 +126,7 @@ For upgrades from pre-v15 with no authorship answer, ask separately: “Use an a
 4. `.gitignore`: make sure worktree folders the project might create (e.g. `.worktrees/`) are ignored, without duplicating lines.
 5. **Remote**: `gh auth status` must pass. If `REMOTE` uses SSH and `git ls-remote` fails, offer to run `gh auth setup-git` and switch the remote to HTTPS. Recommend GitHub's "Automatically delete head branches" setting (Settings → General): the kit can't delete the remote branch of a squash-merged PR it didn't merge.
 
-**What changes for a project**, for your one line to the user:
-- **v14**: `orch-gate` decides which PRs the lead may merge without asking, and records why on the PR. **Every merge into the main branch now waits for the user, small PRs included, until they move `AUTO_MERGE_STAGE` up from `shadow`.** That also holds where `AUTO_MERGE` is `small` and small PRs merged without asking before. Reviews rate each PR's door and risk, and findings that don't block go to the ledger's new Cleanup table. A plan from before v14 has no `Stands alone` lines, so the gate can't size its tasks until the lead adds them.
-- **v13**, when coming from an older kit:
-  - Lead-only rules moved from `AGENTS.md` to `<DOCS>/LEAD.md`.
-  - Items have an autonomy level, in a new ledger column. An existing spec without an `Autonomy` field is `gated`.
-  - `<DOCS>/PRODUCT.md` is new and empty. Offer a vision grill (`orch-grill`, `deep`) to fill it. The lead writes the result.
+**Release notes for the upgrade report.** v15 adds one architect per item, challenges, simple jobs and stack choices. Apply earlier changes when crossing those releases. v14 adds `orch-gate` records, door and risk ratings and the Cleanup table. In `shadow` **every merge now waits for the user, small PRs included, until they move `AUTO_MERGE_STAGE` up**. Add missing `Stands alone` lines to pre-v14 plans so the gate can size them. v13 moves lead rules to LEAD.md, adds ledger Autonomy (missing spec level means `gated`) and creates empty PRODUCT.md. Offer a deep vision grill and write the result.
 
 ### Older projects
 Only when the project still has the old shape, and with the user's OK:
@@ -160,14 +157,14 @@ The script commits nothing, so check before you do:
 4. Commit on the main branch and push.
 
 Anything else you changed yourself (a `.gitignore` line, the files from step 4) goes in a second commit, checked the same way. AGENTS.md §4 allows this project setup commit straight to main.
-- **Upgrade**: commit without asking (`chore: upgrade ph-orch to v14`). It changes no gate setting, so it needs no quote.
+- **Upgrade**: commit without asking (`chore: upgrade ph-orch to v15`). It changes no gate setting, so it needs no quote.
 - **New setup**: show `git status` and a short summary that names every gate setting with its value, and commit once the user agrees (`chore: set up ph-orch agent orchestration`), with their words:
   ```
   chore: set up ph-orch agent orchestration
 
   Human: "<their exact words>"
   ```
-- **Routing answers.** Render, review and commit config and generated files together. Repeat and expect no writes.
+- **Routing and stack answers.** Render, review and commit config and generated files together. Repeat and expect no writes.
 - **Gate answers.** Commit `.ph-orch.json` alone (`chore: confirm the merge gate settings`), with the user's words in the same form. Several answers can share one quote. Push in a separate command, because `lead-guard` refuses a command that commits and pushes together while the settings have changes.
 
 Worktrees are created from commits, so implementers won't see any of this until it's committed.
@@ -176,7 +173,7 @@ If GBrain is available, create or update the project page (`GBRAIN_PROJECT`) wit
 
 ## 6. Tell the user
 
-After an upgrade report the change, runner findings and questions. Say that **every merge now waits for the user, small PRs included, until they move `AUTO_MERGE_STAGE` up**. Ask gate questions first, then routing and other offers. On setup show recipients, the lead harness and doc paths.
+After an upgrade report changes, runner findings and questions. Ask gate questions first, then routing, stack and other offers. On setup show recipients, the lead harness and doc paths.
 
 - `shadow` records gate decisions. Only they raise the stage. `first` permits low-risk PRs up to 250 lines with `MERGE_DEPLOYS: no`. `full` uses `AUTO_MERGE` and permits low-risk deploy merges up to 250 lines.
 - Describe a feature to work with one architect through grill, spec and plan. The lead relays and launches the reviews (orch-spec). Use read-only orch-grill to test an idea. Small fixes use the quick lane. For swarms, use `orch-swarm NNNN` with human OK or `e2e`. Up to four implementers land shards into the integration branch before the final PR.

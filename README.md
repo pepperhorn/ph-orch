@@ -4,23 +4,25 @@
 
 A kit for running software projects with several coding agents in [T3 Code](https://github.com/pingdotgg/t3code): Claude Code and Codex, with Gemini CLI as an optional extra. It gives them roles, shared files and a few strict scripts, so that work moves from an idea to a merged PR without one long, overloaded chat.
 
-- **You** describe what you want, approve specs, and decide the merges that matter.
-- The **lead** (Claude or Codex) works out the spec with you, writes the plan, keeps the ledger of work in progress, and merges.
-- **Implementers** each build one task in their own git worktree and open a draft PR.
-- **Reviewers** are fresh sessions, from a different vendor than the implementer where one is available.
+- **You** set direction, approve specs and autonomy, and decide merges that need your approval.
+- The **lead** (Sol high recommended) routes questions, relays decisions, keeps the ledger and runs dispatch, review and merge.
+- The **architect** (Astra xhigh by default) stays with a planned item through the grill, the spec, the plan and their revisions.
+- The **builder** owns implementation. The **UI** role (Opus high) owns separate UI tasks and gives read-only advice on pure UI questions or inseparable mixed work. The optional **simple** role builds qualifying mechanical jobs. Each task has its own worktree and draft PR.
+- **Challengers** independently compare the draft with your request. **PR reviewers** work in fresh sessions and use independent vendors where available. **Final Opus** checks the whole planned item against your request at the last PR's exact head. A separate assessment is private and fills no review seat.
 
 Everything agents need to agree on is a committed file: specs, plans, handoffs, decisions and the ledger. Hooks keep the lead from editing code directly, and a [merge gate](#merge-gate) decides which PRs need you.
 
-**Status:** kit v14, used daily by its author and changing often. It is opinionated, and some defaults fit the author's setup (see [Requirements](#requirements)). The merge gate is new: until you change its stage, it only records what it would have decided, and every merge waits for you.
+**Status:** kit v15. In the default `shadow` stage, every merge waits for you and the gate records what it would decide.
 
-**Contents:** [Requirements](#requirements) · [Install](#install) · [First project](#first-project) · [Updates](#updates) · [Skills](#skills) · [Lead scripts](#lead-scripts) · [Flow](#flow) · [Hooks](#hooks) · [Autonomy](#quick-lane-and-autonomy) · [Merge gate](#merge-gate) · [Tests](#tests)
+**Contents:** [Requirements](#requirements) · [Install](#install) · [First project](#first-project) · [Updates](#updates) · [Upgrade](#upgrade-a-v14-project) · [Undo](#undo-a-project-upgrade) · [Skills](#skills) · [Lead scripts](#lead-scripts) · [Flow](#flow) · [Hooks](#hooks) · [Autonomy](#quick-lane-and-autonomy) · [Merge gate](#merge-gate) · [Tests](#tests)
 
 ## Requirements
 - Linux or WSL. macOS isn't tested.
-- T3 Code, with Claude Code, Codex or both signed in. Reviews by a different vendor need both.
+- T3 Code, with Claude Code, Codex or both signed in. Independent reviews need access to different model vendors.
 - `git`, `bash`, `jq`, Python 3.11 or later, and the GitHub CLI `gh`, signed in. Projects need a GitHub remote.
 
 Optional:
+- Qwen Max and DeepSeek need an Alibaba provider configured in T3 Code. Without one, disable `simple` and `outside`, use the normal task owner and the remaining independent reviewers, and wait if a required seat stays empty.
 - **GBrain**, a shared memory server. Without it the kit works, but lessons aren't kept across projects. See [Shared GBrain](#shared-gbrain).
 - **[Mybuddy](https://github.com/pepperhorn/mybuddy)**, which sends you Telegram alerts when a project waits on you.
 - **Blacksmith** CI runners. `orch-runners` expects them in private repos. It only reports, so you can ignore it.
@@ -37,12 +39,11 @@ It links the lead's scripts (`orch-ledger`, `orch-gate`, `orch-merge`, `orch-cle
 It also installs the third-party [TokenEconomizer](#tokeneconomizer) plugin.
 
 ## First project
-1. Open the project in T3 Code and start a Claude or Codex thread.
-2. Accept the offer to set up orchestration, or run `/orch-init` in Claude (`$orch-init` in Codex). It looks at the repo, asks what it can't work out, and commits the setup once you agree. See [What a project gets](#what-a-project-gets).
-3. Describe a feature. The lead questions you about it, writes the spec, and asks you to approve it.
-4. Say `dispatch 0001`, or use `/orch-dispatch 0001`. [Flow](#flow) describes what happens next.
-
-For something small, say "quick fix: …" and it skips the spec and plan.
+1. Open the project in T3 Code. Start a Sol high Codex lead if available, then accept setup or run `$orch-init` (Claude uses `/orch-init`).
+2. Confirm the actual lead model and effort, the lead harness, and Sol high or Sonnet high as builder. Sol lets Opus review the final PR independently. Sonnet needs outside seats alongside a separate Opus assessment. A PR written by both OpenAI and Anthropic needs human approval at its exact head.
+3. Confirm the routing offer, including Qwen Max (recommended), DeepSeek or off for simple jobs, any outage backups, and whether mixed high-tier PRs may use a shared-vendor seat. Confirm the project paths, worktree setup, verify command, CI checks, protected paths and whether merging deploys. The kit starts the gate in `shadow` for new setups by default.
+4. Choose any applicable stack defaults. `js` uses pnpm, TypeScript and Zod. `web` uses Astro for websites and PWAs and React for components. `db` starts with SQLite. Propose PostgreSQL for writes from multiple hosts or repeatable misses of agreed concurrent-write latency or error targets. Use Directus when both a database admin UI and authentication are needed. Existing stacks change only through separate work. Record approved exceptions and reasons in PRODUCT.md.
+5. Describe a feature and follow the [flow](#flow), or say “quick fix” for a small, single-concern fix. The lead confirms routing on the first direct request in each new lead thread.
 
 ## Updates
 Every machine keeps itself current. At session start (Claude or Codex) the SessionStart hook runs `update.sh --auto` in the background, at most once an hour. It fast-forwards the kit checkout from `origin` and re-runs `install.sh` unless it already succeeded at that commit, so a merge to `main` reaches every machine on its next session. Skills are symlinks into the checkout, so a pull changes them immediately; open sessions pick up new skill text after a restart.
@@ -55,9 +56,50 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
 - New hooks need trusting again in Codex on each machine.
 - Opt out on one machine with `.git/ph-orch-noupdate`; turn off the automatic run with `PH_ORCH_AUTOUPDATE=0`; change the interval with `PH_ORCH_UPDATE_INTERVAL` (seconds). Log: `~/.cache/ph-orch/update.log`.
 
-A repo set up with an older kit is upgraded on the lead's next new session: the SessionStart hook tells the lead to run `orch-init` without asking first. It asks before it changes files you customised or archives old ledger rows, and to confirm the settings of the [merge gate](#merge-gate). The ledger gets the `Autonomy` column and the Cleanup table as part of the upgrade. With uncommitted changes in the checkout, or a kit file that git ignores, it stops and tells you.
+### Upgrade a v14 project
+
+1. Set `KIT` to the absolute path of the full kit clone. Before updating, record the v14 kit’s full SHA. If it already updated, find the previous commit in `git -C "$KIT" reflog` and verify its `VERSION` is `v14`. After updating, check `cat "$KIT/VERSION"` says `v15`. Use an updated lead machine. A v14 machine warns on a v15 project and refuses a downgrade. After release, run `./update.sh` in that machine's kit, verify VERSION and the installed links, and restart. If it stays behind, use an updated machine or wait.
+2. In the project's main checkout on its configured main branch, run `git status --porcelain` and stop if dirty. Run `git pull --ff-only`, recheck `kitVersion` in `.ph-orch.json`, and record the base before the upgrade.
+
+   ```bash
+   git rev-parse HEAD
+   bash "$KIT/skills/orch-init/upgrade.sh"
+   ```
+
+   A fresh lead's startup can also prompt it to run `orch-init`, which uses this renderer. Review the report. Keep local rules verbatim outside managed blocks. If history is incomplete, confirm what was local before restoring lines. For customised files use `--render` to preview in a new folder outside the project and review changes with the human. Require `outcome: done` and `gateSettings: same`. If a run fails after writing files, follow the interrupted-upgrade steps in [orch-init](skills/orch-init/SKILL.md).
+
+3. Stage the reported `written` paths by name and any agreed local rule restorations. Read `git diff --cached`, commit with `git commit -m "chore: upgrade ph-orch to v15"` and push to the configured remote and main branch. Save the upgrade commit SHA.
+4. Ask about architect authorship, role migration and stack after that commit. A decline or silence keeps saved settings. The lead keeps pins, active assignments and approved plans. If you confirm changes, edit `.ph-orch.json`, rerun the renderer above, and inspect and commit the config with its generated files in a separate commit. Save its SHA. Gate answers take a separate config-only commit with your exact words (see [the merge gate](#merge-gate)). Run the renderer again and expect `written: []`.
+
+### Undo a project upgrade
+
+1. Pause work, save the evidence and reconcile active v15 assignments. With human approval, revert every routing and stack commit, newest first, then the upgrade commit. From a clean, fast-forwarded main checkout, run `git revert <commit SHA>` for each in that order. Expect a possible `.ph-orch.json` conflict if gate answers came later. Drop the v15 keys and keep the gate answers. Resolve other conflicts so later product commits, local rules, ledger history and gate settings survive. Compare the resulting v14 config and managed blocks with the recorded project base. Verify and push the undo commits.
+2. In each project checkout, add a local skip for v15 using Git's common directory.
+
+   ```bash
+   printf '%s\n' v15 >> "$(git rev-parse --git-common-dir)/ph-orch-upgrade-skip"
+   ```
+
+3. Use a separate full kit clone. Set `V14_KIT` to its absolute path and `OLD_KIT_SHA` to the recorded v14 kit SHA.
+
+   ```bash
+   cd "$V14_KIT"
+   touch .git/ph-orch-noupdate
+   git switch --detach "$OLD_KIT_SHA"
+   PH_ORCH_AUTOUPDATE=0 PH_ORCH_TOKENECONOMIZER=0 ./install.sh
+   cat VERSION
+   readlink -f "$(command -v orch-gate)"
+   ```
+
+   Expect `v14` and a link into that clone. Restart the harness, check its installed hooks and run the project checks. For a pilot, preserve evidence before restoring the machine snapshot. Remote commits need the project undo above. A released kit bug gets a reviewed follow-up version.
 
 ### What's new
+
+**Kit v15**
+- **One architect per item.** Every planned spec gets an independent challenge. The lead keeps the dispatch, records and merge authority.
+- **Review by actual writer vendor.** Mixed PRs need human approval, and the final planned PR gets an exact-head check against the original request (see the legacy exception in LEAD.md).
+- **Simple jobs and stack defaults.** Eligible work of up to 250 changed lines can use a cheaper first attempt. A failed attempt stops and the builder starts a clean PR. Setup saves selected stack guidance in AGENTS.md.
+
 **Kit v14**
 - **The [merge gate](#merge-gate).** `orch-gate` decides from size, risk, reviews and tests whether the lead may merge a PR without asking, and records why on the PR. **After the upgrade every merge waits for you, small PRs included, until you move the stage up.**
 - **Reviews rate the risk.** Each one says whether the change can be undone (`Door:`) and how likely and how bad a mistake is (`Risk:`).
@@ -67,7 +109,7 @@ A repo set up with an older kit is upgraded on the lead's next new session: the 
 **Kit v13**
 - **Less context.** Lead-only rules moved from `AGENTS.md` to `docs/LEAD.md`. Only the lead reads the ledger, and `orch-ledger archive` moves old rows out of it.
 - **Scripts** for the steps that have to be exact: `orch-ledger` (one call per status change), `orch-merge` (verify, check CI, merge the reviewed SHA, verify main, clean up) and `orch-cleanup` (remove a finished worktree and its branches only when that is proven safe).
-- **Review tiers** (`light`, `standard`, `high`), later rounds scoped to what changed, a different-vendor spec review for risky or autonomous items, and two plan reviewers from two vendors.
+- **Review tiers** (`light`, `standard`, `high`) and later rounds scoped to what changed.
 - **Autonomy levels** per item, with fixed tripwires.
 - **`docs/PRODUCT.md`**, the product vision that grills read first.
 - **Swarms** merge into an integration branch, and one PR takes it to main.
@@ -106,13 +148,13 @@ Claude and Codex share one copy of the skills (same `SKILL.md` format). Model-sp
 |---|---|---|
 | `orch-init` | lead | Scaffold or upgrade a new or existing project: AGENTS.md, CLAUDE.md, GEMINI.md, LEAD.md, docs tree, ledger, routing, `.ph-orch.json` |
 | `orch-context` | lead | Inventory and choose a committed per-project context profile |
-| `orch-grill` | lead, spec author | Pressure-tests an idea in rounds before anyone specs it, at `quick`, `standard` or `deep`: reads `PRODUCT.md`, then works premises, the open decisions with recommended answers, required alternatives, and a complexity check. Its last question sets the autonomy level. Ends on a confirmed shared understanding |
-| `orch-spec NNNN` | lead, spec author | Grills, then writes and self-reviews the spec with the human section by section, with a different-vendor review where required. The lead can open it as a spec session on the `spec` route, which hands back with `spec NNNN ready` |
+| `orch-grill` | architect, lead for read-only advice | Pressure-tests an idea in rounds before anyone specs it, at `quick`, `standard` or `deep`: reads `PRODUCT.md`, then works premises, the open decisions with recommended answers, required alternatives, and a complexity check. Its last question sets the autonomy level. Ends on a confirmed shared understanding |
+| `orch-spec NNNN` | lead and architect | One design child owns grill, spec and plan revisions. The lead relays human decisions and runs independent challenges before approval |
 | `orch-dispatch NNNN` | lead | Plan review when required, handoffs, dispatch, draft PRs, review, merge, GBrain write-back |
 | `orch-swarm NNNN` | lead | Opt-in dispatch in waves on an integration branch, after a shared interfaces task merges. Requires plan approval |
 | `orch-sweep` | lead | Finds and acts on outstanding work: ledger rows waiting on the lead, open PRs not in the ledger (adopt → review → merge), small issues or follow-ups (quick lane), cleanup runs that are due, CI runners that don't suit the repo, owed GBrain write-backs, and leftover worktrees |
 | `handoff` | anyone | Auto-triggers on "hand over" / "handoff to" / "park this" and writes a handoff doc |
-| `orch-review` | reviewer | The review rubric, by tier: correctness, breakage, security, devex and feature leaks, then maintainability. Audits before reading the PR discussion, classes each finding as `blocker`, `cleanup` or `note`, rates door and risk, and posts one `--comment` review with a `Verdict:` line |
+| `orch-review` | reviewer | The review rubric, by tier: correctness, breakage, security, devex and feature leaks, then maintainability. Audits before reading the PR discussion, classes each finding as `blocker`, `cleanup` or `note`, rates door and risk, and posts one `--comment` review per PR seat with a `Verdict:` line. Assessments and blind checkpoints go privately to the lead |
 | `orch-deslop` | implementer | Before pushing: strips AI slop from the code diff and from the PR body, handoff and commit messages, then re-runs verify |
 | `orch-fix` | implementer | Fix rounds: failing PR checks and bugs (root cause first, failing test, one hypothesis at a time, stop after 3 failed fixes), review findings (verify, then fix or push back with evidence) and merge conflicts (merge the PR's base, regenerate lockfiles, verify) |
 
@@ -148,12 +190,12 @@ docs/wip/LEDGER.md         # the WIP ledger (lead is the only writer; Waiting on
 ```
 
 ## Flow
-1. You describe a feature → it's grilled and specced with you (`orch-grill`, `orch-spec`), by the lead or in a spec session on the `spec` route, after a GBrain check. Another vendor reviews the spec if it's risky or will run at autonomy `item` or `e2e`. You approve `specs/NNNN` and its autonomy level.
-2. The lead writes `plans/NNNN` with tasks that own disjoint files. High-risk and swarm plans need approval from two reviewers of two vendors (one if only one is available) before dispatch. Approval applies to the reviewed plan blob.
-3. `orch-dispatch NNNN` → handoffs are committed and pushed → each task goes to its own worktree and branch `orch/K-…`.
-4. The implementer checks its own diff, pushes and opens a **draft PR**, plus a return handoff with its proof and its `Assumed:` lines. Questions go to the lead's thread without stopping work. What siblings need goes in the item's bulletin (`handoffs/NNNN-notes.md`).
-5. A fresh reviewer audits the diff before reading the implementer's account, and posts a PR comment with a `Verdict:` line, Coverage, and Limitations. Fix rounds happen in the same worktree, and later reviews cover what changed.
-6. The lead runs `orch-gate`, asks you if the gate says so, and merges with `orch-merge`, which also cleans up. The lead then writes the outcome and decisions to GBrain and closes the ledger row.
+1. Describe a feature. The lead briefs one architect, who grills with you in batches and writes the draft. The lead relays the questions and answers and commissions an independent challenge against your request and corrections. You approve the spec and autonomy together after reconciliation.
+2. The same architect writes the plan and names the last task into main. Required high-risk and swarm plan reviews use two different vendors when available and approve the current plan blob. Below `e2e`, you approve the plan.
+3. `orch-dispatch NNNN` commits the handoffs and sends ready tasks to separate worktrees. New tasks use `impl` or `ui`, with no route override. Eligible simple tasks have one specified outcome, a deterministic check and at most 250 estimated additions plus deletions. The lead records its decision.
+4. Each implementer checks its diff and opens a draft PR with a committed handoff, verification evidence and any `Assumed:` lines. The lead routes review by actual writer vendor. Paired reviewers start blind. Reviewers rate and post their verdict at the pinned head.
+5. The last planned PR waits for the earlier tasks and final clearance at its current head. Opus checks original requirements across landed work and the last PR. When Opus must assess separately, outside seats answer its findings after their blind pass, and rejected blockers go to you. Legacy routes without an Opus final target keep v14 review and log the skip.
+6. The lead runs `orch-gate`, asks you when required and merges through `orch-merge`. It verifies main, records the outcome and closes the ledger row.
 
 For a consequential fix, name what must not break and show the focused check failing for the expected reason before it passes on the candidate. For an important boundary between tasks, assign one owner for the integrated check. If one unknown could invalidate the plan, test a small slice before wider dispatch. Use the project's existing tools. The fail-then-pass practice draws on [100x's prove-it skill](https://github.com/DeadInternetStudios/100x-engineer-skill/blob/db57003588b2dd3804b77534eeb21252738b9e93/standalone/prove-it/SKILL.md).
 
@@ -181,7 +223,7 @@ Turn the guard hooks off for one repo with `.git/ph-orch-noguard`, or for one se
   |---|---|
   | `gated` | merge what the [merge gate](#merge-gate) allows. Quick-lane items always work this way |
   | `item` | also merge low-risk PRs of the item over 1,000 lines, if the gate allows it, and dispatch quick follow-ups from its reviews |
-  | `e2e` | also write the plan and dispatch without your sign-off, and start a swarm when its criteria hold |
+  | `e2e` | also have the architect plan and dispatch without your plan sign-off, and start a swarm when its criteria hold |
 
 - **Tripwires** stop the lead at every level, unless the approved spec names them as expected work: production data or schema, auth and secrets, CI and infra, new or major-version dependencies, public APIs with outside consumers, and scope growth. So do a third review round without approval and a main branch that fails verify after a merge.
 
@@ -217,8 +259,8 @@ You control it in `.ph-orch.json`. Loosening a setting needs your words in the c
 - Uncommitted files never reach worktrees, so the lead commits the spec, plan, and handoffs before dispatching.
 - Only the lead edits the ledger, and only on main. Code reaches main only through PRs.
 - All agents share one GitHub account, which can't approve its own PR, so verdicts are posted as review comments.
-- GBrain: only the lead reads and writes it (a spec author may search it), and secrets never go in. The lead puts what a child needs in its handoff. Closing a row records what was written back, or that it's still owed.
-- Routing lives in `.ph-orch.json` and `LEAD.md`. `Kind` picks `impl`, `ui`, `arch`, or `perf`, and an explicit `Route` takes precedence. The lead resolves `latest:<family>` against `orchestrator_capabilities` and records the model id. Pinned ids and saved routing still work. Default review routes use Sonnet for OpenAI work and Sol for Anthropic work, both at high effort. Use `EXTRA_REVIEW_*` to add another vendor.
+- GBrain: only the lead reads and writes it (the architect may search it), and secrets never go in. The lead puts what a child needs in its handoff. Closing a row records what was written back, or that it's still owed.
+- Routing lives in `.ph-orch.json` and renders into LEAD.md. The lead resolves families against `orchestrator_capabilities` and logs the actual model and vendor. Saved pins and route aliases still apply to earlier plans.
 - `REQUIRED_CHECKS` in `.ph-orch.json` lists the CI checks a merge needs. `[]` means you decided that no checks are required on the PR's head, so `VERIFY_CMD` is the only test before a merge. Unset or `null` means at least one check must report and all must pass.
 - Swarms run on request or with your OK. The one exception is an item you set to `e2e`, where the lead may start one unasked if the criteria hold. `SWARM_MAX` caps running implementers at 4 by default; reviewers don't count.
 - Turn on GitHub's "Automatically delete head branches": the kit never deletes a remote branch it can't prove is merged.

@@ -1,9 +1,9 @@
-<!-- ph-orch:begin v14 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
+<!-- ph-orch:begin v15 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
 # Agent Operating Manual
 
 Every agent working in this repo (Claude, Codex, or anything else) reads this first. If you're the lead, read `{{DOCS}}/LEAD.md` next.
 
-## 1. Where things live
+{{STACK_LINES}}## 1. Where things live
 
 | What | Path | Who writes it |
 |---|---|---|
@@ -53,7 +53,7 @@ When anyone says **"hand over"**, **"handover"**, **"hand off"**, **"handoff"** 
 - Touch only the files your handoff says you own, plus your own handoff files for `K`: the ack section and your return handoff. Parallel tasks own disjoint files.
 - **Code reaches `{{MAIN_BRANCH}}` only through a PR**: implementer opens it → reviewer reviews it → lead merges it.
 - Implementers push only their own branch (`git push -u {{REMOTE}} orch/K-<slug>`) and open a **draft PR** against `{{MAIN_BRANCH}}`, or the PR base their handoff names. Never merge, push to `{{MAIN_BRANCH}}`, rebase someone else's branch, or close someone else's PR or issue.
-- All agents share one GitHub account, which can't approve its own PRs. Reviewers post `gh pr review --comment` that starts `Verdict: approve` or `Verdict: changes-requested`. A `blocker` finding stops the merge. A `cleanup` or `note` doesn't.
+- All agents share one GitHub account, which can't approve its own PRs. PR review seats post `gh pr review --comment` starting `Verdict: approve` or `Verdict: changes-requested`. A `blocker` finding stops the merge. A `cleanup` or `note` does not. Assessments and blind replies stay private.
 - Worktrees don't get untracked files such as `.env`. The setup is: `{{WORKTREE_SETUP}}`.
 - Dev servers use the port from the handoff (`{{PORT_BASE}} + NNNN*10 + N`, N = 0 for a single-task item), always with `--host 0.0.0.0`.
 
@@ -80,8 +80,6 @@ First resolve what you can yourself: read the code, linked repos, packages and d
 - **You need an answer but can keep working**: send the lead's thread one line with `t3_thread_send`, then carry on with your default or another part of the task. No reply means the default stands; record it as `Assumed:`.
   `QUESTION <K>: <question> | default: <what I will do> | blocks: <what waits on this>`
 - **Stop with `Blocked: <question>`** in the return handoff for scope growth, a file you don't own, a contract change, anything irreversible, or anything that contradicts the spec, including a plan that turns out to be wrong.
-
-A short honest handback is better than a confident wrong one.
 
 ## 8. GBrain (cross-project memory)
 

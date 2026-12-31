@@ -95,11 +95,17 @@ PROJECTION='
       (if ($row.options | type == "object") and ($off | not or $row.options == {}) then empty else $key + "_OPTIONS" end) |
       . as $setting | if $config | has($setting) then $setting + ": invalid route value" else $setting + ": missing" end
     end;
+  def valid_stack:
+    type == "array" and all(.[]; IN("js","web","db")) and (length == (unique | length));
   def route_errors:
     role_errors, backup_errors,
     (if has("MIXED_HIGH_SAME_VENDOR") and (.MIXED_HIGH_SAME_VENDOR | type) != "boolean"
-     then "MIXED_HIGH_SAME_VENDOR: expected a boolean" else empty end),
-    (if has("ROLE_ROWS") then "ROLE_ROWS: reserved for rendering" else empty end);
+     then "MIXED_HIGH_SAME_VENDOR: expected a boolean" else empty end);
+  def setting_errors:
+    route_errors,
+    (if has("STACK") and (.STACK | valid_stack | not)
+     then "STACK: expected distinct keys from js, web, db" else empty end),
+    (["ROLE_ROWS","STACK_LINES"][] as $key | select(has($key)) | $key + ": reserved for rendering");
   def vendor:
     (.model // "" | ascii_downcase) |
     if test("^gpt-|^latest:(sol|astra)$") then "openai"
@@ -145,8 +151,20 @@ PROJECTION='
        ($backups[$key] | if . == null then "disabled" else compact end)] |
       map(cell) | "| " + join(" | ") + " |"
     ] | join("\n");
+  def stack_lines:
+    (if .STACK | valid_stack then .STACK else [] end) as $selected |
+    [
+      ["js","web","db"][] as $key | select($selected | index($key)) |
+      "- Stack " + $key + " — " + ({
+        js:"pnpm for JavaScript packages, TypeScript for code, Zod for validation.",
+        web:"Astro for web and PWAs, React for components.",
+        db:"SQLite first. Propose PostgreSQL for multi-host writes or repeatable misses of agreed concurrent-write latency or error targets. Use Directus when both a database admin UI and authentication are needed."
+      }[$key]) + "\n"
+    ] | if length == 0 then "" else
+      "Use defaults for new or undecided parts. Keep commands and lockfiles until migration.\n" + join("")
+    end;
   def project($table):
-    del(.ROLE_ROWS) |
+    del(.ROLE_ROWS, .STACK_LINES) | .STACK_LINES = stack_lines |
     if $table and ([route_errors] | length == 0) then .ROLE_ROWS = role_rows else . end;
   def rendered($template):
     project($template | contains("{{ROLE_ROWS}}")) as $config | $template |
@@ -251,14 +269,12 @@ report_block() {
       1) return 0 ;;
       *) fail "can't compare the old block in $2" ;;
     esac
-  elif [ -n "$HISTORY_INCOMPLETE" ]; then
-    lines="$PH_TMP/block"
   else
     lines=/dev/null
     reason="could not compare the old block with the kit template for $3"
   fi
   if [ -n "$HISTORY_INCOMPLETE" ]; then
-    reason="Settings history is incomplete. Some lines may come from an earlier render."
+    reason="${reason:+$reason. }Settings history is incomplete. Some lines may come from an earlier render."
   fi
   report="$(jq -nc --arg f "$2" --rawfile lines "$lines" --arg reason "$reason" --arg source "$lines" '
     {file:$f,lines:(if $source == "/dev/null" then null else ($lines | split("\n")[:-1]) end)} +
@@ -400,7 +416,7 @@ settings() {
     (if .SWARM_MAX | (type == "number" and . >= 0 and . == floor) or (type == "string" and test("^[0-9]+$")) then empty
      else "SWARM_MAX: a whole number" end),
     (if .WORKTREE_SETUP | type == "string" or . == null then empty else "WORKTREE_SETUP: a string" end)'
-  ph_look jq -r "$PROJECTION"'route_errors' "$PH_TMP/next" || fail "can't check the route settings"
+  ph_look jq -r "$PROJECTION"'setting_errors' "$PH_TMP/next" || fail "can't check routing and stack settings"
   [ -z "$GOT" ] || mapfile -t needs <<< "$GOT"
   jq -e "$PROJECTION"'project(true)' "$PH_TMP/next" > "$PH_TMP/projected" || fail "can't project .ph-orch.json"
   ph_look jq -Rrs --slurpfile v "$PH_TMP/projected" '[scan("\\{\\{([A-Z_]+)\\}\\}") | .[0]] | unique[] | select($v[0][.] == null) | . + ": missing"' "${FILES[@]/#/$KIT/template/}" || fail "can't read the templates"
