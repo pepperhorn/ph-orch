@@ -33,6 +33,25 @@ o="$(grep -ohE '\{\{[A-Z_]+\}\}' -r "$KIT/template" | tr -d '{}' | sort -u | whi
   grep -qF "\`$k\`" "$KIT/skills/orch-init/SKILL.md" || grep -qF "\`${k%_*}_*\`" "$KIT/skills/orch-init/SKILL.md" || echo "$k"; done)"
 [ -z "$o" ] && ok "render: orch-init defines every key" || bad "render: orch-init defines every key" "$o"
 
+# The same long setup fixture must fit with every stack line selected.
+jq '.STACK=["db","js","web"]' "$SAMPLE/.ph-orch.json" > "$T/stack-config"
+cp "$T/stack-config" "$SAMPLE/.ph-orch.json"
+o="$(cd "$SAMPLE" && bash "$KIT/skills/orch-init/upgrade.sh" --render "$T/full-stack")"
+n="$(wc -c < "$T/full-stack/AGENTS.md")"
+[ "$(grep -c '^- Stack ' "$T/full-stack/AGENTS.md")" = 3 ] && [ "$n" -le 8192 ] &&
+  ok "stack: all three lines fit the long fixture ($n bytes)" || bad "stack: all three lines fit the long fixture" "$n $o"
+has "stack: JS defaults" "$T/full-stack/AGENTS.md" 'pnpm for JavaScript packages, TypeScript for code, Zod for validation.'
+has "stack: web defaults" "$T/full-stack/AGENTS.md" 'Astro for web and PWAs, React for components.'
+has "stack: PostgreSQL thresholds" "$T/full-stack/AGENTS.md" 'SQLite first. Propose PostgreSQL for multi-host writes or repeatable misses of agreed concurrent-write latency or error targets.'
+has "stack: Directus needs both services" "$T/full-stack/AGENTS.md" 'Use Directus when both a database admin UI and authentication are needed.'
+for edit in '.STACK=null' '.STACK="js"' '.STACK=["js","js"]' '.STACK=["other"]' '.STACK=[1]' '.STACK_LINES="fake"'; do
+  jq "$edit" "$T/stack-config" > "$SAMPLE/.ph-orch.json"
+  o="$(cd "$SAMPLE" && bash "$KIT/skills/orch-init/upgrade.sh" --render "$T/invalid-stack")"
+  jq -e '.outcome == "refused" and (.needs | any(startswith("STACK")))' <<< "$o" >/dev/null && [ ! -e "$T/invalid-stack" ] &&
+    ok "stack: invalid selection is refused before rendering ($edit)" || bad "stack: invalid selection is refused ($edit)" "$o"
+done
+jq 'del(.STACK)' "$T/stack-config" > "$SAMPLE/.ph-orch.json"
+
 # --- managed blocks ----------------------------------------------------------------
 KV="$(cat "$KIT/VERSION")"
 for f in AGENTS.md CLAUDE.md GEMINI.md docs/LEAD.md; do
@@ -116,6 +135,13 @@ plan="$O/docs/plans/_TEMPLATE.md"
 has "plan: last task into main is named" "$plan" '- **Final check:** T2'
 has "spec: gate-readable draft starts the Status value" "$O/docs/specs/_TEMPLATE.md" '- **Status:** draft'
 has "spec: the architect is the author" "$O/docs/specs/_TEMPLATE.md" '- **Author:** <architect>'
+has "simple: plan has a qualifying 250-line example" "$plan" '- **Simple:** yes — 250 — add cases following the existing table — pnpm test'
+has "simple: plan shows the normal route" "$plan" '- **Simple:** no'
+has "simple: plan rejects 251" "$plan" '251 is too large.'
+has "simple: handoff records route evidence" "$H" 'eligible or normal route, with reason from dispatch §S'
+has "review: AGENTS distinguishes posting and private replies" "$A" 'Assessments and blind replies stay private.'
+has "review: Claude follows dispatch and linked handoff" "$O/CLAUDE.md" 'follow the dispatch brief and its linked handoff.'
+has "review: Claude keeps checkpoints private" "$O/CLAUDE.md" 'Return assessments and blind checkpoints privately.'
 hasnt "plan: new tasks have no v14 overrides" "$plan" '^-[[:space:]]+\*\*Route:|Kind:.*(arch|perf)'
 has "split: CLAUDE.md sends the lead to LEAD.md" "$O/CLAUDE.md" 'docs/LEAD.md'
 has "gemini: GEMINI.md points at AGENTS.md" "$O/GEMINI.md" '@./AGENTS.md'
@@ -937,13 +963,13 @@ laptop; o="$(PH_ORCH_GBRAIN_ENV="$L" inst)"; rc=$?; r="$(regs https://seven.exam
 # --- update.sh: from the v12 updater, with this kit as the new version, until install.sh has worked ------
 UO="$T/uo.git"; UC="$T/uc"; UH="$T/uh"; git init -q --bare -b main "$UO"
 git clone -q "$KIT" "$UC" 2>/dev/null; git -C "$UC" checkout -q -B main 3c1026d; git -C "$UC" remote set-url origin "$UO"
-rm -rf "$UC"/*; (cd "$KIT" && git ls-files -z --cached --others --exclude-standard | tar -c --null -T -) | tar -x -C "$UC"; git -C "$UC" add -A; git -C "$UC" commit -qm v14
+rm -rf "$UC"/*; (cd "$KIT" && git ls-files -z --cached --others --exclude-standard | tar -c --null -T -) | tar -x -C "$UC"; git -C "$UC" add -A; git -C "$UC" commit -qm "$KV"
 git -C "$UC" push -q origin main 2>/dev/null; git -C "$UC" remote set-head origin main 2>/dev/null; git -C "$UC" reset -q --hard 3c1026d
 mkdir -p "$UH/.config/ph-orch" "$UH/.cache/ph-orch"; echo old > "$UH/.cache/ph-orch/update.log"; chmod 664 "$UH/.cache/ph-orch/update.log"
 printf 'GBRAIN_URL=%s\nGBRAIN_TOKEN=%s\n' "$U2" "$K2" > "$UH/.config/ph-orch/gbrain.env"
 upd() { HOME="$UH" XDG_CACHE_HOME="$UH/.cache" PH_ORCH_TOKENECONOMIZER=0 PATH="$B:$PATH" bash ${MODE:-} "$UC/update.sh" >/dev/null 2>&1; echo $?; }
 grep -q gbrain-client "$UC/install.sh" && bad "update: the test starts from the old kit" || ok "update: the test starts from the old kit"
-o="$(FAKE_FAIL=add upd)"; o+=" $(cat "$UC/VERSION") $(FAKE_FAIL=add upd)"; [ "$o" = "1 v14 1" ] && ok "update: a failed first install of v14 is still a failure next time" || bad "update: a failed first install of v14 is still a failure next time" "$o"
+o="$(FAKE_FAIL=add upd)"; o+=" $(cat "$UC/VERSION") $(FAKE_FAIL=add upd)"; [ "$o" = "1 $KV 1" ] && ok "update: a failed first install of $KV is still a failure next time" || bad "update: a failed first install of $KV is still a failure next time" "$o"
 o="$(upd)"; [ "$o $(jq -r .mcpServers.gbrain.url "$UH/.claude.json")" = "0 $U2" ] && ok "update: it runs again at the same commit until it works" || bad "update: it runs again at the same commit until it works" "$o"
 : > "$UH/calls"; rm "$UH/.claude.json"; o="$(upd)"; [ "$o" = 0 ] && [ ! -s "$UH/calls" ] && ok "update: and then it doesn't" || bad "update: and then it doesn't" "$o"
 HOME="$UH" PH_ORCH_TOKENECONOMIZER=0 PATH="$B:$PATH" FAKE_FAIL=add bash "$UC/install.sh" >/dev/null 2>&1; upd >/dev/null; [ -s "$UH/calls" ] && ok "update: a failed install by hand is tried again too" || bad "update: a failed install by hand is tried again too"
@@ -1004,7 +1030,7 @@ for f in "$SK/orch-review/SKILL.md" "$KIT/template/.claude/agents/orch-reviewer.
 has "kit: shared challenge brief has lead thread" "$T/specreview" 'Lead thread: <lead thread id'
 has "kit: shared challenge brief has bulletin" "$T/specreview" 'git show <REMOTE>/<MAIN>:'
 has "kit: pre-flight sends plan reviewers to the shared brief" "$T/preflight" 'The lead runs orch-spec §D'
-[ "$(cat "$KIT/VERSION")" = v14 ] && grep -qF '**Kit v14**' "$KIT/README.md" && ok "kit: v14 in VERSION and the README" || bad "kit: v14 in VERSION and the README"
+[ "$(cat "$KIT/VERSION")" = v15 ] && grep -qF '**Kit v15**' "$KIT/README.md" && ok "kit: v15 in VERSION and the README" || bad "kit: v15 in VERSION and the README"
 
 echo "---"; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

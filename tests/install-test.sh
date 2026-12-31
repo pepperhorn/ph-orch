@@ -7,7 +7,7 @@
 set -u
 KIT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-PARTS="links update small off v12 v3 retry setup roles ledger wording"; PART="${1:-}"
+PARTS="links update small off v12 v3 retry setup roles stack ledger wording"; PART="${1:-}"
 if [ -z "$PART" ]; then
   n=0; for p in $PARTS; do [ $((n += 1)) -le "$(nproc)" ] || wait -n; bash "$0" "$p" > "$T/$p.log" 2>&1 & done; wait
   for p in $PARTS; do cat "$T/$p.log"; done | grep -v '^TOTAL '
@@ -225,13 +225,68 @@ if part v3; then   # tests/fixtures/v3-config.json is the config of a real proje
   cfg ".REQUIRED_CHECKS = [] | $ANSWERS"; commit "chore: confirm the merge gate settings$SAID" allowed; human_for "v3: no CI and a confirmed command would do" allowed '["stage-shadow"]'
   cfg '.VERIFY_CMD = "true"'; commit "chore: verify" deny; human_for "v3: another VERIFY_CMD cancels that" human '["stage-shadow","settings-unconfirmed","verify-unconfirmed"]'
 fi
+if part stack; then
+  jq '. + {kitVersion:"v14",SWARM_MAX:4,REQUIRED_CHECKS:["test"]}' "$T/values.json" > "$T/v14.json"
+  project 0fda48b "$T/v14.json"
+  mkdir "$T/v14-kit"
+  git -C "$KIT" archive 0fda48b | tar -x -C "$T/v14-kit"
+  O="$(bash "$T/v14-kit/skills/orch-init/upgrade.sh")"
+  json "stack: fixture matches the real v14 renderer" "$O" '.outcome == "done" and .to == "v14" and .written == []'
+  git clone -q --depth 1 "file://$R" "$T/shallow"
+  mkdir "$T/no-history"
+  cp -a "$KIT"/{VERSION,template,hooks,skills} "$T/no-history/"
+  O="$(cd "$T/shallow" && bash "$T/no-history/skills/orch-init/upgrade.sh")"
+  json "stack: incomplete kit and project history both reported" "$O" '
+    .outcome == "done" and (.droppedRules | length == 4 and all(.[];
+      .lines == null and (.reason | contains("kit template") and contains("history is incomplete"))))'
+
+  upgrade
+  json "stack: real v14 upgrade without a stack" "$O" '
+    .from == "v14" and .to == "v15" and .droppedRules == [] and .gateSettings == "same"'
+  same "stack: absent STACK selects nothing" "$(grep -c '^- Stack ' AGENTS.md)" 0
+  commit "upgrade to v15" allowed
+
+  for order in render-first config-first; do
+    for choice in '["js"]' '["web"]' '["db"]' '["db","web","js"]' '[]'; do
+      cfg ".STACK=$choice | .IMPL_MODEL=\"gpt-stack-$order-$(jq -r length <<< "$choice")\""
+      if [ "$order" = config-first ]; then commit "save $choice" allowed; fi
+      rm -rf "$T/preview"
+      O="$(bash "$KIT/skills/orch-init/upgrade.sh" --render "$T/preview")"
+      json "stack: preview $choice ($order)" "$O" '.outcome == "done"'
+      upgrade
+      json "stack: clean render $choice ($order)" "$O" '.outcome == "done" and .gateSettings == "same" and .droppedRules == []'
+      same "stack: canonical selected lines ($order $choice)" "$(sed -n 's/^- Stack \([a-z]*\) — .*/\1/p' AGENTS.md)" \
+        "$(jq -r '["js","web","db"][] as $k | select(index($k) != null) | $k' <<< "$choice")"
+      same "stack: preview agrees with installed AGENTS ($order $choice)" \
+        "$(sed -n '/^<!-- ph-orch:begin/,/^<!-- ph-orch:end/p' AGENTS.md)" "$(cat "$T/preview/AGENTS.md")"
+      same "stack: preview agrees with installed LEAD ($order $choice)" "$(cat docs/LEAD.md)" "$(cat "$T/preview/docs/LEAD.md")"
+      same "stack: one current builder row ($order $choice)" \
+        "$(grep -Fc "| builder | codex | $(jq -r .IMPL_MODEL .ph-orch.json) |" docs/LEAD.md)" 1
+      same "stack: local text survives ($order $choice)" "$(own AGENTS.md)" "$(own "$T/was/AGENTS.md")"
+      commit "render $choice" allowed
+      upgrade
+      json "stack: clean repeat ($order $choice)" "$O" '.written == [] and .droppedRules == [] and .gateSettings == "same"'
+      same "stack: clean checkout ($order $choice)" "$(git status --porcelain -uall)" ""
+    done
+  done
+  sed -i '/^<!-- ph-orch:end/i Keep a genuine local rule.' AGENTS.md
+  commit "local rule" allowed
+  upgrade
+  json "stack: genuine local rule is still surfaced" "$O" '
+    .droppedRules == [{file:"AGENTS.md",lines:["Keep a genuine local rule."]}]'
+  O="$(bash "$T/v14-kit/skills/orch-init/upgrade.sh")"
+  json "stack: old renderer refuses downgrade" "$O" '.outcome == "refused" and (.error | contains("v15"))'
+  O="$(printf '{"source":"startup","cwd":"%s"}' "$R" |
+    PH_ORCH_AUTOUPDATE=0 bash "$T/v14-kit/hooks/session-start.sh")"
+  [[ "$O" == *v15* && "$O" == *v14* ]] && ok "stack: old hook names both versions" || bad "stack: old hook names both versions" "$O"
+fi
 if part roles; then
   jq '. + {kitVersion:"v14",SWARM_MAX:4,REQUIRED_CHECKS:["test"],SPEC_MODEL:"claude-opus-4-6",
     IMPL_MODEL:"gpt-6.2-sol",UI_MODEL:"claude-opus-4-6",ARCH_MODEL:"latest:astra",
     ARCH_ALT_MODEL:"latest:opus",EXTRA_REVIEW_PROVIDER:"",EXTRA_REVIEW_MODEL:""}' "$T/values.json" > "$T/v14.json"
   project 0fda48b "$T/v14.json"
   upgrade; json "roles: released v14 upgrades with no false dropped rules" "$O" '.outcome == "done" and .droppedRules == [] and .gateSettings == "same"'
-  same "roles: config and pins stay byte-for-byte" "$(cat .ph-orch.json)" "$(cat "$T/v14.json")"
+  same "roles: config and pins stay byte-for-byte except the release marker" "$(cat .ph-orch.json)" "$(sed "s/\"v14\"/\"$NEW\"/" "$T/v14.json")"
   for expectation in '| challenge | codex | latest:sol |' '| highOpenAI | codex | latest:opus |' \
     '| highAnthropic | codex | latest:astra |' '| final | codex | claude-opus-4-6 |'; do
     same "roles: legacy projection $expectation" "$(grep -Fc "$expectation" docs/LEAD.md)" 1
@@ -339,6 +394,13 @@ if part wording; then
   says "wording: independence is rechecked and exceptions are logged" "$lead" "Recheck independence" "single-seat" "human merge approval"
   says "wording: migration follows the upgrade and needs consent" "$I" "After the upgrade commit" "Decline or silence keeps saved routes"
   says "wording: routing edits are committed with their render" "$I" "config and generated files together" "gate settings"
+  says "stack wording: applicable keys and blank default" "$I" 'Offer applicable `STACK` keys `js`, `web`, `db` (offer `js` with `web`).' 'Missing or empty selects none.' 'Show the guidance in `upgrade.sh` under `stack_lines` before consent.'
+  says "stack wording: post-upgrade choice and no conversion" "$I" 'On upgrade ask after the upgrade commit.' 'Apply defaults to new projects and undecided parts.' 'Setup and upgrades never convert a stack.'
+  says "stack wording: intentional managers and exceptions" "$I" 'including Bun, propose a separate pnpm migration unless tracked or explicitly excepted.' 'Keep existing commands and lockfiles until migration.' 'Record approved exceptions and reasons under PRODUCT.md constraints.'
+  says "stack wording: architect reads selected defaults before design" "$KIT/skills/orch-spec/SKILL.md" 'Read the selected stack lines in AGENTS.md with PRODUCT.md' 'Extract independently testable mechanical tasks using dispatch §S.' 'Keep atomic changes together and preserve related sizing.'
+  says "stack wording: pnpm examples" "$I" '`pnpm lint && pnpm test && pnpm build`' 'pnpm install --frozen-lockfile'
+  says "stack wording: active decisions and undo" "$KIT/README.md" 'keeps pins, active assignments and approved plans' 'later product commits, local rules, ledger history and gate settings survive' 'git revert <commit SHA>' 'git-common-dir)/ph-orch-upgrade-skip' 'touch .git/ph-orch-noupdate'
+  says "stack wording: older upgrade notices" "$I" 'v14 adds `orch-gate` records, door and risk ratings and the Cleanup table.' 'Add missing `Stands alone` lines to pre-v14 plans' 'v13 moves lead rules to LEAD.md, adds ledger Autonomy (missing spec level means `gated`) and creates empty PRODUCT.md.' 'Offer a deep vision grill and write the result.'
   same "wording: the README has nothing v14 replaced" "$(grep -nE 'calibrates severity|under the `AUTO_MERGE` limits|whatever its size' "$KIT/README.md")" ""
 fi
 echo "TOTAL $pass $fail"

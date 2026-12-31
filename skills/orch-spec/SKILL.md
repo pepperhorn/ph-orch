@@ -49,7 +49,7 @@ For the initial approved plan, run `orch-ledger set NNNN --status planned --wait
 
 ## B. Grill, write and prepare approval (architect)
 
-1. Read PRODUCT.md, the handoff, related specs, ADRs, code and GBrain. Look up facts. Take row context from the handoff. Run orch-grill one batch per turn. Restate a confirmed summary and revisit only changed premises or decisions. Follow its quick exit before writing anything.
+1. Read the selected stack lines in AGENTS.md with PRODUCT.md, then the handoff, related specs, ADRs, code and GBrain. Look up facts. Take row context from the handoff. Run orch-grill one batch per turn. Restate a confirmed summary and revisit only changed premises or decisions. Follow its quick exit before writing anything.
 2. Use the spec template. Get section sign-offs in order: Problem and Goals, Non-goals, behaviour, Constraints, Acceptance criteria. Group small sections. Record reasons, alternatives, proposed autonomy (default `gated`) and tripwires (LEAD.md §Tripwires). Approval covers named work. It never covers the merge.
 3. Self-review: remove placeholders, contradictions and ambiguous requirements. Map each goal to observable acceptance. Keep deferred scope out. Resolve open questions with the human or move them to Non-goals or a named follow-up. An approved spec has none.
 4. Before sending a SHA, commit all edits and require empty `git status --porcelain` here. Push the draft and send commit and blob for §D. Reconcile by ID and show changes to agreed sections. Once §D clears, ask via the lead or linked thread for spec and autonomy approval together. Include dispositions, level permissions and merge limits. An edit or proposed raise returns to `draft`. Recheck §D before asking again. Stale or missing coverage needs review and fresh approval. Only the human raises the level.
@@ -57,6 +57,8 @@ For the initial approved plan, run `orch-ledger set NNNN --status planned --wait
 6. Write the plan when commissioned. Use the template and its self-review, including each task's Stands alone and the last task into main as Final check. The lead checks orch-dispatch §A and runs any required reviews before dispatch. Below `e2e`, get human plan sign-off and repeat after edits unless the human explicitly included meaning-preserving wording fixes. Log both revisions and the reason with the lead. Any doubt needs sign-off. Required reviews cover every new blob even under the wording exception. Send swarm revisions through these same checks.
 
 **Stop hook.** If lead-stop lists lead work, say in one line that the lead owns it and end the turn. It releases after STOP_MAX_BLOCKS identical blocks.
+
+Extract independently testable mechanical tasks using dispatch §S. Keep atomic changes together and preserve related sizing. Give each candidate its estimate, pattern or reproducer, and deterministic check.
 
 ## C. Hand back (architect)
 

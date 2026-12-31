@@ -1,4 +1,4 @@
-<!-- ph-orch:begin v14 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
+<!-- ph-orch:begin v15 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
 # Lead Manual
 
 Lead only. Read after `AGENTS.md` each session in the main checkout.

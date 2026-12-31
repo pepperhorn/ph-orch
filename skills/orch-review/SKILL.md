@@ -167,7 +167,7 @@ Protected: none
 
 **Coverage**
 - Tier `standard`, round 2, seat a. Read the delta from the round 1 SHA and checked R1a-1 against the code.
-- Ran `npm test -- export`: 14 passed. Both acceptance criteria hold: commas and line breaks survive a round trip.
+- Ran `pnpm test -- export`: 14 passed. Both acceptance criteria hold: commas and line breaks survive a round trip.
 
 **Limitations**
 - Didn't open the file in Excel. The spec asks for that check after release.
