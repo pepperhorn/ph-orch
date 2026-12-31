@@ -8,7 +8,7 @@
 set -u
 KIT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"; SK="${PLAYBOOKS:-$KIT/skills}"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-PARTS="policy shadow relay evidence recovery conditions pending stopped broken revert group pair vendors dispute refused swarm quick lead spec architect sweep cleanup due settle runners gh wording"; PART="${1:-}"
+PARTS="policy shadow relay evidence recovery conditions pending stopped broken revert group pair vendors dispute refused swarm quick lead spec architect review-v15 sweep cleanup due settle runners gh wording"; PART="${1:-}"
 SKILLS="orch-dispatch orch-sweep orch-swarm orch-spec orch-grill"; REAL_GH="$(command -v gh)"
 # commands <skill>: every command it quotes, each ended by a NUL: a ```bash block, `code` on a line or in a brief, an
 # indented git or gh line of a brief, and `--options` that a sentence adds to a command
@@ -677,6 +677,105 @@ if part runners; then
 fi
 
 # --- wording that has to match the scripts and LEAD.md
+if part review-v15; then
+  manual=${LEAD_MANUAL:-$KIT/template/docs/LEAD.md}
+  seats="$(sed -n '/^| Writer /,/^$/p' "$manual" | tail -n +3 | sed '/^$/d')"
+  same "v15: ordered ordinary and high seats by actual writer" "$seats" '| Sol | Sonnet, DeepSeek | Opus, DeepSeek |
+| Sonnet or Opus | Sol, DeepSeek | Astra, DeepSeek |
+| DeepSeek | Sonnet, Sol | Opus, Astra |
+| Qwen | Sonnet, DeepSeek | Opus, DeepSeek |'
+  while IFS='|' read -r name file phrase; do
+    case "$file" in
+      lead) file="$manual" ;;
+      agent) file="${REVIEW_AGENT:-$KIT/template/.claude/agents/orch-reviewer.md}" ;;
+      *) file="$SK/orch-$file/SKILL.md" ;;
+    esac
+    grep -Fq -- "$phrase" "$file" && ok "v15: $name" || bad "v15: $name" "$phrase"
+  done <<'RULES'
+vendor from resolved id|lead|Never use provider or harness to infer vendor.
+high triggers|lead|High risk, T0, interfaces and the final swarm PR
+light triggers|lead|Quick within
+light criteria|lead|lines or low-risk swarm shard, with no tripwire and covered by CI or Verify.
+target mapping|lead|Targets: Sonnet = `reviewOpenAI`, Sol = `reviewAnthropic`, Opus = `highOpenAI`, Astra = `highAnthropic`, DeepSeek = `outside`.
+cold plan reader|lead|Prefer a vendor new to the plan among equally ranked choices.
+ordinary shared-vendor escape|lead|If only a shared vendor resolves for light or standard, label the fresh read and get human approval.
+light order|lead|For light, move DeepSeek first if eligible and available.
+simple tier|lead|Simple alone never qualifies.
+architecture review|lead|Use fresh architecture sessions for high and disclose if the model designed the item.
+blind pair launch|dispatch|Start both before either finishes.
+blind pair read|dispatch|Withhold peer findings from both, even a seat added later.
+size before seats|dispatch|Except for shards, run `orch-gate size <n> --input <input file>`.
+first seat name|dispatch|A single seat is `a`.
+full then delta|dispatch|Use full coverage until that seat has a parsed review and its vendor has read the whole PR.
+every seat on move|dispatch|Every used seat reviews every new head.
+mixed outside first|lead|For OpenAI plus Anthropic use DeepSeek, then fresh Opus if two seats are needed.
+mixed outage pair|lead|If DeepSeek and approved outside backups are unavailable, use fresh Opus and Astra together at any size.
+mixed opt-in|lead|Only explicit `MIXED_HIGH_SAME_VENDOR: true` permits a shared-vendor high seat.
+mixed refusal|lead|Otherwise fill high seats from outside vendors under Backups or hold.
+other mixes|lead|For other mixes take non-writing vendors in Opus, Astra, DeepSeek order.
+mixed full reads|lead|Every mixed seat reads the whole PR each round.
+mixed label|review|Label shared vendors `same-vendor fresh session, not an outside view` under Limitations.
+mixed log uses surviving code|dispatch|including retained code from replacements and swarm shards
+mixed approval|lead|Every mixed merge into main needs separate human approval of the exact head.
+legacy routing|lead|For earlier plans and the legacy final exception keep v14 routing: saved `REVIEW`/`ALT_REVIEW`, eligible `ARCH`/`ARCH_ALT` for high, `EXTRA_REVIEW` first for light and second for pairs.
+legacy exemption|lead|Otherwise keep v14 review and log the skipped final check.
+outage eligibility|lead|Use it only for confirmed unavailability or exhaustion.
+outage no switching for low balance or a lost reply|lead|A lost reply or low balance never triggers a switch.
+outage evidence|lead|Recheck independence and log the cause, targets and vendors.
+outside-only pair|lead|For a two-seat PR use two fresh sessions and require human merge approval.
+outage hold|lead|If a required seat stays empty, wait and tell the human.
+final backup waiver|lead|A non-Opus final backup needs an explicit Opus waiver in its approval.
+final plan scope|dispatch|Only plans approved under v15 use the named Final check
+final predecessors|dispatch|Wait at `deps: <earlier tasks>` until they land on their planned bases.
+final requirement hold|review|Treat unmet requirements as blockers even in landed tasks.
+final exact head and original words|dispatch|against the original request and ordered corrections, at the last PR's exact head
+final privacy|dispatch|Pass those words privately, with secrets redacted.
+final seat|lead|Put final Opus first on a single-vendor PR unless Anthropic wrote it.
+final assessment order|lead|For Anthropic run a separate Opus assessment first and keep the outside seats.
+mixed final seat|lead|For mixed work use the Opus seat if present, else a separate assessment.
+assessment cannot be a review|review|post no review and fill no seat.
+assessment skips publishing|review|Skip this section in assessment mode.
+assessment reconciliation log|dispatch|Log dispositions and keep unresolved blockers open. Clean up after reconciliation.
+assessment evidence|dispatch|Log final clearance by head. For separate assessments also log thread and IDs.
+assessment IDs|review|Return findings by ID and the head to the lead.
+blind before assessment|review|When awaiting an assessment, give the lead your blind findings and end the turn before seeing it.
+per-ID assessment replies|review|On resume answer every assessment ID before posting.
+dispute escalation|dispatch|Take rejected assessment blockers to the human before merge.
+final holds gate and merge|dispatch|Require a cleared final check of this head before gating or merging an open PR.
+final wake after dependency merge|dispatch|Dispatch newly unblocked tasks (B) and final reviews (E) this turn.
+final merge recovery|dispatch|Apply E's final hold, also on sweep recovery.
+final moved head|dispatch|On a moved head repeat the final check on the delta and open findings, retaining required full reads.
+merged gap blocks|dispatch|An unmet original requirement blocks the last PR even in merged work.
+merged gap owner|dispatch|The PR writer fixes it within Owns
+merged gap extra task|dispatch|otherwise the architect adds a task that lands first.
+include landed work in final head|dispatch|Have the writer include landed work in the final head.
+landed fix repeats size and review|dispatch|Repeat E on the new head.
+one writer|dispatch|The PR's writer fixes its findings, including UI.
+mixed UI advice|dispatch|The builder owns inseparable mixed tasks with read-only UI advice.
+UI branch|dispatch|Separate UI work goes to `ui` in its own task, branch and PR.
+integrated check owner|dispatch|The architect names the integrated check owner and orders dependencies.
+launch metadata|lead|Append `role=<name> provider=<instance> model=<resolved id> effort=<value>` to each launch log.
+effort fallbacks|lead|Use `none` for no effort option and `unknown` for missing evidence.
+keep verdicts|lead|Keep verdicts and report measured usage separately.
+capacity priority|lead|Check headroom before new builds and give reviews priority.
+capacity windows|lead|Show remaining percent and reset for each visible current Codex window.
+capacity warning|lead|Warn at 20% or less, including weekly windows.
+usage gaps|lead|Missing or expired readings are unknown.
+Claude allowance|lead|Claude token counts give no allowance.
+warning advisory|lead|A warning never pauses work or switches routes.
+paired review skips discussion|review|Paired seats work blind and skip §4.
+light replay limits|review|Light audits the diff and recorded proof; skip Verify and preview replay and say so in Limitations.
+pending CI|review|Pending CI is the lead's gate.
+review standard default|review|Default `standard`. High uses the standard rubric.
+deadlock outside|dispatch|first get one read-only opinion via `outside` (prefer a vendor not yet involved; skip if unavailable)
+adopted recovery|sweep|Name every review already on the PR that the gate can't parse, a bot's included, under `Recover:`.
+swarm sizes final item|swarm|The gate sizes this PR as the whole item
+swarm corrective task|swarm|Only a corrective shard added for the final check can merge into this branch now.
+swarm owner|swarm|go to the integration task, which pushes to `orch/NNNN-int`.
+assessment sweep cleanup|sweep|a final assessment reconciled
+agent preserves mode|agent|Follow the brief's review or assessment mode.
+RULES
+fi
 if part wording; then
   D="$SK/orch-dispatch/SKILL.md"; section() { sed -n "/^## $1/,/^## [^$1]/p" "$D"; }; E="$(section E)"
   missing() { local o="" x; while IFS= read -r x; do grep -qF -- "$x" <<< "$2" || o+="$x; "; done <<< "$1"; printf '%s' "$o"; }

@@ -53,23 +53,32 @@ Use orch-spec for the architect, relay and challenge.
 
 ## Review routing and tiers
 
-Route reviews by the resolved model's vendor (Anthropic, OpenAI, DeepSeek, Google, etc.). Different models, accounts, or harnesses can share a vendor. Use a different vendor from the implementer. Among eligible reviewers, prefer a vendor that neither wrote nor reviewed the plan for a cold read. Spec reviews, plan reviews and `high` tier reviews require a different vendor from the author. For other PR reviews, if you can only use the same vendor, use a fresh session and have the review say `same-vendor fresh session, not an outside view`.
+Log the tier and route by actual writers' vendors.
 
-Before you delegate a PR review, run `orch-gate size` to see how many reviews the PR needs. Two reviews means two sessions from two vendors, neither of them the implementer's. Start both before either finishes, and have each cover the whole PR without reading the other's findings. If only one vendor is available, the second review may be another session from it, and the human decides the merge.
+| Tier | When |
+|---|---|
+| `high` | High risk, T0, interfaces and the final swarm PR |
+| `light` | Quick within {{AUTO_MERGE_MAX_LINES}} lines or low-risk swarm shard, with no tripwire and covered by CI or Verify. Simple alone never qualifies. |
+| `standard` | Everything else |
 
-Pick a tier for each task and record it in the ledger log.
+Use fresh architecture sessions for high and disclose if the model designed the item.
 
-| Tier | When | What changes |
+| Writer | Ordinary seats | High seats |
 |---|---|---|
-| `light` | quick-lane items within {{AUTO_MERGE_MAX_LINES}} changed lines, or swarm shards marked `Risk: low`. No tripwire paths, and CI or the handoff's Verify covers the change | a cheaper route is allowed (the extra review route if set). Diff and proof audit only, no independent re-run of Verify, no preview replay |
-| `standard` | everything else | the full `orch-review` rubric |
-| `high` | tasks marked `Risk: high`, T0 and interfaces tasks, the final swarm PR | a different-vendor `arch` reviewer. Use `arch (alt)` if the implementer used `arch` or shares its vendor |
+| Sol | Sonnet, DeepSeek | Opus, DeepSeek |
+| Sonnet or Opus | Sol, DeepSeek | Astra, DeepSeek |
+| DeepSeek | Sonnet, Sol | Opus, Astra |
+| Qwen | Sonnet, DeepSeek | Opus, DeepSeek |
 
-The **extra review route** has three jobs: the second seat on a plan review committee, `light` reviews, and an outside opinion when a review deadlocks. Skip it if it is unset or unavailable.
+Targets: Sonnet = `reviewOpenAI`, Sol = `reviewAnthropic`, Opus = `highOpenAI`, Astra = `highAnthropic`, DeepSeek = `outside`. For light, move DeepSeek first if eligible and available. For other or unknown writers try the Sol row, then the Sonnet row. Disclose unknown authorship and get human approval. Use independent, distinct vendors under Backups. Fill needed seats and keep used seats. Prefer a vendor new to the plan among equally ranked choices. If only a shared vendor resolves for light or standard, label the fresh read and get human approval.
 
-A PR review's verdict is `approve` or `changes-requested`. Spec and plan reviews return `APPROVED` or `REVISE`. `BLOCKED` means nothing was reviewed.
+**Mixed.** For OpenAI plus Anthropic use DeepSeek, then fresh Opus if two seats are needed. If DeepSeek and approved outside backups are unavailable, use fresh Opus and Astra together at any size. Only explicit `MIXED_HIGH_SAME_VENDOR: true` permits a shared-vendor high seat. Otherwise fill high seats from outside vendors under Backups or hold. For other mixes take non-writing vendors in Opus, Astra, DeepSeek order. Every mixed seat reads the whole PR each round. Every mixed merge into main needs separate human approval of the exact head.
 
-Spec and plan reviews use `orch-spec` §D. PR reviews use `orch-dispatch` §E.
+**Final.** Put final Opus first on a single-vendor PR unless Anthropic wrote it. For Anthropic run a separate Opus assessment first and keep the outside seats. For mixed work use the Opus seat if present, else a separate assessment. Use `final` for the check, keeping the tier and seat count.
+
+For earlier plans and the legacy final exception keep v14 routing: saved `REVIEW`/`ALT_REVIEW`, eligible `ARCH`/`ARCH_ALT` for high, `EXTRA_REVIEW` first for light and second for pairs. Documents use orch-spec §D and PRs use dispatch §E. A PR review's verdict is `approve` or `changes-requested`. Document verdicts are `APPROVED` or `REVISE`. `BLOCKED` means nothing was reviewed.
+
+**Capacity.** Append `role=<name> provider=<instance> model=<resolved id> effort=<value>` to each launch log. Use `none` for no effort option and `unknown` for missing evidence. Keep verdicts and report measured usage separately. Check headroom before new builds and give reviews priority. Show remaining percent and reset for each visible current Codex window. Warn at 20% or less, including weekly windows. Missing or expired readings are unknown. Claude token counts give no allowance. A warning never pauses work or switches routes.
 
 ### Findings
 
