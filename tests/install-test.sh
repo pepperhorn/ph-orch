@@ -244,6 +244,7 @@ if part stack; then
   json "stack: real v14 upgrade without a stack" "$O" '
     .from == "v14" and .to == "v15" and .droppedRules == [] and .gateSettings == "same"'
   same "stack: absent STACK selects nothing" "$(grep -c '^- Stack ' AGENTS.md)" 0
+  same "stack: an absent stack renders no defaults notice" "$(grep -cF 'Use defaults for new or undecided parts.' AGENTS.md)" 0
   commit "upgrade to v15" allowed
 
   for order in render-first config-first; do
@@ -257,6 +258,9 @@ if part stack; then
       json "stack: clean render $choice ($order)" "$O" '.outcome == "done" and .gateSettings == "same" and .droppedRules == []'
       same "stack: canonical selected lines ($order $choice)" "$(sed -n 's/^- Stack \([a-z]*\) — .*/\1/p' AGENTS.md)" \
         "$(jq -r '["js","web","db"][] as $k | select(index($k) != null) | $k' <<< "$choice")"
+      same "stack: selected defaults preserve existing workflows ($order $choice)" \
+        "$(grep -cFx 'Use defaults for new or undecided parts. Keep commands and lockfiles until migration.' AGENTS.md)" \
+        "$(jq -r 'if length == 0 then 0 else 1 end' <<< "$choice")"
       same "stack: preview agrees with installed AGENTS ($order $choice)" \
         "$(sed -n '/^<!-- ph-orch:begin/,/^<!-- ph-orch:end/p' AGENTS.md)" "$(cat "$T/preview/AGENTS.md")"
       same "stack: preview agrees with installed LEAD ($order $choice)" "$(cat docs/LEAD.md)" "$(cat "$T/preview/docs/LEAD.md")"
@@ -397,9 +401,12 @@ if part wording; then
   says "stack wording: applicable keys and blank default" "$I" 'Offer applicable `STACK` keys `js`, `web`, `db` (offer `js` with `web`).' 'Missing or empty selects none.' 'Show the guidance in `upgrade.sh` under `stack_lines` before consent.'
   says "stack wording: post-upgrade choice and no conversion" "$I" 'On upgrade ask after the upgrade commit.' 'Apply defaults to new projects and undecided parts.' 'Setup and upgrades never convert a stack.'
   says "stack wording: intentional managers and exceptions" "$I" 'including Bun, propose a separate pnpm migration unless tracked or explicitly excepted.' 'Keep existing commands and lockfiles until migration.' 'Record approved exceptions and reasons under PRODUCT.md constraints.'
-  says "stack wording: architect reads selected defaults before design" "$KIT/skills/orch-spec/SKILL.md" 'Read the selected stack lines in AGENTS.md with PRODUCT.md' 'Extract independently testable mechanical tasks using dispatch §S.' 'Keep atomic changes together and preserve related sizing.'
+  says "stack wording: architect reads selected defaults before design" "$KIT/skills/orch-spec/SKILL.md" 'Read the selected stack lines in AGENTS.md with PRODUCT.md' 'Extract independently testable mechanical tasks using dispatch §S.'
   says "stack wording: pnpm examples" "$I" '`pnpm lint && pnpm test && pnpm build`' 'pnpm install --frozen-lockfile'
   says "stack wording: active decisions and undo" "$KIT/README.md" 'keeps pins, active assignments and approved plans' 'later product commits, local rules, ledger history and gate settings survive' 'git revert <commit SHA>' 'git-common-dir)/ph-orch-upgrade-skip' 'touch .git/ph-orch-noupdate'
+  says "wording: record or recover the previous kit SHA" "$KIT/README.md" 'Before updating, record the v14 kit’s full SHA.' 'git -C "$KIT" reflog'
+  says "wording: undo stack and routing in reverse order" "$KIT/README.md" 'revert every routing and stack commit, newest first, then the upgrade commit' 'Drop the v15 keys and keep the gate answers.'
+  says "wording: Alibaba routes are optional" "$KIT/README.md" 'Qwen Max and DeepSeek need an Alibaba provider configured in T3 Code.' 'use the normal task owner and the remaining independent reviewers'
   says "stack wording: older upgrade notices" "$I" 'v14 adds `orch-gate` records, door and risk ratings and the Cleanup table.' 'Add missing `Stands alone` lines to pre-v14 plans' 'v13 moves lead rules to LEAD.md, adds ledger Autonomy (missing spec level means `gated`) and creates empty PRODUCT.md.' 'Offer a deep vision grill and write the result.'
   same "wording: the README has nothing v14 replaced" "$(grep -nE 'calibrates severity|under the `AUTO_MERGE` limits|whatever its size' "$KIT/README.md")" ""
 fi

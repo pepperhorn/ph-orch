@@ -58,7 +58,7 @@ For the initial approved plan, run `orch-ledger set NNNN --status planned --wait
 
 **Stop hook.** If lead-stop lists lead work, say in one line that the lead owns it and end the turn. It releases after STOP_MAX_BLOCKS identical blocks.
 
-Extract independently testable mechanical tasks using dispatch §S. Keep atomic changes together and preserve related sizing. Give each candidate its estimate, pattern or reproducer, and deterministic check.
+Extract independently testable mechanical tasks using dispatch §S. Give each candidate its estimate, pattern or reproducer, and deterministic check.
 
 ## C. Hand back (architect)
 

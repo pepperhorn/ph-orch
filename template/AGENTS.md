@@ -81,8 +81,6 @@ First resolve what you can yourself: read the code, linked repos, packages and d
   `QUESTION <K>: <question> | default: <what I will do> | blocks: <what waits on this>`
 - **Stop with `Blocked: <question>`** in the return handoff for scope growth, a file you don't own, a contract change, anything irreversible, or anything that contradicts the spec, including a plan that turns out to be wrong.
 
-A short honest handback is better than a confident wrong one.
-
 ## 8. GBrain (cross-project memory)
 
 The repo docs are the source of truth for this project. Only the lead reads and writes GBrain. A spec author may search it but doesn't write. **Implementers and reviewers don't call it at all**, even if a tool or plugin invites them to: what you need is under "Known gotchas" in the handoff. Put lessons worth keeping under "For GBrain (lead to promote)" in the return handoff, without secrets, tokens, `.env` values or customer data.

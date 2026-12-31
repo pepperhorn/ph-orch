@@ -373,7 +373,7 @@ if part lead; then
   gives "brief: the PR reviewer reads the bulletin" note orch-dispatch 'git show <REMOTE>/<MAIN>:<bulletin path>' '<REMOTE>' origin '<MAIN>' main '<bulletin path>' docs/handoffs/0007-notes.md
   AT=""
   # on completion, and a fresh implementer on the same branch
-  ref="$X"$'\trefs/heads/orch/0007-t1-x'; gives "lead: the head of the branch" "$ref" orch-dispatch 'git ls-remote $REMOTE <the PR' "<the PR's headRefName, or orch/K-<slug>>" orch/0007-t1-x; git -C "$R" fetch -q; gives "lead: the return handoff at that head" "done" orch-dispatch 'git show <sha>:<handoff>' '<sha>' "$X" '<handoff>' return.md
+  ref="$X"$'\trefs/heads/orch/0007-t1-x'; gives "lead: the head of the branch" "$ref" orch-dispatch 'git ls-remote $REMOTE <head ref>' '<head ref>' orch/0007-t1-x; git -C "$R" fetch -q; gives "lead: the return handoff at that head" "done" orch-dispatch 'git show <sha>:<handoff>' '<sha>' "$X" '<handoff>' return.md
   updated "lead: a blocked task" '--status blocked' '<K>' 0007-t1 '<question>' "which one?"; K=0007-t1; row_is "lead: waits on the human" "blocked, human: which one?"
   updated "lead: a resumed one" 'orch-ledger set <K> --status <status>' '<K>' 0007-t1 '<status>' changes-requested '<clientRequestId>' 0007-t1-impl-r2 '<why, and any new task ID>' "findings"; row_is "lead: waits on the child" "changes-requested, child 0007-t1-impl-r2"; K=0007
   gives "lead: was the branch pushed" "$ref" orch-dispatch 'git ls-remote $REMOTE <head>' '<head>' orch/0007-t1-x
@@ -833,23 +833,34 @@ route fallback|Use `simple` when enabled and available, otherwise the normal own
 handoff decision|Record the decision and reason in the dispatch or quick handoff.
 blocked return before ordinary completion|Before the actions below apply §S to a simple return.
 first failure|After one blocked, partial, out-of-scope or failed attempt (Verify, CI or first blocker)
-close before restart|have the original writer run `gh pr close <n>` for any PR it opened and stop. An unknown size also restarts. Confirm closure before dispatch.
-recheck scope|Recheck scope and the eligibility evidence.
+close before restart|have the original writer run `gh pr close <n>` for any PR it opened and stop.
+recheck scope|Confirm closure before dispatch. Recheck scope and the eligibility evidence.
 size-only overrun|If size alone exceeds 250, keep the in-scope, passing PR with its writer and review at actual size.
-clean branch|start the chosen builder from the recorded task base on a new branch and PR.
+clean branch|Start the chosen builder from the recorded task base on a new branch and PR.
 no inherited code|Carry evidence and old findings as context only. Reuse no code from that attempt.
 PR-local findings|Start the new PR with a full review and fresh IDs and gate input.
 restart dispatch IDs|Use a fresh request ID, update the handoff and row branch, and give the builder the committed handoff by SHA after switching.
-restart push and PR|Replace C’s push and PR branch with the new branch.
+restart push and PR|Use the restart branch throughout C.
 restart log|Log the old PR, writer, head, cause and rounds. Clear the old PR column.
-retry execution actor|for the builder in its new worktree.
+retry execution actor|In C brief the builder to run `git switch -c <restart branch> <task base>` in its new worktree.
 route at launch|Use LEAD.md routing and capacity. Check §S before launching.
 protection reference|Check Owns, gate protection and tripwires.
+launch logs actual target|Log C with the actual target.
+exclude only handoffs|Use only the handoff directory as an exclusion.
+return exclusions|On return verify scope, test 3's exclusions, checks and actual size
+restart on exclusion breach|Restart on unknown size or any test 3 breach.
+fallback branch comes from handoff|Use the PR's headRefName or the current handoff's Branch as <head ref>.
 unreadable size|Discard output on nonzero exit.
 round stop|Continue round numbering and count earlier rounds towards the three-round stop.
 review failure|A first blocker on a simple attempt goes to §S.
 candidate failure|For simple Verify or CI failures go to §S when sending back.
 RULES
+  grep -Fq 'Simple alone never qualifies.' "${LEAD_MANUAL:-$KIT/template/docs/LEAD.md}" &&
+    ok "simple: never qualifies for light by itself" || bad "simple: never qualifies for light by itself"
+  quick="$(sed -n '/^## Q\./,/^## S\./p' "$dispatch")"
+  for rule in 'Add `--autonomy gated` if higher.' '`--safe` is `$REMOTE/$MAIN`'; do
+    grep -Fq -- "$rule" <<< "$quick" && ok "simple: quick reuse keeps $rule" || bad "simple: quick reuse keeps $rule"
+  done
   item
   lines 251
   sized; want "simple: a passing overrun goes through ordinary sizing at 251" 0 '.size.total == 251 and .reviewsNeeded == 1'
@@ -873,7 +884,11 @@ RULES
     git -C "$AT" push -q origin HEAD:refs/heads/orch/0007-x-r2 HEAD:refs/pull/2/head
   new_pr 2 orch/0007-x-r2
   same "simple: replacement is a different open PR" "$(jq -r '[.number,.state,.branch] | @tsv' "$FAKE/prs/2.json")" $'2\tOPEN\torch/0007-x-r2'
+  restart_head="$(git -C "$AT" rev-parse HEAD)"
   unset AT
+  # A malformed RESULT without a PR must still identify the restart head.
+  gives "simple: missing RESULT resolves the branch in the restart handoff" \
+    "$restart_head"$'\trefs/heads/orch/0007-x-r2' orch-dispatch 'git ls-remote $REMOTE <head ref>' '<head ref>' orch/0007-x-r2
   fresh
   base="$(git -C "$R" rev-parse HEAD)"
   git -C "$R" switch -qc simple-test
@@ -884,6 +899,14 @@ RULES
   AT="$R"
   simple_size() { play orch-dispatch 'git diff --numstat --no-renames' '<PR base>' "$1" '<head>' "$2" '<DOCS>' docs; }
   simple_size "$base" HEAD; same "simple: include tests and exclude handoff" "$RC $O" "0 250"
+  git -C "$R" switch -q main
+  seq 17 > "$R/src/base-only"
+  git -C "$R" add -- src/base-only && git -C "$R" commit -qm "main moves on"
+  git -C "$R" switch -q simple-test
+  simple_size main HEAD; same "simple: moving main counts from the merge base" "$RC $O" "0 250"
+  AT="$R/generated"
+  simple_size main HEAD; same "simple: size from a subfolder still counts the full repository" "$RC $O" "0 250"
+  AT="$R"
   mv "$R/tests/cases" "$R/generated/cases"
   git -C "$R" add -A && git -C "$R" commit -qm rename
   first_candidate="$(git -C "$R" rev-parse HEAD^)"

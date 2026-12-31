@@ -153,14 +153,18 @@ PROJECTION='
     ] | join("\n");
   def stack_lines:
     (if .STACK | valid_stack then .STACK else [] end) as $selected |
-    ["js","web","db"][] as $key | select($selected | index($key)) |
-    "- Stack " + $key + " — " + ({
-      js:"pnpm for JavaScript packages, TypeScript for code, Zod for validation.",
-      web:"Astro for web and PWAs, React for components.",
-      db:"SQLite first. Propose PostgreSQL for multi-host writes or repeatable misses of agreed concurrent-write latency or error targets. Use Directus when both a database admin UI and authentication are needed."
-    }[$key]) + "\n";
+    [
+      ["js","web","db"][] as $key | select($selected | index($key)) |
+      "- Stack " + $key + " — " + ({
+        js:"pnpm for JavaScript packages, TypeScript for code, Zod for validation.",
+        web:"Astro for web and PWAs, React for components.",
+        db:"SQLite first. Propose PostgreSQL for multi-host writes or repeatable misses of agreed concurrent-write latency or error targets. Use Directus when both a database admin UI and authentication are needed."
+      }[$key]) + "\n"
+    ] | if length == 0 then "" else
+      "Use defaults for new or undecided parts. Keep commands and lockfiles until migration.\n" + join("")
+    end;
   def project($table):
-    del(.ROLE_ROWS, .STACK_LINES) | .STACK_LINES = ([stack_lines] | join("")) |
+    del(.ROLE_ROWS, .STACK_LINES) | .STACK_LINES = stack_lines |
     if $table and ([route_errors] | length == 0) then .ROLE_ROWS = role_rows else . end;
   def rendered($template):
     project($template | contains("{{ROLE_ROWS}}")) as $config | $template |

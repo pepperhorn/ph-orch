@@ -22,6 +22,7 @@ Everything agents need to agree on is a committed file: specs, plans, handoffs, 
 - `git`, `bash`, `jq`, Python 3.11 or later, and the GitHub CLI `gh`, signed in. Projects need a GitHub remote.
 
 Optional:
+- Qwen Max and DeepSeek need an Alibaba provider configured in T3 Code. Without one, disable `simple` and `outside`, use the normal task owner and the remaining independent reviewers, and wait if a required seat stays empty.
 - **GBrain**, a shared memory server. Without it the kit works, but lessons aren't kept across projects. See [Shared GBrain](#shared-gbrain).
 - **[Mybuddy](https://github.com/pepperhorn/mybuddy)**, which sends you Telegram alerts when a project waits on you.
 - **Blacksmith** CI runners. `orch-runners` expects them in private repos. It only reports, so you can ignore it.
@@ -57,7 +58,7 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
 
 ### Upgrade a v14 project
 
-1. Use a full clone for the v15 kit. Set `KIT` to its absolute path. Record the old kit's full SHA and check `cat "$KIT/VERSION"` says `v15`. Use an updated lead machine. A v14 machine warns on a v15 project and refuses a downgrade. After release, run `./update.sh` in that machine's kit, verify VERSION and the installed links, and restart. If it stays behind, use an updated machine or wait.
+1. Set `KIT` to the absolute path of the full kit clone. Before updating, record the v14 kit’s full SHA. If it already updated, find the previous commit in `git -C "$KIT" reflog` and verify its `VERSION` is `v14`. After updating, check `cat "$KIT/VERSION"` says `v15`. Use an updated lead machine. A v14 machine warns on a v15 project and refuses a downgrade. After release, run `./update.sh` in that machine's kit, verify VERSION and the installed links, and restart. If it stays behind, use an updated machine or wait.
 2. In the project's main checkout on its configured main branch, run `git status --porcelain` and stop if dirty. Run `git pull --ff-only`, recheck `kitVersion` in `.ph-orch.json`, and record the base before the upgrade.
 
    ```bash
@@ -72,7 +73,7 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
 
 ### Undo a project upgrade
 
-1. Pause work, save the evidence and reconcile active v15 assignments. With human approval, revert the recorded routing and stack commit first, if there is one, then the upgrade commit. From a clean, fast-forwarded main checkout, run `git revert <commit SHA>` for each in that order. Resolve conflicts so later product commits, local rules, ledger history and gate settings survive. Compare the resulting v14 config and managed blocks with the recorded project base. Verify and push the undo commits.
+1. Pause work, save the evidence and reconcile active v15 assignments. With human approval, revert every routing and stack commit, newest first, then the upgrade commit. From a clean, fast-forwarded main checkout, run `git revert <commit SHA>` for each in that order. Expect a possible `.ph-orch.json` conflict if gate answers came later. Drop the v15 keys and keep the gate answers. Resolve other conflicts so later product commits, local rules, ledger history and gate settings survive. Compare the resulting v14 config and managed blocks with the recorded project base. Verify and push the undo commits.
 2. In each project checkout, add a local skip for v15 using Git's common directory.
 
    ```bash

@@ -79,7 +79,7 @@ Gate and fixes need threads and vendors; cleanup needs paths and branches. If th
 **A `QUESTION` line** doesn't stop the child. Reply with `t3_thread_send` to its `childThreadId` only when its default is wrong. Ask the human only what is theirs to decide. If siblings need the answer, add it to the bulletin (`LEAD.md` §Ledger rules).
 
 ## D. On completion
-1. **Read the `RESULT` line first**: `outcome`, `pr`, `head`, `handoff`, `assumptions`. If missing or malformed, use the reply and `git ls-remote $REMOTE <the PR's headRefName, or orch/K-<slug>>`. Read the return handoff or acknowledgement **at that head** (`git show <sha>:<handoff>`). Give siblings what they need in the bulletin.
+1. **Read the `RESULT` line first**: `outcome`, `pr`, `head`, `handoff`, `assumptions`. If missing or malformed, use the reply and `git ls-remote $REMOTE <head ref>`. Use the PR's headRefName or the current handoff's Branch as <head ref>. Read the return handoff or acknowledgement **at that head** (`git show <sha>:<handoff>`). Give siblings what they need in the bulletin.
 2. Before the actions below apply §S to a simple return. **Act on the outcome.**
    - **`blocked`** (maybe no PR yet): answer it yourself, or run `orch-ledger set <K> --status blocked --waiting "human: <question>"` and ask. Commit and push the answers in a handoff on `$MAIN`. **Resume the same implementer** (see below) with: "Answers are in `git show <sha>:<path>`. Continue the original handoff."
    - **`done` or `partial` with a PR**: `link_pull_request` and `orch-ledger set <K> --pr <url>` for all returned PRs before sizing any. In this turn size and start reviews (E), then log and wait on all seats together:
@@ -239,16 +239,16 @@ Check planned candidates and quick fixes against all three tests. The plan label
 
 Record the decision and reason in the dispatch or quick handoff. Use `simple` when enabled and available, otherwise the normal owner. Log C with the actual target.
 
-On return verify scope, checks and actual size at the fetched PR base and reported head SHAs. Use only the handoff directory as an exclusion. A failed command or binary result is unknown size and fails eligibility. Discard output on nonzero exit.
+On return verify scope, test 3's exclusions, checks and actual size at the fetched PR base and reported head SHAs. Use only the handoff directory as an exclusion. A failed command or binary result is unknown size and fails eligibility. Discard output on nonzero exit.
 ```bash
 set -o pipefail
-git diff --numstat --no-renames --no-ext-diff --no-textconv <PR base>...<head> -- . ':(exclude,top)<DOCS>/handoffs' |
+git diff --numstat --no-renames --no-ext-diff --no-textconv <PR base>...<head> -- ':(top)' ':(exclude,top)<DOCS>/handoffs' |
   awk -F '\t' 'NF != 3 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ { bad=1; exit 1 }
     { total += $1 + $2 } END { if (!bad) print total+0 }'
 ```
-If size alone exceeds 250, keep the in-scope, passing PR with its writer and review at actual size. Simple alone gives no lighter tier.
+If size alone exceeds 250, keep the in-scope, passing PR with its writer and review at actual size.
 
-After one blocked, partial, out-of-scope or failed attempt (Verify, CI or first blocker), have the original writer run `gh pr close <n>` for any PR it opened and stop. An unknown size also restarts. Confirm closure before dispatch. Recheck scope and the eligibility evidence. In C start the chosen builder from the recorded task base on a new branch and PR. Replace C's branch instruction with `git switch -c <restart branch> <task base>`, for the builder in its new worktree. Use a fresh request ID, update the handoff and row branch, and give the builder the committed handoff by SHA after switching. Replace C’s push and PR branch with the new branch. Log the old PR, writer, head, cause and rounds. Clear the old PR column. Carry evidence and old findings as context only. Reuse no code from that attempt. Start the new PR with a full review and fresh IDs and gate input. Continue round numbering and count earlier rounds towards the three-round stop.
+After one blocked, partial, out-of-scope or failed attempt (Verify, CI or first blocker), have the original writer run `gh pr close <n>` for any PR it opened and stop. Restart on unknown size or any test 3 breach. Confirm closure before dispatch. Recheck scope and the eligibility evidence. Start the chosen builder from the recorded task base on a new branch and PR. In C brief the builder to run `git switch -c <restart branch> <task base>` in its new worktree. Use the restart branch throughout C. Use a fresh request ID, update the handoff and row branch, and give the builder the committed handoff by SHA after switching. Log the old PR, writer, head, cause and rounds. Clear the old PR column. Carry evidence and old findings as context only. Reuse no code from that attempt. Start the new PR with a full review and fresh IDs and gate input. Continue round numbering and count earlier rounds towards the three-round stop.
 
 ## H. Before ending your turn or reporting
 1. Reread the human's latest request and the ledger. If an Active row waits on `lead…` and isn't `blocked` or `parked`, do it now (dispatch, review, merge, close).

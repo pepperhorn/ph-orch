@@ -38,6 +38,8 @@ jq '.STACK=["db","js","web"]' "$SAMPLE/.ph-orch.json" > "$T/stack-config"
 cp "$T/stack-config" "$SAMPLE/.ph-orch.json"
 o="$(cd "$SAMPLE" && bash "$KIT/skills/orch-init/upgrade.sh" --render "$T/full-stack")"
 n="$(wc -c < "$T/full-stack/AGENTS.md")"
+stack_placeholder='{{STACK_LINES}}'
+stack_delta=$((n - $(wc -c < "$A") - ${#stack_placeholder}))
 [ "$(grep -c '^- Stack ' "$T/full-stack/AGENTS.md")" = 3 ] && [ "$n" -le 8192 ] &&
   ok "stack: all three lines fit the long fixture ($n bytes)" || bad "stack: all three lines fit the long fixture" "$n $o"
 has "stack: JS defaults" "$T/full-stack/AGENTS.md" 'pnpm for JavaScript packages, TypeScript for code, Zod for validation.'
@@ -661,6 +663,10 @@ placeholder_bytes="$(printf '%s\n' '{{ROLE_ROWS}}' | wc -c)"
 charged_bytes=$((kit_bytes + row_bytes - placeholder_bytes))
 [ "$charged_bytes" -le 186349 ] && ok "size: templates and skills with the default rows fit the 186349-byte cap" ||
   bad "size: templates and skills with the default rows fit the 186349-byte cap" "$charged_bytes"
+stack_charged_bytes=$((charged_bytes + stack_delta))
+[ "$stack_charged_bytes" -le 186349 ] &&
+  ok "size: default role rows and all stack lines fit the cap ($stack_charged_bytes bytes)" ||
+  bad "size: default role rows and all stack lines fit the cap" "$stack_charged_bytes"
 routes_edit '.ROLES.simple=null | .ROLES.outside=null | .MIXED_HIGH_SAME_VENDOR=true |
   .FALLBACKS={final:{providerInstanceId:"test|instance",model:"test-model",options:{z:0,a:"a|b"}}}'
 o="$(up)"; check "roles: explicit consent and approved backup render" "$o" '.outcome == "done" and .droppedRules == []'
