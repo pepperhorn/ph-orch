@@ -102,7 +102,7 @@ The architect extracts independently testable mechanical tasks such as cases wit
 - No design, UI, contracts, concurrency, data deletion, protected changes, dependencies, tripwires, swarms, reverts or adopted PRs.
 
 Use the simple route when enabled and available for eligible work. Otherwise use the normal owner. If the only issue is exceeding 250 lines, keep the in-scope, passing PR with its original writer and review at actual size.
-After one blocked, partial, out-of-scope or failed attempt (verification, CI or first blocker), have the original writer close any PR it opened and stop. Recheck scope and have the chosen builder restart from the task base on a new branch and PR under normal review and gate rules, carrying over evidence, findings and round counts but none of the code.
+After one blocked, partial, out-of-scope or failed attempt (verification, CI or first blocker), have the original writer close any PR it opened and stop. Recheck scope and have the chosen builder restart from the task base on a new branch and PR under normal review and gate rules, carrying over the evidence and old findings as context, not as open finding IDs, and none of the code. Start the new PR with a full review, and count earlier rounds towards the three-round stop in the log.
 
 **Capacity.** Add provider, model, role and effort to existing task launch logs and keep verdicts. Report directly available measured usage separately. Check headroom before new builds and prioritise reviews. When a current Codex window is visible, show remaining percent and reset. Warn at 20% or less, even on weekly windows. Claude token counts give no allowance. Missing or expired readings are unknown. No automatic holds or switches based on the warning.
 
