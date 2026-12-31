@@ -329,6 +329,10 @@ if part wording; then
   lead="$KIT/template/docs/LEAD.md"
   says "wording: only the first direct request prompts routing" "$lead" "first direct human request" "explicit answers"
   says "wording: unattended work keeps saved routes" "$lead" "hooks, schedules, relays, agent messages and completions" "human: routing" "Immediate reverts"
+  says "wording: routing holds require a missing or pending required choice" "$lead" "required choice" 'Unset legacy `lead` and `simple` allow work.'
+  says "wording: opted-in plans use the builder and UI roles" "$lead" 'New opted-in plans use `builder` for `impl` and `ui` for `ui`.'
+  says "wording: setup points to the kit template before rendering" "$I" '$KIT/template/docs/LEAD.md'
+  says "wording: incomplete history needs review before restoring lines" "$I" 'Confirm which lines are local when history is incomplete.'
   says "wording: a missed sweep follows confirmed harness correction" "$lead" "missed sweep" "LEAD_HARNESS"
   says "wording: challenge checks the actual author even when inline" "$lead" "Check the actual author, including inline."
   says "wording: backups need approval and a confirmed outage" "$lead" "explicit approval" "confirmed unavailability or exhaustion" "lost reply or low balance"

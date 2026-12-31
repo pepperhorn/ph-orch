@@ -35,7 +35,7 @@ refuse() { local e="$1"; shift; ph_cli_report refused 2 --arg e "$e" --args '{ou
 cli_cleanup() { [ "${#TEMPS[@]}" -eq 0 ] || rm -f -- "${TEMPS[@]}"; }
 
 PLANNED=() TEMPS=() CUSTOMISED=() DROPPED_RULES=() LEDGER_STATE="" RENDER_TO=""
-PROJECT_HEAD="" HISTORY_STATUS=""
+PROJECT_HEAD="" HISTORY_LOADED="" HISTORY_INCOMPLETE=""
 BEGIN='<!-- ph-orch:begin ' END='<!-- ph-orch:end -->'
 MANAGED="AGENTS.md CLAUDE.md GEMINI.md docs/LEAD.md"
 VERSION_RE='^v[0-9]+(\.[0-9]+)*$'
@@ -109,6 +109,8 @@ PROJECTION='
     else null end;
   def independent($writer):
     map(select(target and ((vendor) as $v | $writer != null and $v != null and $v != $writer))) | first;
+  def final_opus:
+    select(.model | ascii_downcase | test("^latest:opus$|^claude-([0-9]+-)?opus(-|$)")) // null;
   def saved_roles:
     . as $config |
     (legacy_keys | with_entries(.value as $key | .value = ($config | legacy($key)))) as $saved |
@@ -119,12 +121,19 @@ PROJECTION='
       challenge: (if $author == "openai" then [$saved.reviewOpenAI]
         elif $author == "anthropic" then [$saved.reviewAnthropic]
         else [$saved.reviewOpenAI, $saved.reviewAnthropic] end | independent($author)),
-      final: ($saved.ui | select(.model | ascii_downcase | test("^latest:opus$|^claude-([0-9]+-)?opus(-|$)")) // null),
+      final: ($saved.ui | final_opus),
       highOpenAI: ($high | independent("openai")),
       highAnthropic: ($high | independent("anthropic"))
     } | with_entries(select(.value != null or .key == "outside"));
   def effective_roles:
-    if has("ROLES") then .ROLES + {challenge:.ROLES.ui, final:.ROLES.ui, highOpenAI:.ROLES.ui, highAnthropic:.ROLES.architect}
+    if has("ROLES") then
+      .ROLES as $saved | ($saved.architect | vendor) as $author |
+      $saved + ({
+        challenge: ([$saved.ui] | independent($author)),
+        final: ($saved.ui | final_opus),
+        highOpenAI: ([$saved.ui] | independent("openai")),
+        highAnthropic: ([$saved.architect] | independent("anthropic"))
+      } | with_entries(select(.value != null)))
     else saved_roles end;
   def cell: gsub("[|]"; "\\|") | gsub("\r"; "&#13;") | gsub("\n"; "&#10;");
   def compact: walk(if type == "object" then to_entries | sort_by(.key) | from_entries else . end) | tojson;
@@ -190,23 +199,33 @@ history_blobs() {
 # Read the config history once. A settings commit and its render may land in either order.
 settings_history() {
   local blob blobs=() out="$PH_TMP/history"
-  if [ -n "${HISTORY_STATUS:-}" ]; then return "$HISTORY_STATUS"; fi
-  HISTORY_STATUS=1
-  : > "$out" || return 1
-  if [ -n "${PROJECT_HEAD:-}" ]; then
-    history_blobs "$PH_ROOT" "$PROJECT_HEAD" .ph-orch.json || return 1
+  local object='try (fromjson | select(type == "object")) catch empty'
+  [ -z "$HISTORY_LOADED" ] || return 0
+  : > "$out" || fail "can't prepare the settings history"
+  if [ -f "$PH_TMP/committed" ]; then
+    jq -Rcs "$object" "$PH_TMP/committed" > "$out" || fail "can't read the settings from HEAD"
+  fi
+  if [ -n "$PROJECT_HEAD" ]; then
+    if ! ph_look_quiet git rev-parse --is-shallow-repository || [ "$GOT" != false ]; then
+      HISTORY_INCOMPLETE=1
+    fi
+    history_blobs "$PH_ROOT" "$PROJECT_HEAD" .ph-orch.json || HISTORY_INCOMPLETE=1
     for blob in "${blobs[@]}"; do
-      ph_look_blob "$blob" "$PH_TMP/historical" &&
-        jq -cse 'select(length == 1 and (.[0] | type == "object")) | .[0]' "$PH_TMP/historical" >> "$out" || return 1
+      if ! ph_look_blob "$blob" "$PH_TMP/historical" || ! ph_look_quiet jq -Rcs "$object" "$PH_TMP/historical"; then
+        HISTORY_INCOMPLETE=1
+        continue
+      fi
+      [ -z "$GOT" ] || printf '%s\n' "$GOT" >> "$out" || fail "can't write the settings history"
     done
   fi
-  HISTORY_STATUS=0
+  HISTORY_LOADED=1
 }
 
 # old_block_rules <template path> <version>: exact generated lines from templates with that marker.
 old_block_rules() {
   local blob template header found="" blobs=()
-  [ -e "$KIT/.git" ] && settings_history && [ -s "$PH_TMP/history" ] &&
+  settings_history
+  [ -e "$KIT/.git" ] && [ -s "$PH_TMP/history" ] &&
     history_blobs "$KIT" HEAD "template/$1" && : > "$PH_TMP/old.rules" || return 1
   for blob in current "${blobs[@]}"; do
     template="$KIT/template/$1"
@@ -224,17 +243,26 @@ old_block_rules() {
 
 # report_block <template path> <project path> <old version>: report lines absent from the old rendered template.
 report_block() {
-  local report
+  local report lines="$PH_TMP/dropped" reason=""
   if [[ "$3" =~ $VERSION_RE ]] && old_block_rules "$1" "$3"; then
-    LC_ALL=C grep -Fvx -f "$PH_TMP/old.rules" "$PH_TMP/block" > "$PH_TMP/dropped"
+    LC_ALL=C grep -Fvx -f "$PH_TMP/old.rules" "$PH_TMP/block" > "$lines"
     case $? in
-      0) report="$(jq -nc --arg f "$2" --rawfile lines "$PH_TMP/dropped" '{file:$f,lines:($lines | split("\n")[:-1])}')" ;;
+      0) ;;
       1) return 0 ;;
       *) fail "can't compare the old block in $2" ;;
     esac
+  elif [ -n "$HISTORY_INCOMPLETE" ]; then
+    lines="$PH_TMP/block"
   else
-    report="$(jq -nc --arg f "$2" --arg v "$3" '{file:$f,lines:null,reason:"could not compare the old block with the kit template for " + $v}')"
+    lines=/dev/null
+    reason="could not compare the old block with the kit template for $3"
   fi
+  if [ -n "$HISTORY_INCOMPLETE" ]; then
+    reason="Settings history is incomplete. Some lines may come from an earlier render."
+  fi
+  report="$(jq -nc --arg f "$2" --rawfile lines "$lines" --arg reason "$reason" --arg source "$lines" '
+    {file:$f,lines:(if $source == "/dev/null" then null else ($lines | split("\n")[:-1]) end)} +
+    (if $reason == "" then {} else {reason:$reason} end)')"
   [ -n "$report" ] || fail "can't report the old block in $2"
   DROPPED_RULES+=("$report")
 }
@@ -277,7 +305,8 @@ from_kit() {
   [ -e "$KIT/.git" ] || return 1
   history_blobs "$KIT" HEAD "template/$1" || fail "can't read the kit's history of $1"
   configs="$PH_TMP/empty-config"
-  if settings_history && [ -s "$PH_TMP/history" ]; then configs="$PH_TMP/history"; fi
+  settings_history
+  if [ -s "$PH_TMP/history" ]; then configs="$PH_TMP/history"; fi
   for blob in "${blobs[@]}"; do
     (cd "$KIT" && ph_look_blob "$blob" "$PH_TMP/old") || fail "can't read an earlier version of $1"
     render "$PH_TMP/old" "$configs" "$2" > "$PH_TMP/old.out"

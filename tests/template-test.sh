@@ -563,6 +563,41 @@ o="$(up)"; check "history: a missing HEAD config uses prior renders and an empty
 role_row "history: restored config renders the current builder once" '| builder | codex | gpt-6.4-sol |'
 
 routes_project
+o="$(up)"; check "history: install before damaged config commits" "$o" '.outcome == "done"'
+save installed
+cp "$P/.ph-orch.json" "$T/valid-config"
+printf '{invalid\n' > "$P/.ph-orch.json"; save malformed
+printf '[]\n' > "$P/.ph-orch.json"; save nonobject
+cp "$T/valid-config" "$P/.ph-orch.json"
+routes_edit '.IMPL_MODEL="gpt-6.3-sol"'; save unreadable
+bad_blob="$(git -C "$P" rev-parse HEAD:.ph-orch.json)"
+routes_edit '.IMPL_MODEL="gpt-6.4-sol"'
+sed -i '/^<!-- ph-orch:end/i Keep this local rule.' "$P/docs/LEAD.md"
+save repaired
+start="$P"
+P="$(mktemp -d "$T/unreadable.XXXXXX")"; cp -a "$start/." "$P/"
+o="$(up)"; check "history: skip invalid commits and report only the genuine local rule" "$o" '
+  .outcome == "done" and .gateSettings == "same" and
+  .droppedRules == [{file:"docs/LEAD.md",lines:["Keep this local rule."]}]'
+P="$start"
+F="$T/damaged-history-faults"; mkdir "$F"
+breaks git "*cat-file\ blob\ $bad_blob*" 'exit 5'
+o="$(fup)"; check "history: skip only the unreadable blob and name the genuine rule with a warning" "$o" '
+  .outcome == "done" and .gateSettings == "same" and (.droppedRules | length == 1 and
+  (.[0] | .file == "docs/LEAD.md" and .lines == ["Keep this local rule."] and (.reason | contains("incomplete"))))'
+rm -f "$F/git"
+routes_project
+o="$(up)"; check "history: install before a shallow clone" "$o" '.outcome == "done"'
+save installed
+routes_edit '.IMPL_MODEL="gpt-6.4-sol"'; save config_first
+git clone -q --depth 1 "file://$P" "$T/shallow"
+P="$T/shallow"
+o="$(up)"; check "history: shallow comparison flags possibly generated lines instead of losing them" "$o" '
+  .outcome == "done" and .gateSettings == "same" and (.droppedRules | length == 1 and
+  (.[0] | .file == "docs/LEAD.md" and (.lines | length == 1 and (.[0] | contains("gpt-6.2-sol"))) and
+  (.reason | contains("incomplete"))))'
+
+routes_project
 routes_edit '.DECISIONS="docs/decisions-\uFFFD" | .DECISIONS_REL="decisions-\uFFFD"'
 o="$(up)"; check "history: install before docs move" "$o" '.outcome == "done"'
 # The README looks identical after jq decodes the invalid byte. Only a byte match qualifies.
@@ -612,6 +647,27 @@ for invalid in '.ROLES=null' 'del(.ROLES.builder)' '.ROLES.ui=null' '.ROLES.arch
   routes_edit "$invalid"; save invalid
   o="$(up)"; holds "roles: rejects $invalid before writing" "$o" '.outcome == "refused" and (.needs | length > 0)'
   git -C "$P" reset -q --hard HEAD^
+done
+
+routes_project
+role_settings
+o="$(up)"; check "roles: install before testing derived seat eligibility" "$o" '.outcome == "done"'
+save defaults
+for pair in 'latest:astra latest:astra' 'latest:opus latest:opus' 'custom-ui custom-architect'; do
+  read -r ui_model architect_model <<< "$pair"
+  routes_edit ".ROLES.ui.model=\"$ui_model\" | .ROLES.architect.model=\"$architect_model\""
+  o="$(up)"; check "roles: preserve pins with derived-seat constraints ($pair)" "$o" '.outcome == "done" and .droppedRules == []'
+  role_row "roles: keep the UI pin ($pair)" "| ui | claudeAgent | $ui_model |"
+  role_row "roles: keep the architect pin ($pair)" "| architect | codex | $architect_model |"
+  role_row "roles: same or unknown author vendor leaves challenge unset ($pair)" '| challenge | unset | - | - | disabled |'
+  if [ "$ui_model" != latest:opus ]; then
+    role_row "roles: unavailable Opus leaves final unset ($pair)" '| final | unset | - | - | disabled |'
+    role_row "roles: same or unknown UI vendor leaves highOpenAI unset ($pair)" '| highOpenAI | unset | - | - | disabled |'
+  fi
+  if [ "$architect_model" != latest:astra ]; then
+    role_row "roles: same or unknown architect vendor leaves highAnthropic unset ($pair)" '| highAnthropic | unset | - | - | disabled |'
+  fi
+  save configured
 done
 
 # --- install.sh and share-gbrain.sh, with fake CLIs --------------------------------------------
