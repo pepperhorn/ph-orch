@@ -633,7 +633,8 @@ o="$(ss "$R" resume)"
 [[ "$o" == *orch-sweep* ]] && blocked "$(stop harness-unknown)" && ok "harness: unknown keeps sweep and Stop" || bad "harness: unknown keeps sweep and Stop" "$o"
 jq '.LEAD_HARNESS="claude"' .cfg > .ph-orch.json
 o="$(CLAUDE_PROJECT_DIR="$R" CODEX_HOME="$T/codex-data" ss "$R" startup "$T/codex-data/sessions/rollout-test.jsonl")"
-[[ "$o" == *"first direct human request"*"use saved choices for unattended work"*LEAD_HARNESS* && "$o" != *orch-sweep* ]] &&
+[[ "$o" == *"LEAD_HARNESS excludes this harness"*'`codex` or `any`'* && "$o" != *"first direct human request"* &&
+    "$o" != *"before acting as lead"* && "$o" != *orch-sweep* ]] &&
   [ -z "$(stop harness-claude-lead "$R" "$codex_log")" ] &&
   ok "harness: Codex startup offers routing correction while sweep and Stop stay filtered" ||
   bad "harness: Codex startup offers routing correction while sweep and Stop stay filtered" "$o"

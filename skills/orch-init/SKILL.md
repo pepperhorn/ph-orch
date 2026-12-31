@@ -73,7 +73,9 @@ For `ROLES`, each target has `providerInstanceId`, `model` and an `options` obje
 | `reviewOpenAI`, `reviewAnthropic` | Sonnet high, Sol high |
 | `outside` | DeepSeek |
 
-Use `latest:<family>` or a pin. Codex options use `reasoningEffort`, Claude uses `effort`. Alibaba uses `qwen4-max` or `deepseek-v4-pro-0813` with `{}`. Only `simple` and `outside` may be null or unset. Ask about required gaps. Offer one approved `FALLBACKS` target per role, including `challenge`, `final`, `highOpenAI` (derived from UI) and `highAnthropic` (from architect). Follow LEAD.md's outage and waiver rules. `ROLE_ROWS` is derived.
+Use `latest:<family>` or a pin. Options are Codex `reasoningEffort`, Claude `effort`, Alibaba `{}` for `qwen4-max` or `deepseek-v4-pro-0813`. Only `simple` and `outside` may be null or unset. Offer one approved `FALLBACKS` target per role, including derived `challenge`, `final`, `highOpenAI` and `highAnthropic`. See LEAD.md for outages and waivers. `ROLE_ROWS` is derived.
+
+Preview proposed routes in a temporary checkout. Explain `unsetDerivedRoles`. Resolve required gaps with the human before saving. A non-Opus UI leaves final unset. Explain the legacy exception or that the final PR waits.
 
 **Costly reviews.** Flag costlier routine or outside review once. Every round pays for it and high reviews have their own routes. Keep the choice and log route and model in `REVIEW_COST_NOTED`.
 
@@ -105,8 +107,8 @@ For upgrades from pre-v15 with no authorship answer, ask separately: “Use an a
    ```bash
    bash "$KIT/skills/orch-init/upgrade.sh"
    ```
-   It writes the managed blocks (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `<DOCS>/LEAD.md`), keeping everything outside them, and creates missing files. It also updates files that still match an earlier kit version, adds the `Autonomy` column (`gated` for its Active rows) and the `Cleanup` table to an existing ledger, with nothing else changed, sets `kitVersion`, and lowers `SWARM_MAX` from the old default of 8 to 4. It asks nothing and prints one JSON object:
-   - `refused`: nothing was written. Fix each entry in `needs` and run it again. It refuses uncommitted changes to any file but `.ph-orch.json`, untracked or ignored files where it would write, linked files, and paths outside the repo. Those may be the user's work, so ask before you commit, move or replace them, or change an ignore rule. For a `LEDGER` outside `DOCS`, agree the new place with the user and move it in this order. `lead-guard` allows the old path only while `LEDGER` still names it, so **push the move before you change `LEDGER`**: create the new folder, `git mv` the ledger and any `LEDGER-archive.md` beside it, commit only that, push, then update `LEDGER` and `LEDGER_REL` and run the script again.
+   It replaces managed blocks, keeps outside text, creates missing files and updates unchanged templates. It adds ledger Autonomy (Active rows gated) and Cleanup, preserving the rest. It sets `kitVersion` and lowers the old default `SWARM_MAX` from 8 to 4. It asks nothing and prints one JSON object:
+   - `refused`: nothing was written. Fix `needs` and retry. It refuses uncommitted edits except `.ph-orch.json`, untracked or ignored destinations, links and paths outside the repo. Ask before committing, moving or replacing the user’s files or changing ignores. If `LEDGER` is outside `DOCS`, agree a destination. `lead-guard` allows the old path only while `LEDGER` still names it, so **push the move before you change `LEDGER`**: create the new folder, `git mv` the ledger and any `LEDGER-archive.md` beside it, commit only that, push, then update `LEDGER` and `LEDGER_REL` and run the script again.
    - `error`, or no report at all: files may have been written. Fix the cause and **redo the upgrade** (below).
    - `done`. Stage `written` in step 5. Handle `customised` below. Confirm which lines are local when history is incomplete. Restore local `droppedRules` lines verbatim outside their blocks in the upgrade commit and say what moved. For `lines: null`, name the file and say the block could not be compared. `gateSettings` compares to HEAD. `looser` needs the human's words. Upgrades require `same`. If it differs, redo without the gate edit.
 
@@ -167,16 +169,14 @@ Anything else you changed yourself (a `.gitignore` line, the files from step 4) 
 - **Routing and stack answers.** Render, review and commit config and generated files together. Repeat and expect no writes.
 - **Gate answers.** Commit `.ph-orch.json` alone (`chore: confirm the merge gate settings`), with the user's words in the same form. Several answers can share one quote. Push in a separate command, because `lead-guard` refuses a command that commits and pushes together while the settings have changes.
 
-Worktrees are created from commits, so implementers won't see any of this until it's committed.
-
 If GBrain is available, create or update the project page (`GBRAIN_PROJECT`) with a link to `AGENTS.md`, the docs, and the ledger.
 
 ## 6. Tell the user
 
 After an upgrade report changes, runner findings and questions. Ask gate questions first, then routing, stack and other offers. On setup show recipients, the lead harness and doc paths.
 
-- `shadow` records gate decisions. Only they raise the stage. `first` permits low-risk PRs up to 250 lines with `MERGE_DEPLOYS: no`. `full` uses `AUTO_MERGE` and permits low-risk deploy merges up to 250 lines.
-- Describe a feature to work with one architect through grill, spec and plan. The lead relays and launches the reviews (orch-spec). Use read-only orch-grill to test an idea. Small fixes use the quick lane. For swarms, use `orch-swarm NNNN` with human OK or `e2e`. Up to four implementers land shards into the integration branch before the final PR.
+- `shadow` records decisions. Keep it until the first planned item closes. Only the human raises the stage. `first` permits low-risk PRs up to 250 lines with `MERGE_DEPLOYS: no`. `full` uses `AUTO_MERGE` and permits low-risk deploy merges up to 250 lines.
+- For features, orch-spec uses one architect. The lead relays and launches reviews. Test ideas with read-only orch-grill. Small fixes use the quick lane. For swarms, use `orch-swarm NNNN` with human OK or `e2e`. Up to four implementers land shards into the integration branch before the final PR.
 - The lead keeps the ledger, suggestions, GBrain and health scan (`SCAN_DAYS`). A spec author may search GBrain. Suggestions wait for approval outside the quick lane. `orch-sweep` picks up waiting work, untracked PRs and small issues. "Handoff to" writes a handoff.
-- Run `$KIT/install.sh` once per machine for hooks and commands including `orch-cleanup`. It is idempotent. Claude and Codex get SessionStart, guard, post and Stop hooks. Codex asks for trust. Gemini gets skills only. Disable hooks for a repo via `.git/ph-orch-noguard` or a session with `PH_ORCH_GUARD=0`.
+- Run the idempotent `$KIT/install.sh` per machine for hooks and commands including `orch-cleanup`. Claude and Codex get SessionStart, guard, post and Stop hooks. Codex asks for trust. Gemini gets skills only. Disable hooks for a repo via `.git/ph-orch-noguard` or a session with `PH_ORCH_GUARD=0`.
 - The autonomy levels (`gated`, `item`, `e2e`), set per item when approving its spec, the tripwires that stop the lead at any level, and the merge policy, which caps every level

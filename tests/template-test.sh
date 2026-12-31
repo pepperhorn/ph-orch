@@ -129,7 +129,7 @@ awk '/^## /{on=($0=="## Cleanup")} on' "$O/docs/wip/LEDGER.md" > "$T/cleanup"
 has "cleanup: ledger columns" "$T/cleanup" '| ID | Module | Finding | Evidence | PR | Date | Deferred | Status |'
 has "cleanup: ledger statuses" "$T/cleanup" '`open` · `fixed` · `no longer applies` · `accepted risk`'
 o="$(grep '^|' "$T/cleanup" | tr -cd '|\n' | sort -u | wc -l)"; [ "$o" = 1 ] && ok "cleanup: header and separator match" || bad "cleanup: header and separator match" "$o"
-o="$(awk '/^##/{t = /^### T[0-9]/ ? $2 : ""; if (t) n[t] = 0} t && /^- \*\*Stands alone:\*\* yes \| no, with <tasks>$/{n[t]++} END{for (t in n) print t "=" n[t]}' "$O/docs/plans/_TEMPLATE.md" | sort | paste -sd' ')"
+o="$(awk '/^##/{t = /^### T[0-9]/ ? $2 : ""; if (t) n[t] = 0} t == "T1" && /^- \*\*Stands alone:\*\* yes$/{n[t]++} t == "T2" && /^- \*\*Stands alone:\*\* yes \| no, with <tasks>$/{n[t]++} END{for (t in n) print t "=" n[t]}' "$O/docs/plans/_TEMPLATE.md" | sort | paste -sd' ')"
 [ "$o" = "T1=1 T2=1" ] && ok "plan: each task has one Stands alone line" || bad "plan: each task has one Stands alone line" "$o"
 
 hasnt "split: CLAUDE.md doesn't cite the old §5a" "$O/CLAUDE.md" '§5a'
@@ -237,7 +237,7 @@ jq '.kitVersion="v1"' "$R/.ph-orch.json" > "$T/c" && cat "$T/c" > "$R/.ph-orch.j
 o="$(ss "$R")"; [ "$(printf '%s\n' "$o" | wc -l)" = 4 ] && [ "$(printf '%s\n' "$o" | sed -n 2p)" = "$LINE" ] && [[ "$o" == *"0001 (ready): lead: merge"* ]] \
   && ok "session: upgrade offer, LEAD.md line and sweep nudge together" || bad "session: upgrade offer, LEAD.md line and sweep nudge together" "$o"
 jq --arg v "$KV" '.kitVersion=$v | .LEAD_HARNESS="codex"' "$R/.ph-orch.json" > "$T/c" && cat "$T/c" > "$R/.ph-orch.json"
-o="$(ss "$R" "$HOME/.claude/projects/x/s.jsonl")"; [[ "$o" == *"first direct human request"*'LEAD_HARNESS excludes'*'`claude`'* && "$o" != *"Run the orch-sweep skill"* ]] &&
+o="$(ss "$R" "$HOME/.claude/projects/x/s.jsonl")"; [[ "$o" == *'LEAD_HARNESS excludes'*'`claude`'* && "$o" != *"first direct human request"* && "$o" != *"before acting as lead"* && "$o" != *"Run the orch-sweep skill"* ]] &&
   ok "session: other harness sees routing correction without a sweep" || bad "session: other harness sees routing correction without a sweep" "$o"
 rm "$R/notes/LEAD.md"; jq '.LEAD_HARNESS="any"' "$R/.ph-orch.json" > "$T/c" && cat "$T/c" > "$R/.ph-orch.json"
 o="$(ss "$R")"; [[ "$o" != *LEAD.md* && "$o" == *orch-sweep* ]] && ok "session: no pointer to a LEAD.md the repo doesn't have yet" || bad "session: no pointer to a LEAD.md the repo doesn't have yet" "$o"
@@ -696,7 +696,12 @@ for pair in 'latest:astra latest:astra' 'latest:opus latest:opus' 'custom-ui cus
   o="$(up)"; check "roles: preserve pins with derived-seat constraints ($pair)" "$o" '.outcome == "done" and .droppedRules == []'
   role_row "roles: keep the UI pin ($pair)" "| ui | claudeAgent | $ui_model |"
   role_row "roles: keep the architect pin ($pair)" "| architect | codex | $architect_model |"
-  role_row "roles: same or unknown author vendor leaves challenge unset ($pair)" '| challenge | unset | - | - | disabled |'
+  case "$architect_model" in
+    latest:astra) challenger='| challenge | claudeAgent | latest:sonnet |' ;;
+    latest:opus) challenger='| challenge | codex | latest:sol |' ;;
+    *) challenger='| challenge | unset | - | - | disabled |' ;;
+  esac
+  role_row "roles: the challenge route stays independent ($pair)" "$challenger"
   if [ "$ui_model" != latest:opus ]; then
     role_row "roles: unavailable Opus leaves final unset ($pair)" '| final | unset | - | - | disabled |'
     role_row "roles: same or unknown UI vendor leaves highOpenAI unset ($pair)" '| highOpenAI | unset | - | - | disabled |'

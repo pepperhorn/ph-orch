@@ -18,7 +18,7 @@
 
 ### T1 — <name>
 - **Depends on:** —
-- **Stands alone:** yes | no, with <tasks>
+- **Stands alone:** yes
 - **Kind:** impl
 - **Risk:** low
 - **Simple:** yes — 250 — add cases following the existing table — pnpm test
@@ -38,7 +38,7 @@
   - Wave 1: `<cmd>`, `<cmd>`
   - Last wave: `<the full item Verify, minus the checks this task still has to write>`
 
-<!-- Per task use Simple: no or Simple: yes — <estimate> — <pattern or reproducer> — <local check>. The T1 example assumes Stands alone: yes. 251 is too large. Check dispatch §S. -->
+<!-- Per task use Simple: no or Simple: yes — <estimate> — <pattern or reproducer> — <local check>. 251 is too large. Check dispatch §S. -->
 
 ## Self-review (author, before plan review or dispatch)
 <!-- Check each item, then delete this section if you like.

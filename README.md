@@ -41,7 +41,7 @@ It also installs the third-party [TokenEconomizer](#tokeneconomizer) plugin.
 ## First project
 1. Open the project in T3 Code. Start a Sol high Codex lead if available, then accept setup or run `$orch-init` (Claude uses `/orch-init`).
 2. Confirm the actual lead model and effort, the lead harness, and Sol high or Sonnet high as builder. Sol lets Opus review the final PR independently. Sonnet needs outside seats alongside a separate Opus assessment. A PR written by both OpenAI and Anthropic needs human approval at its exact head.
-3. Confirm the routing offer, including Qwen Max (recommended), DeepSeek or off for simple jobs, any outage backups, and whether mixed high-tier PRs may use a shared-vendor seat. Confirm the project paths, worktree setup, verify command, CI checks, protected paths and whether merging deploys. The kit starts the gate in `shadow` for new setups by default.
+3. Confirm the routing offer, including Qwen Max (recommended), DeepSeek or off for simple jobs, any outage backups, and whether mixed high-tier PRs may use a shared-vendor seat. Confirm the project paths, worktree setup, verify command, CI checks, protected paths and whether merging deploys. The kit starts the gate in `shadow`. Keep it there until the project’s first planned item closes.
 4. Choose any applicable stack defaults. `js` uses pnpm, TypeScript and Zod. `web` uses Astro for websites and PWAs and React for components. `db` starts with SQLite. Propose PostgreSQL for writes from multiple hosts or repeatable misses of agreed concurrent-write latency or error targets. Use Directus when both a database admin UI and authentication are needed. Existing stacks change only through separate work. Record approved exceptions and reasons in PRODUCT.md.
 5. Describe a feature and follow the [flow](#flow), or say “quick fix” for a small, single-concern fix. The lead confirms routing on the first direct request in each new lead thread.
 
@@ -92,6 +92,10 @@ Every machine keeps itself current. At session start (Claude or Codex) the Sessi
    ```
 
    Expect `v14` and a link into that clone. Restart the harness, check its installed hooks and run the project checks. For a pilot, preserve evidence before restoring the machine snapshot. Remote commits need the project undo above. A released kit bug gets a reviewed follow-up version.
+
+### Undo a kit release
+
+Ship the v14 content as a reviewed release with a higher `VERSION`, such as `v15.1`, and matching managed markers. A plain revert strands upgraded projects because the v14 renderer refuses them. Carry the rollback guidance into the release’s upgrade instructions. Expect generated v15 lines in `droppedRules`. Restore only genuine local rules. Bump `VERSION` for any later fix that changes rendered text. This triggers upgrades in existing projects.
 
 ### What's new
 
@@ -252,7 +256,7 @@ You control it in `.ph-orch.json`. Loosening a setting needs your words in the c
   ```
   The update at session start runs in the background. It is skipped if the last one was less than an hour ago, or if the kit checkout has `.git/ph-orch-noupdate`. `./update.sh` in that checkout doesn't wait for the hour, but `.git/ph-orch-noupdate` stops it too. It then prints `skip` with the reason: remove the file, run it again and repeat the check.
 - **One repo:** set `AUTO_MERGE_STAGE` to `shadow` in its `.ph-orch.json` on the main branch.
-- **A bug in the kit** is fixed with a new kit version. Don't revert the release: that leaves upgraded projects on scripts without the gate.
+- **A bug in the kit** gets a reviewed follow-up version. For a rollback, see [Undo a kit release](#undo-a-kit-release).
 
 ## Rules worth knowing
 - The sweep reports PRs from forks or with unknown head repositories. Review one only if you ask for that PR, using GitHub's diff unless you explicitly ask to run its code.
