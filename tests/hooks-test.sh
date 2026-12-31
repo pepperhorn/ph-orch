@@ -12,7 +12,16 @@ bad() { fail=$((fail + 1)); echo "FAIL $1"; [ -n "${2:-}" ] && printf '     got:
 mkdir -p "$T/bin"
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
-[ -n "${FAKE_GH_FAIL:-}" ] && exit 1
+case "${FAKE_GH_FAIL:-}" in
+  old) printf 'Unknown JSON field: "isCrossRepository"\nAvailable fields:\n' >&2; exit 1 ;;
+  network) echo 'error connecting to github.com' >&2; exit 1 ;;
+  ?*) exit 1 ;;
+esac
+if [ -n "${FAKE_GH_CROWD:-}" ]; then
+  jq -n --argjson limit "${@: -1}" --argjson size "$FAKE_GH_CROWD" '
+    [range(1; $size + 1) | {number:., headRefName:"fix/pr", title:"a PR", isCrossRepository:(. != 51)}] | .[:$limit]'
+  exit
+fi
 [[ "$*" == *headRefName* ]] || exit 1
 [ -z "${FAKE_GH_PR:-}" ] || { echo "$FAKE_GH_PR"; exit; }
 jq 'map(.isCrossRepository = false)' <<'JSON'
@@ -531,13 +540,28 @@ EOF
 o="$(FAKE_GH_PR="$mixed" stop outside)"
 jq -e '.decision == "block" and (.reason | contains("0001 (in-review): lead: review"))' <<< "$o" >/dev/null &&
   ok "stop: a ledger row with same-repo work still blocks" || bad "stop: a ledger row with same-repo work still blocks" "$o"
+: > docs/wip/LEDGER.md
+o="$(FAKE_GH_CROWD=51 stop crowd)"
+jq -e '.decision == "block" and (.reason | contains("PR #51 not in the ledger"))' <<< "$o" >/dev/null &&
+  ok "stop: same-repo PR behind 50 outside PRs is found" || bad "stop: same-repo PR behind 50 outside PRs is found" "$o"
+o="$(FAKE_GH_CROWD=601 ss "$R" resume)"
+[[ "$o" == *"open PR list may be incomplete"* && "$o" == *"not in the ledger (#51)"* ]] &&
+  ok "session: warns if the PR lookup hits its cap" || bad "session: warns if the PR lookup hits its cap" "${o:0:400}"
+o="$(FAKE_GH_FAIL=old ss "$R" resume)"
+[[ "$o" == *"open PRs couldn't be checked. Update gh."* ]] &&
+  ok "session: old gh is reported" || bad "session: old gh is reported" "$o"
+o="$(FAKE_GH_FAIL=old stop old)"
+jq -e '.decision == null and (.systemMessage | contains("open PRs couldn\u0027t be checked. Update gh."))' <<< "$o" >/dev/null &&
+  ok "stop: old gh is reported without blocking" || bad "stop: old gh is reported without blocking" "$o"
+o="$(FAKE_GH_FAIL=network stop network)"
+[ -z "$o" ] && ok "stop: network errors stay quiet" || bad "stop: network errors stay quiet" "$o"
 mv "$T/ledger-before-pr-test" docs/wip/LEDGER.md
 o="$(ss "$R" startup)"; m="$(printf '%s' "$o" | jq -r '.hookSpecificOutput.additionalContext // empty')"
 if [[ "$m" == *"3 ledger item(s) need you"* && "$m" != *0011-t4* && "$m" == *"5 open PR(s) not in the ledger (#9, #12, #99, #100, #101)"* && "$m" == *orch-sweep* ]]; then ok "session: lead status summary"; else bad "session: lead status summary" "$o"; fi
-printf '%s\n' '[{"number":21,"title":"tracked by branch only"}]' > .git/ph-orch-prs.json
+printf '%s\n' '[{"number":21,"title":"tracked by branch only"}]' > .git/ph-orch-prs.v2.json
 o="$(PH_ORCH_PR_CACHE_TTL=300 ss "$R" resume)"
 [[ "$o" == *"#9, #12, #99, #100, #101"* ]] && ok "session: refreshes PR cache without head branches" || bad "session: refreshes PR cache without head branches" "$o"
-printf '%s\n' '[{"number":31,"title":"OLD CACHE TITLE","headRefName":"fix/outside"}]' > .git/ph-orch-prs.json
+printf '%s\n' '[{"number":31,"title":"OLD CACHE TITLE","headRefName":"fix/outside"}]' > .git/ph-orch-prs.v2.json
 o="$(FAKE_GH_PR="$mixed" PH_ORCH_PR_CACHE_TTL=300 ss "$R" resume)"
 [[ "$o" == *"3 outside PR(s) (#31, #32, #33)"* && "$o" == *"open PR(s) not in the ledger (#34)"* && "$o" != *TITLE* ]] &&
   ok "session: refreshes PR cache without source classification" || bad "session: refreshes PR cache without source classification" "$o"

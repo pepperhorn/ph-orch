@@ -208,6 +208,35 @@ on_task_branch() {
   done
 }
 
+# ledger_starting_branch: recover one unambiguous start from this task's dispatch entries on main.
+ledger_starting_branch() {
+  local key docs ledger line found="" in_log=""
+  local task='^orch/([0-9]{4}(-t[0-9]+)?)-[^/]+$'
+  local heading='^##[[:space:]]+' log='^##[[:space:]]+log[[:space:]]*$'
+  local date='^([-*] )?[0-9]{4}-[0-9]{2}-[0-9]{2} +'
+  local worktree=' — .+; worktree .+, started on (t3/[^[:space:]]+)$'
+  [[ "$BRANCH" =~ $task ]] || return 1
+  key="${BASH_REMATCH[1]}"
+  ph_cli_config "$MAIN_TIP" && ph_cli_cfg DOCS docs || return 1
+  docs="$(_ph_trim_path "$GOT")"
+  ph_cli_cfg LEDGER "$docs/wip/LEDGER.md" || return 1
+  ledger="$(_ph_trim_path "$GOT")"
+  [[ "$ledger" == "$docs"/?* && ! "/$ledger/" =~ //|/\.\.?/ ]] || return 1
+  ph_look_quiet git show "$MAIN_TIP:$ledger" || return 1
+  while IFS= read -r line; do
+    if [[ "${line,,}" =~ $log ]]; then in_log=1; continue; fi
+    [ -n "$in_log" ] || continue
+    [[ "$line" =~ $heading ]] && break
+    [[ "$line" =~ $date$key\ [^[:space:]]+→dispatched\ —\  ]] || continue
+    [[ "$line" =~ $worktree ]] || return 1
+    line="${BASH_REMATCH[1]}"
+    [ -z "$found" ] || [ "$found" = "$line" ] || return 1
+    found="$line"
+  done <<< "$GOT"
+  [ -n "$found" ] && ph_look git check-ref-format "refs/heads/$found" || return 1
+  GOT="$found"
+}
+
 drop_branch() { # <local branch>
   ph_cli_drop_branch "$1"
   case $? in
@@ -218,7 +247,7 @@ drop_branch() { # <local branch>
 }
 
 cleanup_task() {
-  local i b paths branches; local -A held=() started=()
+  local i b paths branches have_worktree=""; local -A held=() started=()
   PH_STEP="cleaning up; the PR is merged"
   SAFE=("$SHA") SAFE_NAME="the reviewed SHA"
   if [[ "$BRANCH" != orch/* ]] || [ "$FORK" != false ]; then keep "$BRANCH" "not one of this repo's orch/ branches"; return; fi
@@ -226,6 +255,7 @@ cleanup_task() {
   paths=("${WT_PATHS[@]}") branches=("${WT_BRANCHES[@]}")
   for i in "${!paths[@]}"; do
     is_task_branch "${branches[$i]}" || continue
+    have_worktree=1
     STARTED_ON=""
     if ph_cli_drop_worktree "${paths[$i]}" on_task_branch; then
       note --arg p "${paths[$i]}" '.removed += [$p]'
@@ -239,6 +269,13 @@ cleanup_task() {
     done <<< "$GOT"
   else keep "refs/heads/$BRANCH" "can't list the local branches"; fi
   for b in ${started[@]+"${!started[@]}"}; do drop_branch "$b"; done
+  if [ -z "$have_worktree" ]; then
+    if ledger_starting_branch; then
+      SAFE=("$SHA" "$MAIN_TIP") SAFE_NAME="the reviewed SHA or $REMOTE/$MAIN"
+      drop_branch "$GOT"
+      SAFE=("$SHA") SAFE_NAME="the reviewed SHA"
+    else keep "$BRANCH" "the starting branch is unknown and may be left over"; fi
+  fi
   ph_cli_drop_remote_branch "$BRANCH"
   case $? in
     0) note --arg b "$REMOTE/$BRANCH" '.evidence.branchesDeleted += [$b]' ;;
@@ -280,7 +317,7 @@ refresh
 case "$ARG" in http*) [ "$ARG" = "$URL" ] || refuse "$ARG isn't a PR of this repo" ;; esac
 if [ "$POLICY" = integration ] && [[ "$BRANCH" != "${BASE%int}"* ]]; then refuse "$BRANCH isn't a shard of $BASE"; fi
 for b in "$MAIN" "$BASE" "$BRANCH"; do ph_cli_tracking "$b" || refuse "$WHY"; done   # before anything is written
-fetch "$MAIN"
+fetch "$MAIN"; MAIN_TIP="$FETCHED"
 ph_cli_config "$FETCHED" || refuse "$WHY"
 git merge-base --is-ancestor HEAD "$FETCHED" || refuse "local $MAIN has unpushed commits, so it can't follow the merge; push or undo them first"
 have_commit
@@ -341,6 +378,7 @@ fetch "$BASE"; TIP="$FETCHED"
 ph_is_oid "$MERGED_AS" && git merge-base --is-ancestor "$MERGED_AS" "$TIP" 2>/dev/null ||
   fail "GitHub says the PR is merged as '$MERGED_AS', but that isn't on $REMOTE/$BASE. Nothing was cleaned up"
 if [ "$POLICY" = main ]; then
+  MAIN_TIP="$TIP"
   # An earlier run merged this and stopped before it had a result. The gate has to know, whatever the verify says now.
   if [ -z "$OURS" ]; then gate_result interrupted || fail "$WHY. Run this again"; fi
   git merge -q --ff-only "$TIP" >"$PH_TMP/log" 2>&1 || failed main-verify-failed 1 fast-forward "git merge --ff-only $TIP"
