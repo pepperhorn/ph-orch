@@ -45,7 +45,7 @@ Use one managed table in `<DOCS>/LEAD.md` with this header.
 
 Expand `{{ROLE_ROWS}}` once, one row per name, compact stable JSON for options and the entire fallback target, `disabled` for no fallback. For an inactive row put `disabled` (explicit null) or `unset` (missing choice) in the provider column and dashes in the model and options cells. Escape cell separators. T4 selects the three conditional lines in `template/AGENTS.md` by their `STACK` keys. Reserve derived placeholders for the renderer. Never read or save them as settings.
 
-**Model vendors.** Match `latest:<family>` or pinned IDs case-insensitively, offline and at assignment. Sol and Astra (`gpt-*-sol`, `gpt-*-astra`) give `openai`, Opus and Sonnet (`claude-opus-*`, `claude-sonnet-*`) give `anthropic`, DeepSeek (`deepseek-*`) gives `deepseek` and Qwen (`qwen*`) gives `alibaba`. Never infer vendor from harness or provider. Keep unknown pins and render vendor-dependent choices `unset`. Recheck the actual author, writer and resolved models before assigning a seat.
+**Model vendors.** Match `latest:<family>` or pinned IDs case-insensitively, offline and at assignment. `gpt-*` and `latest:{sol,astra}` give `openai`. `claude-*` and `latest:{opus,sonnet,fable,haiku}` give `anthropic`. DeepSeek (`deepseek-*`) gives `deepseek` and Qwen (`qwen*`) gives `alibaba`. Never infer vendor from harness or provider. Keep unknown pins and render vendor-dependent choices `unset`. Recheck the actual author, writer and resolved models before assigning a seat.
 
 **Legacy settings.** Without `ROLES`, require `_PROVIDER`, `_MODEL` and `_OPTIONS` for each of `SPEC`, `UI`, `IMPL`, `REVIEW`, `ALT_REVIEW` and `EXTRA_REVIEW`. Refuse before writing and name missing keys. Accept object or JSON-string options. Two empty strings and empty options disable the extra route. Render missing optional choices, `lead` and `simple` as `unset`. Ask about required gaps and preserve every saved value.
 
@@ -61,9 +61,9 @@ For existing plans resolve old `Kind` and explicit `Route` names from the origin
 
 ## Verification risks and size
 
-**Stale generated text.** A settings-only commit makes HEAD a misleading baseline for old blocks. For an apparent dropped line, compare against the exact render of the marked template using the committed settings where that line last changed (`git blame` on the committed file). Suppress only an exact generated match. Keep genuine local rules and v14's warning on unreadable history. Gate comparisons still use HEAD.
+**Stale generated text.** A settings-only commit makes HEAD a misleading baseline for old blocks. For an apparent dropped line, compare against the exact render of the marked template using any committed version of `.ph-orch.json`. Suppress only an exact generated match. Keep genuine local rules and v14's warning on unreadable history. Gate comparisons still use HEAD.
 
-Test both edit → render → commit and edit → commit → render, including an unrelated edit outside the block. T1 covers legacy route keys and `ROLES`, T4 covers `STACK`. In each case check the fresh output, no stale row or stack line restored, `droppedRules: []`, and a clean repeat. Insert a local rule as a positive control.
+Test both edit → render → commit and edit → commit → render, including an unrelated edit outside the block. T1 covers legacy route keys and `ROLES`, T4 covers `STACK`. T1 also tests a row edited and restored after settings changed, and a rendered file committed before its config followed by a config-first change. In each case check the fresh output, no stale row or stack line restored, `droppedRules: []`, and a clean repeat. Insert a local rule as a positive control.
 
 Starting bytes at `0fda48b` by the command above. Skill names stand for `skills/<name>/SKILL.md`.
 
@@ -88,13 +88,13 @@ Inclusive lines at `0fda48b`, measured with newlines. Short names below omit `or
 | Task | Old passages and bytes | Rules to carry forward |
 |---|---|---|
 | T1 | LEAD 17–35 (1,903). Init 12,14,32,88 (1,406), 62–84 (2,703), 170 (339), 176–192 (2,531) | Replace alternate offers and repeated setup advice. Keep clean upgrades, saved pins, capability and cost checks, batched consent, gate quotes and stage warnings. |
-| T2 | Spec 3,8–25 (5,265), 28,38–50 (3,353), 52–66,79–86 (3,901). Dispatch 30–49 (3,050). LEAD 37 (589). AGENTS 12–14,28–35,60–62 (1,484). Grill 111–116 (1,287) | Unify inline and separate author paths and share the challenge procedure. Keep handoffs, linear history and path checks, actual human authority, quick row reuse, approval and blob checks, plan triggers and seats, safe cleanup and lead-only records. |
+| T2 | Spec 3,8–25 (5,265), 28,38–50 (3,353), 52–66,79–86 (3,901). Dispatch 30–49 (3,050). LEAD 37 (589). AGENTS 12–14,28–35,60–62 (1,484). Grill 111–116 (1,287) | Unify inline and separate author paths and share the challenge procedure. Keep handoffs, linear history and path checks, actual human authority, quick row reuse, gate-readable `Status` and `Autonomy` values, approval and blob checks, plan triggers and seats, safe cleanup and lead-only records. |
 | T3 | LEAD 39–57 (2,118). Dispatch 117,128,134,136–151 (2,964). Review 8–22 (1,308). Swarm 61,112 (955). Sweep 52 (451) | State routing once. Keep tiers, blind sessions, coverage, gate fields, verdict format, adoption and recovery, swarm sizing and escalation. |
 | T4 | Init 127–132 (954). Dispatch 220–228 (1,191) | Combine version notices and quick handoff instructions. Keep older upgrade advice, quick exclusions, row reuse, gated autonomy and normal review. Leave immediate reverts intact. |
 
 ### Byte forecast
 
-Estimate additions from the full spec passages plus the table, retained rules and other edits. Before each merge measure the net change from the previous wave. On a miss stop and report the gap. Keep safeguards intact and resolve it before proceeding. Only the human can change the cap.
+Estimate additions from the full spec passages plus the table, retained rules and other edits. Before each merge measure the net change from the previous wave. Stop if the measured total plus the remaining forecast exceeds 186,349. Otherwise record the difference and continue. Keep safeguards intact. Only the human can change the cap.
 
 T2 relies most on consolidation. A v14 sizing sample of handback, approvals, review, roles and exits totals 8,177 bytes against 9,300 beyond §§B–C (Spec 14,17,19,21–22,25,41–43,48,59–61,66,79. Dispatch 31–33,37–39,49. AGENTS 12–14,30–33. Grill 111,114–115). Keep one shared challenge brief.
 
@@ -130,7 +130,7 @@ Braces list the exact files owned. Each PR includes its tests. All four change s
 - **Risk:** high
 - **Simple:** no
 - **Owns:** `template/{AGENTS,CLAUDE}.md`, `template/docs/LEAD.md`, `template/docs/{plans,specs}/_TEMPLATE.md`, `skills/orch-{init,grill,spec,dispatch,sweep,swarm}/SKILL.md`, `tests/{template,playbooks}-test.sh`
-- **Acceptance:** AC4–5 and §§B–C. Apply §B to facts, pure UI, suggestions, mixed requests and quick exits. Confirm the move from inline authorship. Start one `delegate_task` with `role:"design"` and `isolation:"worktree"`, reuse it with `t3_thread_send` and relay one batch each way unless the human opts into direct conversation. Update both plan examples and the spec author field. Define “spec author” in AGENTS as architect, including in `handoff`. Test missing `Final check` with and without proof of earlier approval. Preserve branch history and path checks, evidence of actual human decisions, plan review triggers and freshness. Exercise a lost architect, deliberate switch, lost challenger, withdrawal, disputed rejection, human ruling, confirmation round and stale plan.
+- **Acceptance:** AC4–5 and §§B–C. Apply §B to facts, pure UI, suggestions, mixed requests and quick exits. Confirm the move from inline authorship. Start one `delegate_task` with `role:"design"` and `isolation:"worktree"`, reuse it with `t3_thread_send` and relay one batch each way unless the human opts into direct conversation. Update both plan examples and the spec author field. Define “spec author” as architect in AGENTS. This covers `handoff` without editing the skill. Test missing `Final check` with and without proof of earlier approval. Preserve branch history and path checks, evidence of actual human decisions, plan review triggers and freshness. Exercise a lost architect, deliberate switch, lost challenger, withdrawal, disputed rejection, human ruling, confirmation round and stale plan.
 - **Verify:** `printf '%s\n' tests/*-test.sh | OMP_THREAD_LIMIT=2 GATE_TEST_JOBS=2 GATE_TEST_STRICT=1 xargs -P 2 -n 1 bash`
 - **Notes:** The lead launches reviews. The architect owns all plan edits, including swarm revisions. Test the actual briefs and ledger commands. Even a low-risk gated feature gets a challenge with the original request and ordered corrections. Check blind replies before reconciliation and the narrow wording exception for plan sign-off. Check normal cleanup and sweep recovery both keep the architect through closure or quick exit and challengers through reconciliation.
 
