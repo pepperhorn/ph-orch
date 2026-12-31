@@ -1,6 +1,6 @@
 # Plan: Kit v15
 
-- **Status:** draft
+- **Status:** approved by the human on 2026-12-31, through a verified Mybuddy relay (alert af8l), at blob 3a8a170
 - **Spec:** [Kit v15](../specs/kit-v15.md), approved 2026-12-31
 - **Base:** `main` at `0fda48b` (v14), plus the spec and this plan once approved
 - **Builder:** Sol high
