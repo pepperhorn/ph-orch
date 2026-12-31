@@ -423,7 +423,25 @@ if part spec; then   # orch-spec: use the architect handoff, shared review brief
   runs "spec: the handback publishes the revised tip" orch-spec 'git push <REMOTE> HEAD:spec/' '<REMOTE>' origin 'NNNN-<slug>' 0008-y
   AT=""; git -C "$R" fetch -q
   s "the handback sees even a reverted out-of-scope path" "$F"$'\noutside' 'git log --no-renames' '<MAIN>' main '<sha>' origin/spec/0008-y
-  runs "spec: merge the safe head" orch-spec 'git merge --no-ff' '<sha>' "$X"; git -C "$R" push -q origin main
+  observed="$(git -C "$R" rev-parse origin/spec/0008-y)"
+  AT="$T/spec"
+  git -C "$AT" switch -q -c spec/0008-y-rebuild "$BASE"
+  git -C "$AT" cherry-pick --no-commit "$X" && git -C "$AT" commit -qm "rebuilt draft"
+  rebuilt="$(git -C "$AT" rev-parse HEAD)"
+  play orch-spec 'git push <REMOTE> HEAD:spec/' '<REMOTE>' origin 'NNNN-<slug>' 0008-y
+  [[ "$RC" != 0 && "$(cat "$T/stderr")" == *'non-fast-forward'* ]] &&
+    ok "spec: ordinary push cannot publish the rebuilt history" || bad "spec: ordinary push cannot publish the rebuilt history" "$O"
+  play orch-spec 'git push --force-with-lease=' '<REMOTE>' origin 'NNNN-<slug>' 0008-y '<observed tip>' "$X"
+  [[ "$RC" != 0 && "$(cat "$T/stderr")" == *'stale info'* ]] &&
+    ok "spec: the rebuild lease rejects a moved branch" || bad "spec: the rebuild lease rejects a moved branch" "$O"
+  same "spec: a rejected lease preserves the remote tip" "$(git -C "$T/origin.git" rev-parse spec/0008-y)" "$observed"
+  runs "spec: the lead's exact observed tip authorizes publishing the rebuild" orch-spec \
+    'git push --force-with-lease=' '<REMOTE>' origin 'NNNN-<slug>' 0008-y '<observed tip>' "$observed"
+  AT=""; git -C "$R" fetch -q
+  s "the rebuilt handback is linear" "" 'git rev-list --merges' '<MAIN>' main '<sha>' origin/spec/0008-y
+  s "the rebuilt handback touches only the approved path" "$F" 'git log --no-renames' '<MAIN>' main '<sha>' origin/spec/0008-y
+  same "spec: the canonical branch now points to the rebuild" "$(git -C "$R" rev-parse origin/spec/0008-y)" "$rebuilt"
+  runs "spec: merge the safe head" orch-spec 'git merge --no-ff' '<sha>' "$rebuilt"; git -C "$R" push -q origin main
   sets "specced with confirmed level" '--status specced' NNNN 0008 '<level>' item '<next action>' "lead: plan" '<level and that the human set it>' "item, set by the human"
   row_is "spec: with its next step" "specced, lead: plan"
   same "spec: in the Autonomy column" "$(cell 0008 6)" item
@@ -446,9 +464,16 @@ if part architect; then
   }
   opening="$(sed -n '/^## A\./,/^## B\./p' "$S")"
   ordered "architect: confirm migration, send the batch to the same child" "$opening" \
-    'Confirm the move from inline authorship' '"role": "design"' 't3_thread_send' 'Relay each batch intact, once each way'
+    'Only projects upgraded from pre-v15 need authorship consent' '"role": "design"' 't3_thread_send' 'Relay each batch intact, once each way'
+  ordered "architect: a fresh setup starts its first planned item on confirmed routes" "$opening" \
+    'New setups proceed on confirmed routes.' '"role": "design"'
+  ordered "architect: an upgrade without authorship consent holds new plans" "$opening" \
+    'Only projects upgraded from pre-v15 need authorship consent' 'Hold their new plans at `human: routing` until they agree.'
   ordered "architect: a lost thread uses a fresh request ID on the same model" "$opening" \
     'same model' 'NNNN-architect-rN' 'git switch -c spec/NNNN-<slug>-rN --no-track <verified tip>'
+  ordered "handback: only the current architect may rebuild under a lease pinned by the lead" "$(cat "$S")" \
+    "give the current architect the observed tip's full SHA and request a linear rebuild" \
+    'Only the current architect publishing a rebuild under §A may use' ':<observed tip>' 'On rejection stop and tell the lead.'
   ordered "handback: verify the actual human's approvals" "$opening" \
     'Verify actual human approval of the text and autonomy together and, below `e2e`, the plan sign-off.'
   ordered "handback: reject agent approval" "$opening" \
@@ -471,7 +496,7 @@ if part architect; then
     'Log the thread, target, worktree and starting branch.' 'On answer, use orch-dispatch "Safe removal"'
   ordered "migration: saved routes and authorship have separate consent" "$(cat "$SK/orch-init/SKILL.md")" \
     'After the upgrade commit, offer new routes' 'Decline or silence keeps saved routes' 'Saved SPEC can supply the architect' \
-    'Ask separately' 'new planned items wait at `human: routing`' 'Quick work and existing assignments carry on'
+    'For upgrades from pre-v15 with no authorship answer, ask separately' 'new planned items wait at `human: routing`' 'Quick work and existing assignments carry on'
   same "architect: resolve options from the saved object" "$(jq -r '.target.options' <<< "$launch")" '<saved options>'
   brief="$(sed -n '/^You are a reviewer\./,/^End your final message/p' "$S")"
   ordered "challenge brief: a low-risk feature still gets a pinned, blind requirements read" "$brief" \
@@ -544,6 +569,12 @@ if part architect; then
   [[ "$RC" != 0 && "$(cat "$T/stderr")" == *'[rejected]'* ]] &&
     ok "architect: stale writer push is rejected" || bad "architect: stale writer push is rejected" "$O"
   same "architect: the published replacement tip survives" "$(git -C "$T/origin.git" rev-parse "$original")" "$replacement_tip"
+  play orch-spec 'git push --force-with-lease=' '<REMOTE>' origin 'NNNN-<slug>' 0007-x '<observed tip>' "$tip"
+  [[ "$RC" != 0 && "$(cat "$T/stderr")" == *'stale info'* ]] &&
+    ok "architect: the retired writer cannot reuse a lease on its old tip" ||
+    bad "architect: the retired writer cannot reuse a lease on its old tip" "$O"
+  same "architect: the retired writer's lease preserves the replacement tip" \
+    "$(git -C "$T/origin.git" rev-parse "$original")" "$replacement_tip"
 fi
 if part sweep; then   # orch-sweep around the Cleanup table
   fresh; onmain "mkdir -p docs/handoffs; echo x > docs/handoffs/0007-x--codex-to-lead.md" docs

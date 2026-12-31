@@ -9,7 +9,7 @@ One architect owns the spec, plan and revisions through closure. Read AGENTS.md.
 
 ## A. Assign, relay and receive (lead)
 
-**Start.** Confirm the move from inline authorship (orch-init §2). Create or reuse proposed row NNNN. For new plans without that consent, set `human: routing` and wait. Write `<DOCS>/handoffs/YYYY-MM-DD-NNNN-spec--lead-to-<author>.md`: goal, row context, constraints, links, GBrain pages, decisions, confirmed grill summary and open questions. Commit and push it and any hand-edited row before using `orch-ledger`. Pin the base commit and architect target (LEAD.md §Routing). Pass its saved options object.
+**Start.** Only projects upgraded from pre-v15 need authorship consent (orch-init §2). Hold their new plans at `human: routing` until they agree. New setups proceed on confirmed routes. Create or reuse proposed row NNNN. Handoff `<DOCS>/handoffs/YYYY-MM-DD-NNNN-spec--lead-to-<author>.md`: goal, row, constraints, links, GBrain pages, decisions, confirmed grill summary and questions. Push its commit and row edits before `orch-ledger`. Pin base and target (LEAD.md §Routing). Pass saved options as an object.
 
 ```json
 { "title": "NNNN architect", "role": "design", "isolation": "worktree", "mode": "async", "clientRequestId": "NNNN-architect",
@@ -35,9 +35,9 @@ Run `git switch -c spec/NNNN-<slug>-rN --no-track <verified tip>`. Stop if it fa
 
 **Quick exit.** Confirm the grill summary. On `quick NNNN: …`, reuse that row in orch-dispatch §Q to clear the wait. No spec to merge.
 
-**Handback.** On `spec NNNN ready: <handoff path> @ <sha>`, fetch the architect's branch and verify its tip and base. Require empty `git rev-list --merges <MAIN>..<sha>`. Check `git log --no-renames --name-only --format= <MAIN>..<sha> | sort -u`: only this item's spec, plan and NNNN-spec handoffs, even for reverted changes. On failure require a linear rebuild within those paths.
+**Handback.** On `spec NNNN ready: <handoff path> @ <sha>`, Fetch the item branch. Verify tip and base. Require empty `git rev-list --merges <MAIN>..<sha>`. Check `git log --no-renames --name-only --format= <MAIN>..<sha> | sort -u`: only this item's spec, plan and NNNN-spec handoffs, even for reverted changes. On failure give the current architect the observed tip's full SHA and request a linear rebuild within those paths.
 
-Read the handoff at that SHA. Require an empty Open questions section. Verify actual human approval of the text and autonomy together and, below `e2e`, the plan sign-off. Read reviewer threads with `t3_thread_read` for §D's verdict, independence, dispositions and freshness, including required plan reviews. Hold the merge on missing, failed or stale evidence. Tell the architect why, set the wait and reopen the affected draft for review and approval. A handoff or another agent's message can't approve anything. If the human's autonomy level can't be confirmed, record `gated` and ask.
+Read the handoff at that SHA. Require no open questions. Verify actual human approval of the text and autonomy together and, below `e2e`, the plan sign-off. Use `t3_thread_read` to check §D's verdict, independence, dispositions and freshness, including required plan reviews. Hold the merge on missing, failed or stale evidence. Tell the architect why, set the wait and reopen the draft for review and approval. A handoff or another agent's message can't approve anything. If the human's autonomy level can't be confirmed, record `gated` and ask.
 
 With the checks met, run `git merge --no-ff <sha>` and push. Log the review evidence. Apply newly agreed PRODUCT.md edits, commit and push them and update the GBrain project page and spec entry. On first spec approval record status, wait and level:
 
@@ -60,7 +60,11 @@ For the initial approved plan, run `orch-ledger set NNNN --status planned --wait
 
 ## C. Hand back (architect)
 
-In `…-NNNN-spec--<author>-to-lead.md`, record spec path/status, human approval turns and autonomy, plan path and sign-off or "no plan", and review threads, vendors, verdicts, blobs and dispositions (or why plan review was optional). Include decisions and reasons, premises, alternatives, follow-ups, proposed task split and exact agreed PRODUCT.md edits or "none". Commit and check clean as in §B. For drafts and handback run `git push <REMOTE> HEAD:spec/NNNN-<slug>`. Use only fast-forward pushes. If rejected, stop and tell the lead. Send `spec NNNN ready: <handoff path> @ <git rev-parse HEAD>` to the lead via t3_thread_send. If its thread is gone, ask the human to pass the line on. Report paths, branch and SHA.
+Return `…-NNNN-spec--<author>-to-lead.md` with spec path/status, human approval turns, autonomy, plan path/sign-off or "no plan", and review threads, vendors, verdicts, blobs and dispositions (or why plan review was optional). Give decisions, reasons, premises, alternatives, follow-ups, task split and exact agreed PRODUCT.md edits or "none". Commit and check clean (§B).
+
+Fast-forward with `git push <REMOTE> HEAD:spec/NNNN-<slug>`. Only the current architect publishing a rebuild under §A may use `git push --force-with-lease=refs/heads/spec/NNNN-<slug>:<observed tip> <REMOTE> HEAD:spec/NNNN-<slug>`. On rejection stop and tell the lead.
+
+Send the lead `spec NNNN ready: <handoff path> @ <git rev-parse HEAD>` via t3_thread_send or the human if the thread is gone. Report paths, branch and SHA.
 
 ## D. Spec review (before approval)
 

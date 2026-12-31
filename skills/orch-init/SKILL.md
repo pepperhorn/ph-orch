@@ -81,7 +81,7 @@ Use `latest:<family>` or a pin. Codex options use `reasoningEffort`, Claude uses
 
 After the upgrade commit, offer new routes in the startup batch. Decline or silence keeps saved routes, including unattended. Saved SPEC can supply the architect. Preserve assignments and approved plans.
 
-Ask separately: “Move new specs and plans from inline authorship to an architect? Until you agree, new planned items wait at `human: routing`. Quick work and existing assignments carry on.” Log that answer. Revisit a decline only if the human reopens it.
+For upgrades from pre-v15 with no authorship answer, ask separately: “Use an architect for new specs and plans? Until you agree, new planned items wait at `human: routing`. Quick work and existing assignments carry on.” Log the answer. Revisit a decline only at the human's request.
 
 ## 3. Write files
 
