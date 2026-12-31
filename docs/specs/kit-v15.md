@@ -1,6 +1,6 @@
 # Kit v15 — one architect per item
 
-- **Status:** draft
+- **Status:** approved by the human on 2026-12-31, through a verified Mybuddy relay (alert a5b4)
 - **Author:** Astra · **Date:** 2026-12-31
 - **Base:** kit v14 at `0fda48b`
 
@@ -18,7 +18,7 @@ The lead can design a feature, choose its reviewer and dismiss a spec finding. A
 
 ## Non-goals
 
-No rotation, usage quotas or new scheduler. Keep v14 unless changed below. Leave `orch-gate`, `orch-merge`, all merge conditions, human approval sources, autonomy limits and tripwires intact. Recommendations below await the decisions at the end.
+No rotation, usage quotas or new scheduler. Keep v14 unless changed below. Leave `orch-gate`, `orch-merge`, all merge conditions, human approval sources, autonomy limits and tripwires intact.
 
 ## Behaviour
 
@@ -34,7 +34,7 @@ Show the startup nudge in the lead checkout on new threads before filtering by `
 
 At setup, migration or route change show recipients and review consequences. Save confirmed T3 targets (`providerInstanceId`, `model`, `options`) under these `ROLES` keys in `.ph-orch.json`. Keep v14 capability checks and family resolution. Pin each assignment through fixes.
 
-| Key | Proposed target |
+| Key | Target at setup |
 |---|---|
 | `lead`, `architect`, `ui` | Sol high (preference), Astra xhigh, Opus high |
 | `builder` | Human's choice above |
@@ -106,7 +106,7 @@ After one blocked, partial, out-of-scope or failed attempt (verification, CI or 
 
 **Capacity.** Add provider, model, role and effort to existing task launch logs and keep verdicts. Report directly available measured usage separately. Check headroom before new builds and prioritise reviews. When a current Codex window is visible, show remaining percent and reset. Warn at 20% or less, even on weekly windows. Claude token counts give no allowance. Missing or expired readings are unknown. No automatic holds or switches based on the warning.
 
-**Deferred metering proposal.** Before building `orch-usage`, prove thread, session and log association in real Codex and Claude Stop hooks across concurrent children and resume. Unproven associations stay unknown. Keep samples local outside the ledger in a separate file keyed by provider instance, thread and session. Report deduplicated tokens per task and latest remaining percent, observation and reset per instance and window.
+**Deferred metering.** Before building `orch-usage`, prove thread, session and log association in real Codex and Claude Stop hooks across concurrent children and resume. Unproven associations stay unknown. Keep samples local outside the ledger in a separate file keyed by provider instance, thread and session. Report deduplicated tokens per task and latest remaining percent, observation and reset per instance and window.
 
 ### F. Project defaults
 
@@ -148,14 +148,14 @@ Pilot the pinned integration tip on one isolated machine with automatic kit upda
 - [ ] **Wording · G4–G5** — Check the plan template and examples for extraction at 250 lines, rejection of a 251-line estimate, size-only overruns, clean restarts, pnpm exceptions, database thresholds and both Directus conditions.
 - [ ] **Live · G1–G5** — Take a real planned item through startup, grill, challenge, sign-off, dispatch, review, merge and main verification with a Sol high Codex lead. Record integration SHA, the first challenge before author response, selected stack lines, all four hooks firing, actual T3 calls, revision order, roles, usage gaps, gate record and merged SHA. Demonstrate a factual question without a child, pure UI going only to Opus, the same architect returning, a simple task and final Opus coverage. Keep private evidence out of the public kit.
 
-## Decisions for the human
+## Decisions
 
-1. Ask at setup only or each new lead thread? **Each interactive thread**, one confirmation.
-2. Which reviews need Opus? **Every final planned implementation**, plus high-tier work where eligible. Prefer Sol builds. With Sonnet, pay for a separate Opus check alongside outside review. Keep ordinary rounds on Sonnet or Sol.
-3. Allow shared-vendor reviewers for mixed high-tier PRs? **Ask once per project and save the answer.** Recommend yes under §D, with exact-head human approval still required.
-4. Allow one backup per role? **Yes, opt in for outages only**, with every use logged.
-5. How large can simple jobs be? **250 changed lines at dispatch.** Keep size-only overruns and restart failures from the base without reusing code.
-6. Ship automatic metering now? **Defer it**, report visible usage and warn at 20% without pausing builds.
-7. Repeat human plan sign-off for typos? **Let the human include wording-only edits at sign-off.** Keep every required blob review.
-8. Keep other package managers? **Only by recorded human exception.** Plan pnpm migrations separately.
-9. Use Directus for either need or both? **Both admin UI and authentication.**
+1. Confirm routing once per new interactive lead thread.
+2. Use Opus for every final planned implementation and high-tier work where eligible. Prefer Sol builds. With Sonnet, pay for a separate Opus check alongside outside review. Keep ordinary rounds on Sonnet or Sol.
+3. Ask once per project about shared-vendor reviews of mixed high-tier PRs and save the answer. Recommend yes under §D. Human approval of the exact head remains mandatory.
+4. Allow one opt-in backup per role for outages only. Log every use.
+5. Limit simple jobs to 250 changed lines at dispatch. Keep size-only overruns and restart failures from the base without reusing code.
+6. Defer automatic metering. Report visible usage and warn at 20% without pausing builds.
+7. Let the human include wording-only edits at plan sign-off. Keep every required blob review.
+8. Keep other package managers only by recorded human exception. Plan pnpm migrations separately.
+9. Use Directus when both a database admin UI and authentication are needed.
