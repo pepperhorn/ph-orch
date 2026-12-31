@@ -842,7 +842,7 @@ PR-local findings|Start the new PR with a full review and fresh IDs and gate inp
 restart dispatch IDs|Use a fresh request ID, update the handoff and row branch, and give the builder the committed handoff by SHA after switching.
 restart push and PR|Use the restart branch throughout C.
 restart log|Log the old PR, writer, head, cause and rounds. Clear the old PR column.
-retry execution actor|In C brief the builder to run `git switch -c <restart branch> <task base>` in its new worktree.
+retry replaces Branch line|In C replace the Branch line with `git switch -c <restart branch> <task base>`, run in the builder's new worktree.
 route at launch|Use LEAD.md routing and capacity. Check §S before launching.
 protection reference|Check Owns, gate protection and tripwires.
 launch logs actual target|Log C with the actual target.
