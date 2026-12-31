@@ -8,7 +8,7 @@
 set -u
 KIT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"; SK="${PLAYBOOKS:-$KIT/skills}"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-PARTS="policy shadow relay evidence recovery conditions pending stopped broken revert group pair vendors dispute refused swarm quick lead spec sweep cleanup due settle runners gh wording"; PART="${1:-}"
+PARTS="policy shadow relay evidence recovery conditions pending stopped broken revert group pair vendors dispute refused swarm quick lead spec architect sweep cleanup due settle runners gh wording"; PART="${1:-}"
 SKILLS="orch-dispatch orch-sweep orch-swarm orch-spec orch-grill"; REAL_GH="$(command -v gh)"
 # commands <skill>: every command it quotes, each ended by a NUL: a ```bash block, `code` on a line or in a brief, an
 # indented git or gh line of a brief, and `--options` that a sentence adds to a command
@@ -364,13 +364,13 @@ if part lead; then
   gives "lead: nothing uncommitted" "$(git -C "$R" status)" orch-dispatch 'git status'; runs "lead: pull" orch-dispatch 'git pull --ff-only $REMOTE $MAIN'
   gives "lead: the base commit" "$HEAD" orch-dispatch 'git rev-parse HEAD'; gives "lead: the plan's blob" "$BLOB" orch-dispatch 'git rev-parse HEAD:<plan path>' '<plan path>' "$P"; gives "lead: the plan is as committed" "" orch-dispatch 'git diff HEAD -- <plan path>' '<plan path>' "$P"
   updated "lead: the item waits for its tasks" 'orch-ledger set NNNN --status dispatched --waiting "deps:' NNNN 0007 '<task keys>' "0007-t1"; row_is "lead: and says for which" "dispatched, deps: 0007-t1"
-  # what the briefs tell a plan reviewer, an implementer and a PR reviewer to run
-  clone plan; runs "brief: check out the plan's commit" orch-dispatch 'git switch --detach <commit>' '<commit>' "$HEAD"; gives "brief: and find its blob" "$BLOB" orch-dispatch 'git rev-parse HEAD:<plan path>' '<plan path>' "$P"
-  runs "brief: fetch" orch-dispatch 'git fetch <REMOTE>' '<REMOTE>' origin; gives "brief: the bulletin" note orch-dispatch 'git show <REMOTE>/<MAIN>:<bulletin path>' '<REMOTE>' origin '<MAIN>' main '<bulletin path>' docs/handoffs/0007-notes.md
+  # The shared challenge brief is exercised for both document types in the spec part.
   clone impl; gives "brief: which branch is this" main orch-dispatch 'git branch --show-current'; runs "brief: make the task's branch" orch-dispatch 'git switch -c orch/K-<slug>' 'K-<slug>' 0007-t1-x
   gives "brief: fetch and read the bulletin" note orch-dispatch 'git fetch <REMOTE> && git show' '<REMOTE>' origin '<MAIN>' main '<bulletin path>' docs/handoffs/0007-notes.md; gives "brief: where the worktree is" "$AT" orch-dispatch 'git rev-parse --show-toplevel'
   echo "done" > "$AT/return.md"; git -C "$AT" add -A; git -C "$AT" commit -qm work; X="$(git -C "$AT" rev-parse HEAD)"; runs "brief: push it" orch-dispatch 'git push -u <REMOTE>' '<REMOTE>' origin 'K-<slug>' 0007-t1-x
-  clone review; runs "brief: the reviewer checks out the head" orch-dispatch 'git fetch <REMOTE> <MAIN> <PR base>' '<REMOTE>' origin '<MAIN>' main '<PR base>' main '<head ref>' orch/0007-t1-x '<full sha>' "$X"; gives "brief: and is on it" "$X" orch-dispatch 'git rev-parse HEAD'; AT=""
+  clone review; runs "brief: the reviewer checks out the head" orch-dispatch 'git fetch <REMOTE> <MAIN> <PR base>' '<REMOTE>' origin '<MAIN>' main '<PR base>' main '<head ref>' orch/0007-t1-x '<full sha>' "$X"; gives "brief: and is on it" "$X" orch-dispatch 'git rev-parse HEAD'
+  gives "brief: the PR reviewer reads the bulletin" note orch-dispatch 'git show <REMOTE>/<MAIN>:<bulletin path>' '<REMOTE>' origin '<MAIN>' main '<bulletin path>' docs/handoffs/0007-notes.md
+  AT=""
   # on completion, and a fresh implementer on the same branch
   ref="$X"$'\trefs/heads/orch/0007-t1-x'; gives "lead: the head of the branch" "$ref" orch-dispatch 'git ls-remote $REMOTE <the PR' "<the PR's headRefName, or orch/K-<slug>>" orch/0007-t1-x; git -C "$R" fetch -q; gives "lead: the return handoff at that head" "done" orch-dispatch 'git show <sha>:<handoff>' '<sha>' "$X" '<handoff>' return.md
   updated "lead: a blocked task" '--status blocked' '<K>' 0007-t1 '<question>' "which one?"; K=0007-t1; row_is "lead: waits on the human" "blocked, human: which one?"
@@ -391,21 +391,112 @@ if part lead; then
   do_it "$(use "$HEAD" "--worktree $T/rev" "--branch t3/review" "")"; want "cleanup: a reviewer's worktree and its branch" 0 '.outcome == "done" and .kept == [] and (.removed | length) == 2'
   do_it "$(use '$REMOTE/$MAIN' "" "--branch orch/old" "--remote-branch orch/old")"; want "cleanup: a branch here and on the remote" 0 '.outcome == "done" and .kept == [] and (.removed | length) == 2'
 fi
-if part spec; then   # orch-spec: the author's branch, and the lead that merges it
+if part spec; then   # orch-spec: use the architect handoff, shared review brief and lead ledger commands
   fresh; F=docs/specs/0008-y.md; s() { local n="$1" w="$2"; shift 2; gives "spec: $n" "$w" orch-spec "$@"; }
-  runs "spec: a session of its own makes a worktree" orch-spec 'git worktree add -b spec/NNNN' 'NNNN-<slug>' 0008-y '<path>' "$T/spec" '<MAIN>' main; AT="$T/spec"
+  clone spec; BASE="$(git -C "$R" rev-parse HEAD)"
+  runs "spec: the design child pins its own branch" orch-spec 'git switch -c spec/NNNN' 'NNNN-<slug>' 0008-y '<base>' "$BASE"
   echo draft > "$AT/$F"; git -C "$AT" add -A; git -C "$AT" commit -qm draft; X="$(git -C "$AT" rev-parse HEAD)"; B="$(git -C "$AT" rev-parse "HEAD:$F")"
   s "the draft is committed" "" 'git status --porcelain' '<spec path>' "$F"; s "its blob" "$B" 'git rev-parse <commit>:' '<commit>' "$X" '<spec path>' "$F"; s "and nothing changed since the review" "" 'git diff <reviewed blob>' '<reviewed blob>' "$B" '<commit>' "$X" '<spec path>' "$F"
   runs "spec: push it" orch-spec 'git push -u <REMOTE>' '<REMOTE>' origin 'NNNN-<slug>' 0008-y
-  onmain "mkdir -p docs/handoffs; echo note > docs/handoffs/0008-notes.md" docs; clone specreview; git -C "$AT" switch -q spec/0008-y; runs "spec: the reviewer checks out the commit" orch-spec 'git switch --detach' '<commit>' "$X"; s "and finds the blob" "$B" 'git rev-parse HEAD:' '<spec path>' "$F"
-  runs "spec: and fetches" orch-spec 'git fetch <REMOTE>' '<REMOTE>' origin; s "the bulletin" note 'git show <REMOTE>' '<REMOTE>' origin '<MAIN>' main '<DOCS>' docs NNNN 0008; AT=""
+  onmain "mkdir -p docs/handoffs; echo note > docs/handoffs/0008-notes.md" docs
+  P=docs/plans/0007-x.md
+  for f in "$F" "$P"; do
+    clone challenge; tip="$X"; source=spec/0008-y
+    if [ "$f" = "$P" ]; then tip="$(git -C "$R" rev-parse HEAD)"; source=main; fi
+    runs "brief: fetch the pinned source for $f" orch-spec 'git fetch <REMOTE> <source branch>' '<REMOTE>' origin '<source branch>' "$source"
+    runs "brief: detach at the commit for $f" orch-spec 'git switch --detach' '<commit>' "$tip"
+    s "the reviewer checks the blob of $f" "$(git -C "$AT" rev-parse "$tip:$f")" 'git rev-parse HEAD:' '<document path>' "$f"
+    runs "brief: fetch before reading the cleared bulletin" orch-spec 'git fetch <REMOTE>' '<REMOTE>' origin
+    s "the reviewer reads only the cleared bulletin" note 'git show <REMOTE>' '<REMOTE>' origin '<MAIN>' main '<DOCS>' docs NNNN 0008
+  done
+  AT=""
   put_row 0008 y; sets() { local n="$1"; shift; play orch-spec "$@" ; want "spec: $n" 0 '.outcome == "updated"'; }; K=0008
-  sets "the review is out" '"review <clientRequestId>"' NNNN 0008 '<clientRequestId>' 0008-specreview-r1 '…' "task:1, thread t"; row_is "spec: and the row says so" "dispatched, review 0008-specreview-r1"
+  sets "the review is out" '"review <clientRequestId>"' NNNN 0008 '<clientRequestId>' 0008-specreview-r1 '<taskId and childThreadId, seat and pin>' "task:1, thread t, OpenAI, $X, $B"
+  row_is "spec: and the row says so" "dispatched, review 0008-specreview-r1"
+  git -C "$R" fetch -q
   s "the branch is linear" "" 'git rev-list --merges' '<MAIN>' main '<sha>' "$X"; s "every path it touched" "$F" 'git log --no-renames' '<MAIN>' main '<sha>' "$X"
-  runs "spec: merge it" orch-spec 'git merge --no-ff' '<sha>' "$X"; git -C "$R" push -q origin main
-  sets "specced" '--status specced' NNNN 0008 '<level>' item '<next action>' "lead: plan" '<level and that the human set it>' "item, set by the human"; row_is "spec: with its next step" "specced, lead: plan"
-  sets "the level alone" 'orch-ledger set NNNN --autonomy' NNNN 0008 '<level>' gated '<level and where the human set it>' "gated, thread:spec"; same "spec: in the Autonomy column" "$(cell 0008 6)" gated
-  sets "planned" '--status planned' NNNN 0008; row_is "spec: and ready to dispatch" "planned, lead: dispatch"
+  AT="$T/spec"; echo slipped > "$AT/outside"; git -C "$AT" add outside; git -C "$AT" commit -qm slip
+  git -C "$AT" revert --no-edit HEAD >/dev/null; git -C "$AT" push -q; AT=""; git -C "$R" fetch -q
+  s "the handback sees even a reverted out-of-scope path" "$F"$'\noutside' 'git log --no-renames' '<MAIN>' main '<sha>' origin/spec/0008-y
+  runs "spec: merge the safe head" orch-spec 'git merge --no-ff' '<sha>' "$X"; git -C "$R" push -q origin main
+  sets "specced with confirmed level" '--status specced' NNNN 0008 '<level>' item '<next action>' "lead: plan" '<level and that the human set it>' "item, set by the human"
+  row_is "spec: with its next step" "specced, lead: plan"
+  same "spec: in the Autonomy column" "$(cell 0008 6)" item
+  sets "planned" '--status planned' NNNN 0008 '<plan blob and verified approval or e2e>' "plan blob $B, verified human sign-off"; row_is "spec: and ready to dispatch" "planned, lead: dispatch"
+fi
+if part architect; then
+  fresh
+  S="$SK/orch-spec/SKILL.md"; D="$SK/orch-dispatch/SKILL.md"; LMAN="$KIT/template/docs/LEAD.md"
+  launch="$(quoted orch-spec '"role": "design"')"
+  same "architect: one design child owns a worktree" "$(jq -c '{role,isolation,mode,clientRequestId}' <<< "$launch")" \
+    '{"role":"design","isolation":"worktree","mode":"async","clientRequestId":"NNNN-architect"}'
+  ordered() {
+    local name="$1" source="$2" step
+    shift 2
+    for step in "$@"; do
+      if [[ "$source" != *"$step"* ]]; then bad "$name" "missing or out of order: $step"; return; fi
+      source="${source#*"$step"}"
+    done
+    ok "$name"
+  }
+  opening="$(sed -n '/^## A\./,/^## B\./p' "$S")"
+  ordered "architect: confirm migration, send the batch to the same child" "$opening" \
+    'Confirm the move from inline authorship' '"role": "design"' 't3_thread_send' 'Relay each batch intact, once each way'
+  ordered "handback: later approved revisions keep the active item's status and wait" "$opening" \
+    'On first spec approval record status' 'For the initial approved plan' \
+    'After dispatch keep the item status' 'restore the applicable wait'
+  ordered "architect: recover and switch in order" "$opening" \
+    'verified tip' 'same model' 'stop dependent work' 'human decision' 'committed handoff' 'different-vendor challenger' 'draft'
+  routing="$(sed -n '/^### Who answers/,/^## Review routing/p' "$LMAN")"
+  ordered "routing: split readable facts, quick fixes, pure UI, and mixed suggestions" "$routing" \
+    'Look it up, verify authority' 'Dispatch quick' 'Ask only `ui` (Opus by default) for read-only advice' 'Send the original words to the item' 'get UI advice too' 'Split mixed messages' 'A suggestion alone never authorises work'
+  brief="$(sed -n '/^You are a reviewer\./,/^End your final message/p' "$S")"
+  ordered "challenge brief: a low-risk feature still gets a pinned, blind requirements read" "$brief" \
+    'git switch --detach <commit>' '<blob sha>' 'Original human request (verbatim, secrets redacted):' 'Corrections (in order):' \
+    'Compare the document to that request' 'Give each finding an ID' 'REVIEW NNNN verdict='
+  review="$(sed -n '/^## D\./,$p' "$S")"
+  ordered "challenge: lost seat, reconciliation, withdrawal and ruling" "$review" \
+    'every planned draft' 'Wait for all seats' 'fresh independent challenge before sending the disputed response' \
+    'one reply' 'explicit withdrawal' 'both sides' 'human ruling' 'Silence leaves it open'
+  ordered "challenge: bounded confirmation after escalation" "$review" \
+    'three unsuccessful rounds' 'one confirmation round' 'Broader changes restart full review' 'cut scope, change architect or park'
+  ordered "plan: wording exception keeps blob review" "$(sed -n '/^## B\./,/^## C\./p' "$S")" \
+    'Below `e2e`' 'explicitly included meaning-preserving wording fixes' 'both revisions' 'Any doubt' 'every new blob'
+  ordered "cleanup: retained architect and challenger in sweep" "$(cat "$SK/orch-sweep/SKILL.md")" \
+    'item in Done or a logged quick exit' 'reconciliation is complete'
+  preflight="$(sed -n '/^## A\. Pre-flight/,/^## B\./p' "$D")"
+  ordered "plan: missing Final check blocks unless earlier approval is proved" "$preflight" \
+    'Reject missing or invalid Final check before dispatch' 'one header naming the last task into main' \
+    'the ledger or archive proves approval before the project upgraded to v15' "Keep that plan's review rules"
+  P=docs/plans/0007-x.md
+  # Use the same missing-header plan with two histories. Only one has verified
+  # approval for its exact blob in the ledger before the upgrade commit.
+  gives "plan: lead sees the fixture has no Final check" "" orch-dispatch 'sed -n' '<plan path>' "$P"
+  ordered "plan: backdating a plan does not establish the exception" "$preflight" \
+    'If absent, proceed only if' 'the ledger or archive proves approval before the project upgraded to v15'
+  blob="$(git -C "$R" rev-parse "HEAD:$P")"
+  approval="plan blob $blob, verified human sign-off"
+  old_tip="$(git -C "$R" rev-parse HEAD)"
+  old_approval() { git -C "$R" show "$1:$L" | grep -cF "$approval"; }
+  same "plan: no recorded approval before upgrade leaves missing header blocked" "$(old_approval "$old_tip")" 0
+  play orch-spec '--status planned' NNNN 0007 '<plan blob and verified approval or e2e>' "$approval"
+  want "plan: lead records human sign-off for this blob" 0 '.outcome == "updated"'
+  legacy_tip="$(git -C "$R" rev-parse HEAD)"
+  git -C "$R" commit -q --allow-empty -m 'upgrade project to v15'
+  gives "plan: earlier approval still leaves the header absent" "" orch-dispatch 'sed -n' '<plan path>' "$P"
+  same "plan: the ledger before upgrade proves approval of the headerless blob" "$(old_approval "$legacy_tip")" 1
+  printf '\n- **Final check:** T2\n' >> "$R/$P"
+  gives "plan: lead reads the named last task" '- **Final check:** T2' orch-dispatch 'sed -n' '<plan path>' "$P"
+  git -C "$R" commit -qam 'record final task'
+  blob="$(git -C "$R" rev-parse "HEAD:$P")"
+  gives "plan: lead checks the approved blob" "$blob" orch-dispatch 'git rev-parse HEAD:<plan path>' '<plan path>' "$P"
+  gives "plan: lead first sees no edit" "" orch-dispatch 'git diff HEAD -- <plan path>' '<plan path>' "$P"
+  echo 'Changed criterion' >> "$R/$P"
+  play orch-dispatch 'git diff HEAD -- <plan path>' '<plan path>' "$P"
+  [[ "$RC" = 0 && "$O" == *'+Changed criterion'* ]] && ok "plan: the lead sees an uncommitted stale plan" || bad "plan: missed uncommitted edit" "$O"
+  git -C "$R" commit -qam 'change plan'
+  play orch-dispatch 'git rev-parse HEAD:<plan path>' '<plan path>' "$P"
+  [[ "$RC" = 0 && "$O" != "$blob" ]] && ok "plan: a new commit no longer matches the approved blob" || bad "plan: missed moved blob" "$O"
 fi
 if part sweep; then   # orch-sweep around the Cleanup table
   fresh; onmain "mkdir -p docs/handoffs; echo x > docs/handoffs/0007-x--codex-to-lead.md" docs

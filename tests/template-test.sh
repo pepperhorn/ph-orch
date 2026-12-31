@@ -64,7 +64,7 @@ done
 # sub <heading> → the body of one "### " section of LEAD.md
 sub() { awk -v h="### $1" '$0 == h { on = 1; next } /^##/ { on = 0 } on' "$L"; }
 o="$(grep '^### ' "$L" | paste -sd'|')"
-[ "$o" = "### What you do inline, and what you dispatch|### Routes (customise in \`.ph-orch.json\`; T3 \`delegate_task\` targets)|### Findings|### Merge policy|### Human approval|### Stops" ] \
+[ "$o" = "### What you own|### Routes (customise in \`.ph-orch.json\`; T3 \`delegate_task\` targets)|### Who answers|### Findings|### Merge policy|### Human approval|### Stops" ] \
   && ok "policy: LEAD.md has the subsections" || bad "policy: LEAD.md has the subsections" "$o"
 sub "Merge policy" > "$T/policy"; sub "Human approval" > "$T/approval"; sub Stops > "$T/stops"; sub Findings > "$T/findings"
 while IFS= read -r row; do has "policy: row: $(cut -d'|' -f2,3 <<< "$row" | xargs)" "$T/policy" "$row"; done <<'ROWS'
@@ -112,6 +112,11 @@ o="$(awk '/^##/{t = /^### T[0-9]/ ? $2 : ""; if (t) n[t] = 0} t && /^- \*\*Stand
 [ "$o" = "T1=1 T2=1" ] && ok "plan: each task has one Stands alone line" || bad "plan: each task has one Stands alone line" "$o"
 
 hasnt "split: CLAUDE.md doesn't cite the old §5a" "$O/CLAUDE.md" '§5a'
+plan="$O/docs/plans/_TEMPLATE.md"
+has "plan: last task into main is named" "$plan" '- **Final check:** T2'
+has "spec: gate-readable draft starts the Status value" "$O/docs/specs/_TEMPLATE.md" '- **Status:** draft'
+has "spec: the architect is the author" "$O/docs/specs/_TEMPLATE.md" '- **Author:** <architect>'
+hasnt "plan: new tasks have no v14 overrides" "$plan" '^-[[:space:]]+\*\*Route:|Kind:.*(arch|perf)'
 has "split: CLAUDE.md sends the lead to LEAD.md" "$O/CLAUDE.md" 'docs/LEAD.md'
 has "gemini: GEMINI.md points at AGENTS.md" "$O/GEMINI.md" '@./AGENTS.md'
 
@@ -122,8 +127,8 @@ done
 o="$(section "$L" Autonomy | grep -F 'Where authorisation comes from')"
 [[ "$o" == *"for the autonomy level only"*t3_thread_read*"Any other end-to-end authorisation given there still needs your thread or a verified relay"* ]] \
   && ok "autonomy: a spec session can set the level and nothing else" || bad "autonomy: a spec session can set the level and nothing else" "$o"
-o="$(section "$L" Autonomy | grep -F -- '- **Reviewer worktree**')"; [[ "$o" == *"local branch"*"recorded the verdict"* ]] \
-  && ok "cleanup: reviewer worktree goes once the verdict is recorded" || bad "cleanup: reviewer worktree goes once the verdict is recorded" "$o"
+o="$(section "$L" Autonomy | grep -F -- '- **Reviewer worktree**')"; [[ "$o" == *"local branch"*"for PRs remove them"*"after recording the verdict"*"For challenges wait until reconciliation"* ]] \
+  && ok "cleanup: PR reviewers stay through verdict and challengers through reconciliation" || bad "cleanup: PR reviewers stay through verdict and challengers through reconciliation" "$o"
 o="$(section "$L" Autonomy | grep -F -- '- **Implementer worktree**')"; [[ "$o" == *'`t3/…`'*"only after the PR has merged"*"contained in the reviewed SHA"*'`changes-requested` included, never removes'* ]] \
   && ok "cleanup: implementer worktree goes only after the merge" || bad "cleanup: implementer worktree goes only after the merge" "$o"
 o="$(section "$L" "Ledger rules")"; [[ "$o" == *"read its ledger row and every document the row links"*"missing, stop"* ]] \
@@ -169,7 +174,7 @@ has "handoff: bulletin path" "$H" 'docs/handoffs/NNNN-notes.md'
 has "agents: implementer RESULT line" "$IMP" "$RESULT"
 has "agents: implementer QUESTION line" "$IMP" "$QUESTION"
 has "agents: AGENTS.md QUESTION line" "$T/s7" "$QUESTION"
-has "agents: spec author may dispatch only the spec review" "$A" 'The one thing it may dispatch is the read-only, different-vendor spec review'
+has "agents: architect owns docs, lead launches challenges" "$A" 'Writes only those and its spec handoffs. The lead launches reviews.'
 o="$(grep -E '^7\. ' "$IMP")"; [[ "$o" == *"bulletin again"*"repeat steps 5 and 6"* ]] && grep -qE '^5\. \*\*Self-check' "$IMP" && grep -qE '^6\. .*orch-deslop' "$IMP" \
   && ok "agents: a bulletin edit repeats self-check and deslop" || bad "agents: a bulletin edit repeats self-check and deslop" "$o"
 has "agents: implementer self-check" "$IMP" 'Self-check: <n> found and fixed'
@@ -995,8 +1000,10 @@ o="$(grep '^[12]\. ' "$T/preflight" | head -2)"; [[ "$o" == *'"Levels that diffe
   && ok "autonomy: pre-flight settles the level before the plan gate, not from the log" || bad "autonomy: pre-flight settles the level before the plan gate, not from the log" "$o"
 section "$SK/orch-spec/SKILL.md" "D. Spec review (before approval)" > "$T/specreview"; section "$SK/orch-dispatch/SKILL.md" "E. Review rounds (on the PR)" > "$T/prreview"
 BLOCKED="\`BLOCKED\` (with \`url=none\`) is only for a review you couldn't do at all, such as a commit that won't check out. Give the reason above the line."
-for f in "$SK/orch-review/SKILL.md" "$KIT/template/.claude/agents/orch-reviewer.md" "$T/preflight" "$T/prreview" "$T/specreview"; do has "kit: one BLOCKED rule: $(basename "$f")" "$f" "$BLOCKED"; done
-for f in "$T/preflight" "$T/specreview"; do has "kit: $(basename "$f") brief: lead thread" "$f" 'Lead thread: <lead thread id'; grep -qE 'Bulletin: .*git show <REMOTE>/<MAIN>:' "$f" && ok "kit: $(basename "$f") brief: bulletin" || bad "kit: $(basename "$f") brief: bulletin"; done
+for f in "$SK/orch-review/SKILL.md" "$KIT/template/.claude/agents/orch-reviewer.md" "$T/prreview" "$T/specreview"; do has "kit: one BLOCKED rule: $(basename "$f")" "$f" "$BLOCKED"; done
+has "kit: shared challenge brief has lead thread" "$T/specreview" 'Lead thread: <lead thread id'
+has "kit: shared challenge brief has bulletin" "$T/specreview" 'git show <REMOTE>/<MAIN>:'
+has "kit: pre-flight sends plan reviewers to the shared brief" "$T/preflight" 'The lead runs orch-spec §D'
 [ "$(cat "$KIT/VERSION")" = v14 ] && grep -qF '**Kit v14**' "$KIT/README.md" && ok "kit: v14 in VERSION and the README" || bad "kit: v14 in VERSION and the README"
 
 echo "---"; echo "$pass passed, $fail failed"

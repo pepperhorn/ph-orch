@@ -1,8 +1,8 @@
 # NNNN — <Title>
 
-- **Status:** draft | approved
+- **Status:** draft
 - **Ledger:** NNNN · **Plan:** ../plans/NNNN-<slug>.md
-- **Author:** lead · **Date:** YYYY-MM-DD
+- **Author:** <architect> · **Date:** YYYY-MM-DD
 - **Autonomy:** gated | item | e2e
 <!-- Autonomy: how far the lead runs without asking. The human picks it when approving the spec; the default is gated. See LEAD.md §Autonomy. -->
 

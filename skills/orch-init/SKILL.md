@@ -133,7 +133,7 @@ After the upgrade commit, offer migration in the startup batch. Decline or silen
 Only when the project still has the old shape, and with the user's OK:
 - **No `Waiting on` column (v2 ledger).** The script refuses until it exists, so ask before you run it. If the user declines, the project stays on its old kit version. Add it right after `Status` (header, separator, and a cell in every row). Fill each Active row: `child <clientRequestId>` or `review <clientRequestId>` if a task is in flight, `ci` if you're watching checks, `human: <why>` if it waits on them, otherwise `lead: <next action>`. Add the `Waiting on` and `Type` legend lines from the template under the Status line. If there's no `## Suggestions` section, add it (with `Last health scan: never`) above `## Log`. Commit it, then run the script.
 - **Pinned models (before v6).** For each `_MODEL` that is a pinned id, propose the matching sentinel (`gpt-*-sol` → `latest:sol`, `claude-sonnet-*` → `latest:sonnet`, `claude-opus-*` → `latest:opus`). Keep any pin the user wants, and leave ids with no obvious family alone.
-- **A spec author named in a repo-local rule (before v12).** Propose that route as `SPEC_*` and offer to remove the duplicated rule text.
+- **A spec author named in a repo-local rule (before v12).** Carry that pin into the architect offer. Preserve saved `SPEC_*` triples and offer to remove duplicate text.
 
 ## 4. CI runners and context pruning
 
@@ -177,7 +177,7 @@ If GBrain is available, create or update the project page (`GBRAIN_PROJECT`) wit
 After an upgrade report the change, runner findings and questions. Say that **every merge now waits for the user, small PRs included, until they move `AUTO_MERGE_STAGE` up**. Ask gate questions first, then routing and other offers. On setup show recipients, the lead harness and doc paths.
 
 - `shadow` records gate decisions. Only they raise the stage. `first` permits low-risk PRs up to 250 lines with `MERGE_DEPLOYS: no`. `full` uses `AUTO_MERGE` and permits low-risk deploy merges up to 250 lines.
-- Describe a feature to start the grill and spec, then plan review where required, dispatch and PR review. `orch-grill` alone tests an idea. Small fixes use the quick lane. For swarms, use `orch-swarm NNNN` with human OK or `e2e`. Up to four implementers land shards into the integration branch before the final PR.
+- Describe a feature to work with one architect through grill, spec and plan. The lead relays and launches the reviews (orch-spec). Use read-only orch-grill to test an idea. Small fixes use the quick lane. For swarms, use `orch-swarm NNNN` with human OK or `e2e`. Up to four implementers land shards into the integration branch before the final PR.
 - The lead keeps the ledger, suggestions, GBrain and health scan (`SCAN_DAYS`). A spec author may search GBrain. Suggestions wait for approval outside the quick lane. `orch-sweep` picks up waiting work, untracked PRs and small issues. "Handoff to" writes a handoff.
 - Run `$KIT/install.sh` once per machine for hooks and commands including `orch-cleanup`. It is idempotent. Claude and Codex get SessionStart, guard, post and Stop hooks. Codex asks for trust. Gemini gets skills only. Disable hooks for a repo via `.git/ph-orch-noguard` or a session with `PH_ORCH_GUARD=0`.
 - The autonomy levels (`gated`, `item`, `e2e`), set per item when approving its spec, the tripwires that stop the lead at any level, and the merge policy, which caps every level

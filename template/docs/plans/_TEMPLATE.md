@@ -3,6 +3,8 @@
 - **Spec:** ../specs/NNNN-<slug>.md
 - **Base:** <main branch> @ <commit>
 - **Verification (whole item):** `<cmd>`
+- **Final check:** T2
+<!-- Name the task whose PR enters main last (the integration task for a swarm). -->
 
 ## Approach
 <!-- A short architecture sketch. Link any ADRs. -->
@@ -17,9 +19,8 @@
 ### T1 — <name>
 - **Depends on:** —
 - **Stands alone:** yes | no, with <tasks>
-- **Kind:** impl (default) | ui | arch | perf
+- **Kind:** impl | ui
 - **Risk:** low | high (required for swarm shards)
-- **Route:** <optional override, e.g. implement (alt)>
 - **Owns:** `src/foo/**`, `tests/foo/**`
 - **May read:** anything
 - **Acceptance:** AC1, AC2 (from the spec) + task-specific checks
@@ -29,7 +30,7 @@
 ### T2 — <name>
 - **Depends on:** T1
 - **Stands alone:** yes | no, with <tasks>
-- **Kind:** impl (default) | ui | arch | perf
+- **Kind:** impl | ui
 - **Risk:** low | high (required for swarm shards)
 - **Wave verify:** <integration task of a swarm only; the lead runs a wave's list once all its shards have merged>
   - Wave 1: `<cmd>`, `<cmd>`
