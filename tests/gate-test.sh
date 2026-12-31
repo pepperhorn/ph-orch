@@ -5,7 +5,7 @@
 set -u
 KIT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-PARTS="races evidence recover merge record stops stops-reverts approval kinds related related-group protected protected-globs size limits limits-stages findings findings-prose reviews reviews-two history settings
+PARTS="races evidence recover merge record stops stops-reverts approval kinds related related-group protected protected-globs size limits limits-stages findings findings-prose reviews reviews-two reviews-v15 history settings
   table-off-low table-off-medium table-off-high table-small-low table-small-medium table-small-high table-policy-low table-policy-medium table-policy-high"; PART="${1:-}"
 if [ -z "$PART" ]; then
   n=0; for p in $PARTS; do [ $((n += 1)) -le "${GATE_TEST_JOBS:-$(nproc)}" ] || wait -n; bash "$0" "$p" > "$T/$p.log" 2>&1 & done; wait
@@ -185,6 +185,67 @@ put_event() { # <n> <jq object>: an event on another PR, for its head unless the
 template
 
 # --- parts
+if part reviews-v15; then
+  by_writer() { # actual writer, lines, first vendor, optional second vendor
+    fresh; lines "$2"
+    log "implementer: thread thread:impl, $1"
+    input --arg v "$1" '.implementer.vendor = $v | .justification = "One atomic change"'
+    gate size 1 --input "$IN"
+    want "v15: $1 at $2 lines is sized" 0 ".size.total == $2 and .reviewsNeeded == $((1 + ($2 > 500)))"
+    review a 1 "$3"
+    if [ -n "${4:-}" ]; then review b 1 "$4"; fi
+  }
+  by_writer OpenAI 500 Anthropic; yes "v15: Sol ordinary or final first seat"
+  by_writer OpenAI 501 Anthropic DeepSeek; yes "v15: Sol with a fresh outside second seat"
+  by_writer Anthropic 501 OpenAI DeepSeek; yes "v15: Sonnet or Opus with outside seats"
+  by_writer DeepSeek 501 Anthropic OpenAI; yes "v15: DeepSeek with two outside seats"
+  by_writer alibaba 501 Anthropic DeepSeek; yes "v15: Qwen with two outside seats"
+  mixed() {
+    by_writer unknown "$@"
+    log "writers: openai and anthropic"
+  }
+  exact_approval() { input --arg s "$SHA" '.humanApproval = {source:"thread", quote:"Merge PR 1", pr:1, sha:$s}'; }
+  mixed 500 DeepSeek
+  only "v15: one outside seat still needs human approval for mixed code" human reviewer-vendor
+  exact_approval; check; want "v15: mixed approval at the exact head" 0 '.outcome == "allowed" and .by == "human"'
+  change 'sed -i "1s/^/moved /" src/new.js'; review a 2 DeepSeek '' approve full
+  no "v15: mixed routing and a current review cannot carry approval to a new head" human approval-invalid
+  mixed 501 DeepSeek
+  log "final assessment: thread thread:assessment, anthropic, sha=$SHA, clear"
+  exact_approval; no "v15: human approval and a separate assessment cannot fill the second seat" not-ready reviews-needed
+  review b 1 Anthropic; check; want "v15: mixed pair with human approval" 0 '.outcome == "allowed" and .by == "human"'
+  change 'sed -i "1s/^/moved /" src/new.js'
+  exact_approval; no "v15: an approval of the moved head cannot waive stale reviews" not-ready review-stale
+  review a 2 DeepSeek '- [R2a-1] blocker — app — src/new.js:1 — original requirement unmet' changes-requested full
+  review b 2 Anthropic '' approve full
+  no "v15: neither a current-head approval nor the other seat can waive a blocker" not-ready blocker-open
+  # With no separate namespace the review brief falls back to seat a's IDs.
+  assessment_id="$(sed -n 's/^Assessment IDs: `\([^\`]*\)`\..*/\1/p' "$KIT/skills/orch-dispatch/SKILL.md")"
+  assessment_id="${assessment_id:-R<N>a-<n>}"
+  assessment_id="${assessment_id//<N>/1}"; assessment_id="${assessment_id//<n>/1}"
+  assessment_collision() {
+    fresh; lines 501
+    input '.implementer.vendor = "anthropic" | .justification = "One atomic change"'
+    log "implementer: thread thread:impl, anthropic"
+    review a 1 OpenAI '- [R1a-1] blocker — app — src/new.js:1 — missing check' changes-requested
+    review b 1 DeepSeek
+    log "final assessment $assessment_id at $SHA: independent issue"
+    review a 2 OpenAI
+    review b 2 DeepSeek "$1"
+    check
+    want "$2" 2 '.outcome == "not-ready" and any(.reasons[]; .code == "blocker-open") and (.findings | length == 1 and .[0].id == "1/R1a-1" and .[0].state == "open")'
+  }
+  assessment_collision "Coverage: $assessment_id is outside this assessment's scope." "v15: prose assessment answers leave the PR blocker open"
+  assessment_collision "- [$assessment_id] withdrawn — assessment issue only" "v15: even a review-shaped assessment answer cannot close a PR blocker"
+  for size in 500 501; do
+    mixed "$size" Anthropic OpenAI
+    only "v15: mixed outside outage at $size still needs a human" human reviewer-vendor
+    exact_approval; check; want "v15: mixed outage pair at $size with approval" 0 '.outcome == "allowed" and .by == "human"'
+  done
+  mixed 501 DeepSeek DeepSeek
+  only "v15: no shared-vendor consent, two fresh outside sessions" human reviewer-vendor
+  exact_approval; check; want "v15: two outside sessions still need the exact-head approval" 0 '.outcome == "allowed" and .by == "human"'
+fi
 if part settings; then
   . "$T/kit/hooks/lib.sh"
   while IFS= read -r c; do

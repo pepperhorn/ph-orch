@@ -85,7 +85,7 @@ o="$(for c in Review Findings Tests Record; do grep -qF -- "- **$c:**" "$T/polic
 o="$(for k in AUTO_MERGE AUTO_MERGE_MAX_LINES AUTO_MERGE_STAGE AUTO_MERGE_RESUMED MERGE_DEPLOYS VERIFY_CONFIRMED PROTECTED_PATHS REQUIRED_CHECKS VERIFY_CMD; do grep -qF "\`$k\`" "$T/policy" || echo "$k"; done)"
 [ -z "$o" ] && ok "policy: names every gate setting" || bad "policy: names every gate setting" "$o"
 has "policy: over 500 lines, two approvals whatever the risk" "$T/policy" 'or from two when the total is over 500 lines, whatever the risk'
-section "$L" "Review routing and tiers" > "$T/routing"; has "policy: one vendor can give both reviews if the human decides" "$T/routing" 'the second review may be another session from it, and the human decides the merge'
+section "$L" "Review routing and tiers" > "$T/routing"; has "policy: one independent vendor can give both reviews if the human decides" "$T/routing" 'If only one target resolves, use two fresh sessions of it. Label the single-vendor pair and require human merge approval.'
 has "policy: above 250 lines only Tests: targeted counts" "$T/policy" "didn't answer \`Tests: targeted\`, \`Scope: inside\` and \`Protected: none\`. Up to 250 lines, \`Tests: relevant\` is enough"
 has "policy: without CI, the confirmed command runs real tests" "$T/policy" 'confirmed that `VERIFY_CMD` runs real tests, not only lint'
 has "policy: deploys on merge wait for stage full" "$T/policy" 'At stage `full`, `yes` allows only low-risk PRs of up to 250 lines'
