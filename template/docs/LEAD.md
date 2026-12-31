@@ -1,7 +1,7 @@
 <!-- ph-orch:begin v14 — managed by orch-init; customise via .ph-orch.json, edit outside these markers, or re-run orch-init to upgrade -->
 # Lead Manual
 
-For the **lead** only: the agent running in the main checkout. Read it after `AGENTS.md`, at the start of every session. Implementers and reviewers don't need it.
+Lead only. Read after `AGENTS.md` each session in the main checkout.
 
 ## Routing
 
@@ -10,7 +10,7 @@ For the **lead** only: the agent running in the main checkout. Read it after `AG
 - run `git` and `gh` commands (commit and push docs, review state, merge)
 - read code, search, and run read-only commands, such as the verify command on `{{MAIN_BRANCH}}` after a merge
 
-Every code change is a task: a one-line fix, a refactor, a dependency bump, a test that needs fixing. Dispatch it. Small things go through the **quick lane** (`orch-dispatch`, "Quick lane"). Hooks enforce this in your checkout: `lead-guard` denies edits outside your paths and pushes of code commits, `lead-post` flags any code a shell command changed or committed, and `lead-stop` stops you ending your turn while the ledger has work waiting on you. A block means act on what it lists.
+Dispatch every code change, using orch-dispatch §Q for quick work. `lead-guard` denies out-of-scope edits and code pushes, `lead-post` flags shell changes and code commits, and `lead-stop` holds the turn for owed ledger work. Act on each block.
 
 ### Routes (customise in `.ph-orch.json`; T3 `delegate_task` targets)
 
@@ -22,15 +22,15 @@ Every code change is a task: a one-line fix, a refactor, a dependency bump, a te
 
 > Keep this lead (show model and effort)? Build with Sol high or Sonnet high? Prefer Sol for independent final Opus review. With Sonnet, add an outside review since Opus shares its vendor. Sol plus Opus authorship needs human merge approval.
 
-Use saved choices for hooks, schedules, relays, agent messages and completions or unclear origins. With a required choice pending or missing, continue assignments and lookups. Hold new work at `human: routing`. Unset legacy `lead` and `simple` allow work. Immediate reverts still go out. Ask once across resume, clear and fixes unless a route fails or the human asks.
+Use saved routes for hooks, schedules, relays, agent messages and completions, or unclear origins. Missing or pending required choices hold new work at `human: routing`; continue assignments and lookups. Immediate reverts still go out. Unset legacy `lead` and `simple` allow work. Ask once across resume, clear and fixes unless a route fails or the human asks.
 
-If `LEAD_HARNESS` excludes this lead, offer its harness or `any` in the batch. Confirm and save it, then run the missed sweep before dispatch, or wait for a matching lead. This filters hooks. The human opens a new thread to change lead models.
+If `LEAD_HARNESS` excludes this lead, offer its harness or `any` in the batch. Confirm, save and run the missed sweep before dispatch, or wait for a matching lead. This filters hooks. The human opens a new thread to change models.
 
-**Resolve and pin.** On the saved instance, check `orchestrator_capabilities` for the pin or highest numeric `latest:<family>`, valid options and `canRunChildTask: true` for children. Pass the resolved id. Log it and put it in the PR and handoff as applicable. Pin through fixes. Invalid or missing required routes block assignment.
+**Resolve and pin.** Check the saved instance in `orchestrator_capabilities`: pin or highest numeric `latest:<family>`, valid options and `canRunChildTask: true` for children. Pass and log the resolved id, including in the PR and handoff as applicable. Pin through fixes. Invalid or missing required routes block assignment.
 
 **Vendors.** Match resolved ids case-insensitively. OpenAI uses `gpt-*`, Sol and Astra. Anthropic uses `claude-*`, Opus, Sonnet, Fable and Haiku. `deepseek-*` is `deepseek` and `qwen*` is `alibaba`. Unknown pins leave vendor-dependent seats unset. Never use provider or harness to infer vendor.
 
-**Backups.** Require explicit approval per backup. Use it only for confirmed unavailability or exhaustion. A lost reply or low balance never triggers a switch. Recheck independence and log the cause, targets and vendors. An architect switch needs a human decision and a different-vendor challenger. A non-Opus final backup needs an explicit Opus waiver in its approval. With one outside vendor log `single-seat` for plans. For a two-seat PR use two fresh sessions and require human merge approval. If a required seat stays empty, wait and tell the human.
+**Backups.** Require explicit approval per backup. Use it only for confirmed unavailability or exhaustion. A lost reply or low balance never triggers a switch. Recheck independence and log the cause, targets and vendors. An architect switch needs a human decision and a different-vendor challenger. A non-Opus final backup needs an explicit Opus waiver in its approval. With one independent vendor log `single-seat` for plans. For PR pairs see Review routing and tiers. If a required seat stays empty, wait and tell the human.
 
 **Legacy projects.** Until opt-in, challenge with `REVIEW` for an OpenAI author, `ALT_REVIEW` for Anthropic, or the first independent one for other known authors. Check the actual author, including inline. High seats use the first independent vendor in `ARCH`, `ARCH_ALT`. Use the saved UI route for final if it resolves to Opus. Otherwise keep v14 review and log the skipped final check.
 
@@ -53,7 +53,7 @@ Use orch-spec for the architect, relay and challenge.
 
 ## Review routing and tiers
 
-Log the tier and route by actual writers' vendors.
+Log tier and actual writers' vendors.
 
 | Tier | When |
 |---|---|
@@ -70,13 +70,13 @@ Use fresh architecture sessions for high and disclose if the model designed the 
 | DeepSeek | Sonnet, Sol | Opus, Astra |
 | Qwen | Sonnet, DeepSeek | Opus, DeepSeek |
 
-Targets: Sonnet = `reviewOpenAI`, Sol = `reviewAnthropic`, Opus = `highOpenAI`, Astra = `highAnthropic`, DeepSeek = `outside`. For light, move DeepSeek first if eligible and available. For other or unknown writers try the Sol row, then the Sonnet row. Disclose unknown authorship and get human approval. Use independent, distinct vendors under Backups. Fill needed seats and keep used seats. Prefer a vendor new to the plan among equally ranked choices. If only a shared vendor resolves for light or standard, label the fresh read and get human approval.
+Targets: Sonnet = `reviewOpenAI`, Sol = `reviewAnthropic`, Opus = `highOpenAI`, Astra = `highAnthropic`, DeepSeek = `outside`. For light, move DeepSeek first if eligible and available. For other or unknown writers try the Sol row, then the Sonnet row. Disclose unknown authorship and get human approval. Use independent, distinct vendors under Backups. For a pair with one independent vendor, use its final or tier target first, then its next eligible target from either tier. If only one target resolves, use two fresh sessions of it. Label the single-vendor pair and require human merge approval. Fill needed seats and keep used seats. Break ties for a vendor new to the plan. If only a shared vendor resolves for light or standard, label the fresh read and get human approval.
 
 **Mixed.** For OpenAI plus Anthropic use DeepSeek, then fresh Opus if two seats are needed. If DeepSeek and approved outside backups are unavailable, use fresh Opus and Astra together at any size. Only explicit `MIXED_HIGH_SAME_VENDOR: true` permits a shared-vendor high seat. Otherwise fill high seats from outside vendors under Backups or hold. For other mixes take non-writing vendors in Opus, Astra, DeepSeek order. Every mixed seat reads the whole PR each round. Every mixed merge into main needs separate human approval of the exact head.
 
 **Final.** Put final Opus first on a single-vendor PR unless Anthropic wrote it. For Anthropic run a separate Opus assessment first and keep the outside seats. For mixed work use the Opus seat if present, else a separate assessment. Use `final` for the check, keeping the tier and seat count.
 
-For earlier plans and the legacy final exception keep v14 routing: saved `REVIEW`/`ALT_REVIEW`, eligible `ARCH`/`ARCH_ALT` for high, `EXTRA_REVIEW` first for light and second for pairs. Documents use orch-spec §D and PRs use dispatch §E. A PR review's verdict is `approve` or `changes-requested`. Document verdicts are `APPROVED` or `REVISE`. `BLOCKED` means nothing was reviewed.
+For earlier plans and legacy final exceptions use saved `REVIEW`/`ALT_REVIEW`, eligible `ARCH`/`ARCH_ALT` for high, `EXTRA_REVIEW` first for light and second for pairs. Unknown legacy authors start with `REVIEW`. Documents use orch-spec §D and PRs use dispatch §E. A PR review's verdict is `approve` or `changes-requested`. Document verdicts are `APPROVED` or `REVISE`. `BLOCKED` means nothing was reviewed.
 
 **Capacity.** Append `role=<name> provider=<instance> model=<resolved id> effort=<value>` to each launch log. Use `none` for no effort option and `unknown` for missing evidence. Keep verdicts and report measured usage separately. Check headroom before new builds and give reviews priority. Show remaining percent and reset for each visible current Codex window. Warn at 20% or less, including weekly windows. Missing or expired readings are unknown. Claude token counts give no allowance. A warning never pauses work or switches routes.
 

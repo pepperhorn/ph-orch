@@ -115,11 +115,11 @@ input_json() { # <round> <seat> <coverage> <thread> <vendor> <quote>: the skill'
 }
 recorded_pr() { play orch-dispatch 'orch-ledger set <K> --pr' '<K>' "$1" '<url>' "$2"; is 0 '.outcome == "updated"' || bad "D: record the PR of $1" "$O"; }
 launched() { # [thread] [vendor]: the implementer is dispatched and opens PR 1, both recorded as in C and D
-  do_it "$(fill "$(quoted orch-dispatch 'orch-ledger set <K> --status dispatched')" '<K>' "$K" '<clientRequestId>' "$K-impl-r1" '<taskId>' task:1 '<childThreadId>' "${1:-thread:impl}" '<model id>' gpt-6.3-sol '<vendor>' "${2:-OpenAI}" '<path>' /w '<t3/… branch>' t3/x)"
+  do_it "$(fill "$(quoted orch-dispatch 'orch-ledger set <K> --status dispatched')" '<K>' "$K" '<clientRequestId>' "$K-impl-r1" '<taskId>' task:1 '<childThreadId>' "${1:-thread:impl}" '<resolved id>' gpt-6.3-sol '<name>' builder '<instance>' codex '<value>' high '<vendor>' "${2:-OpenAI}" '<path>' /w '<t3/… branch>' t3/x)"
   is 0 '.outcome == "updated"' || bad "C: record the launch" "$O"
   recorded_pr "$K" "$URL"
   do_it "$(fill "$(quoted orch-dispatch 'orch-ledger set <K> --status in-review')" '<K>' "$K" '<clientRequestId>' "$K-review-r1-a" '<head sha>' "$SHA" '<local branch>' "orch/$K-x" '<assumptions>' 0 '<tier>' standard \
-    '<taskId>' task:2 '<childThreadId>' thread:rev-a1 '<model id>' opus '<vendor>' Anthropic '<path>' /w2 '<t3/… branch>' t3/y)"
+    '<taskId>' task:2 '<childThreadId>' thread:rev-a1 '<resolved id>' opus '<name>' highOpenAI '<instance>' claudeAgent '<value>' high '<vendor>' Anthropic '<path>' /w2 '<t3/… branch>' t3/y)"
   is 0 '.outcome == "updated"' || bad "D: record the review" "$O"
   input_json 1 a full "${1:-thread:impl}" "${2:-OpenAI}" x | jq '.reviews = [] | .humanApproval = null' > "$IN" || bad "E: the input is JSON"
 }
@@ -294,7 +294,7 @@ if part vendors; then   # who reviews whose work
   item big; input '.justification = "one table"'; seat a 1 Anthropic; seat b 1 Anthropic; gated; want "vendors: two sessions of the only other vendor go to the human" 2 '.outcome == "human" and [.reasons[].code] == ["reviewer-vendor"]'
   approve "merge it"; gated; want "vendors: who can approve that" 0 '.outcome == "allowed" and .by == "human"'
   mixed() { play orch-dispatch 'implementer: thread' '<K>' "$1" '<childThreadId>' "$2" '<vendors>' "OpenAI and Anthropic"; is 0 '.outcome == "updated"' || bad "E: log the implementer" "$O"; }
-  item; updated "vendors: a replacement implementer is recorded like the first" 'orch-ledger set <K> --status dispatched' '<K>' "$K" '<clientRequestId>' "$K-impl-r2" '<taskId>' task:9 '<childThreadId>' thread:impl2 '<model id>' opus '<vendor>' Anthropic '<path>' /w3 '<t3/… branch>' t3/z
+  item; updated "vendors: a replacement implementer is recorded like the first" 'orch-ledger set <K> --status dispatched' '<K>' "$K" '<clientRequestId>' "$K-impl-r2" '<taskId>' task:9 '<childThreadId>' thread:impl2 '<resolved id>' opus '<name>' highOpenAI '<instance>' claudeAgent '<value>' high '<vendor>' Anthropic '<path>' /w3 '<t3/… branch>' t3/z
   seat a 1 Google; input '.implementer = {vendor:"unknown", thread:"thread:impl2"}'; gated; want "vendors: work of two vendors has to be logged as such" 2 ".outcome == \"not-ready\" and $(code implementer-unlogged)"
   mixed "$K" thread:impl2; gated; want "vendors: then the human decides" 2 '.outcome == "human" and [.reasons[].code] == ["reviewer-vendor"]'
 fi
@@ -697,13 +697,14 @@ high triggers|lead|High risk, T0, interfaces and the final swarm PR
 light triggers|lead|Quick within
 light criteria|lead|lines or low-risk swarm shard, with no tripwire and covered by CI or Verify.
 target mapping|lead|Targets: Sonnet = `reviewOpenAI`, Sol = `reviewAnthropic`, Opus = `highOpenAI`, Astra = `highAnthropic`, DeepSeek = `outside`.
-cold plan reader|lead|Prefer a vendor new to the plan among equally ranked choices.
+cold plan reader|lead|Break ties for a vendor new to the plan.
 ordinary shared-vendor escape|lead|If only a shared vendor resolves for light or standard, label the fresh read and get human approval.
 light order|lead|For light, move DeepSeek first if eligible and available.
 simple tier|lead|Simple alone never qualifies.
 architecture review|lead|Use fresh architecture sessions for high and disclose if the model designed the item.
 blind pair launch|dispatch|Start both before either finishes.
-blind pair read|dispatch|Withhold peer findings from both, even a seat added later.
+blind pair read|dispatch|Withhold peer findings until both return, even from a seat added later.
+fresh recovery rounds|dispatch|Each round use a new `delegate_task` per seat
 size before seats|dispatch|Except for shards, run `orch-gate size <n> --input <input file>`.
 first seat name|dispatch|A single seat is `a`.
 full then delta|dispatch|Use full coverage until that seat has a parsed review and its vendor has read the whole PR.
@@ -717,12 +718,12 @@ mixed full reads|lead|Every mixed seat reads the whole PR each round.
 mixed label|review|Label shared vendors `same-vendor fresh session, not an outside view` under Limitations.
 mixed log uses surviving code|dispatch|including retained code from replacements and swarm shards
 mixed approval|lead|Every mixed merge into main needs separate human approval of the exact head.
-legacy routing|lead|For earlier plans and the legacy final exception keep v14 routing: saved `REVIEW`/`ALT_REVIEW`, eligible `ARCH`/`ARCH_ALT` for high, `EXTRA_REVIEW` first for light and second for pairs.
+legacy routing|lead|For earlier plans and legacy final exceptions use saved `REVIEW`/`ALT_REVIEW`, eligible `ARCH`/`ARCH_ALT` for high, `EXTRA_REVIEW` first for light and second for pairs.
 legacy exemption|lead|Otherwise keep v14 review and log the skipped final check.
 outage eligibility|lead|Use it only for confirmed unavailability or exhaustion.
 outage no switching for low balance or a lost reply|lead|A lost reply or low balance never triggers a switch.
 outage evidence|lead|Recheck independence and log the cause, targets and vendors.
-outside-only pair|lead|For a two-seat PR use two fresh sessions and require human merge approval.
+outside-only pair|lead|With one independent vendor log `single-seat` for plans. For PR pairs see Review routing and tiers.
 outage hold|lead|If a required seat stays empty, wait and tell the human.
 final backup waiver|lead|A non-Opus final backup needs an explicit Opus waiver in its approval.
 final plan scope|dispatch|Only plans approved under v15 use the named Final check
@@ -733,17 +734,17 @@ final privacy|dispatch|Pass those words privately, with secrets redacted.
 final seat|lead|Put final Opus first on a single-vendor PR unless Anthropic wrote it.
 final assessment order|lead|For Anthropic run a separate Opus assessment first and keep the outside seats.
 mixed final seat|lead|For mixed work use the Opus seat if present, else a separate assessment.
-assessment cannot be a review|review|post no review and fill no seat.
+assessment cannot be a review|dispatch|post no review and fill no seat.
 assessment skips publishing|review|Skip this section in assessment mode.
 assessment reconciliation log|dispatch|Log dispositions and keep unresolved blockers open. Clean up after reconciliation.
-assessment evidence|dispatch|Log final clearance by head. For separate assessments also log thread and IDs.
-assessment IDs|review|Return findings by ID and the head to the lead.
+assessment evidence|dispatch|Log final clearance by head. For separate assessments also log thread, routing limits and IDs.
+assessment findings private|dispatch|Send blockers, cleanups and evidence privately to the lead
 blind before assessment|review|When awaiting an assessment, give the lead your blind findings and end the turn before seeing it.
-per-ID assessment replies|review|On resume answer every assessment ID before posting.
+per-ID assessment replies|review|Answer each assessment ID to the lead in prose before posting.
 dispute escalation|dispatch|Take rejected assessment blockers to the human before merge.
-final holds gate and merge|dispatch|Require a cleared final check of this head before gating or merging an open PR.
+final holds gate and merge|dispatch|If this PR has the final check, require clearance at this head before gating or merging.
 final wake after dependency merge|dispatch|Dispatch newly unblocked tasks (B) and final reviews (E) this turn.
-final merge recovery|dispatch|Apply E's final hold, also on sweep recovery.
+final merge recovery|dispatch|For the final-check PR apply E's hold, also on sweep recovery.
 final moved head|dispatch|On a moved head repeat the final check on the delta and open findings, retaining required full reads.
 merged gap blocks|dispatch|An unmet original requirement blocks the last PR even in merged work.
 merged gap owner|dispatch|The PR writer fixes it within Owns
@@ -774,7 +775,37 @@ swarm corrective task|swarm|Only a corrective shard added for the final check ca
 swarm owner|swarm|go to the integration task, which pushes to `orch/NNNN-int`.
 assessment sweep cleanup|sweep|a final assessment reconciled
 agent preserves mode|agent|Follow the brief's review or assessment mode.
+mixed vendors independent by default|lead|Use independent, distinct vendors under Backups.
+unknown writer default|lead|For other or unknown writers try the Sol row, then the Sonnet row.
+unknown legacy reviewer|lead|Unknown legacy authors start with `REVIEW`.
+final role|lead|Use `final` for the check, keeping the tier and seat count.
+pair outage target order|lead|For a pair with one independent vendor, use its final or tier target first, then its next eligible target from either tier.
+pair same model last resort|lead|If only one target resolves, use two fresh sessions of it.
+pair outage label and approval|lead|Label the single-vendor pair and require human merge approval.
+assessment own request ID|dispatch|clientRequestId: "K-assess-rN"
+assessment same-vendor label|dispatch|Label shared coverage `same-vendor fresh session, not an outside view`.
+assessment own namespace|dispatch|Assessment IDs: `A<N>-<n>`.
+assessment checkout|dispatch|Checkout: <filled PR checkout instructions>
+assessment whole item check|dispatch|Compare the whole item with <private request and corrections> and revisit <earlier assessment findings>.
+assessment final line|dispatch|ASSESS K sha=<full sha> verdict=<clear|blocked>
+assessment blind checkpoint|dispatch|BLIND K sha=<full sha>
+assessment checkpoint resume|dispatch|Resume each seat after its blind reply with the assessment findings.
+assessment cannot change review IDs|review|Never use `fixed` or `withdrawn` for assessment IDs.
+assessment accepted findings|review|Post accepted findings under your own review IDs, including cleanups.
+whole item final check|review|Compare the whole item at the pinned head with the request and corrections.
+final brief context|dispatch|include private request, corrections, landed heads and earlier final findings.
+final review brief privacy|dispatch|earlier final findings. Paraphrase requirements. Never quote or attach the request or corrections in posts.
+review privacy|review|Paraphrase requirements. Never quote or attach the request or corrections in posts.
+challenge privacy|spec|Paraphrase requirements. Never quote or attach the request or corrections in posts.
+swarm corrective wave wait|swarm|`lead: update final head` after a corrective PASS
 RULES
+  item
+  for record in 'role=builder provider=codex model=gpt-6.3-sol effort=high' 'role=highOpenAI provider=claudeAgent model=opus effort=high'; do
+    grep -qF "$record" "$R/$L" && ok "v15: launch logs $record" || bad "v15: launch logs $record"
+  done
+  assessment="$(sed -n '/^Read-only final assessment for K/,/^ASSESS K/p' "$SK/orch-dispatch/SKILL.md")"
+  grep -qF 'Paraphrase requirements. Never quote or attach the request or corrections in posts.' <<< "$assessment" &&
+    ok "v15: assessment brief keeps the raw request private" || bad "v15: assessment brief keeps the raw request private"
 fi
 if part wording; then
   D="$SK/orch-dispatch/SKILL.md"; section() { sed -n "/^## $1/,/^## [^$1]/p" "$D"; }; E="$(section E)"

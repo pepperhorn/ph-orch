@@ -219,6 +219,24 @@ if part reviews-v15; then
   review a 2 DeepSeek '- [R2a-1] blocker — app — src/new.js:1 — original requirement unmet' changes-requested full
   review b 2 Anthropic '' approve full
   no "v15: neither a current-head approval nor the other seat can waive a blocker" not-ready blocker-open
+  # With no separate namespace the review brief falls back to seat a's IDs.
+  assessment_id="$(sed -n 's/^Assessment IDs: `\([^\`]*\)`\..*/\1/p' "$KIT/skills/orch-dispatch/SKILL.md")"
+  assessment_id="${assessment_id:-R<N>a-<n>}"
+  assessment_id="${assessment_id//<N>/1}"; assessment_id="${assessment_id//<n>/1}"
+  assessment_collision() {
+    fresh; lines 501
+    input '.implementer.vendor = "anthropic" | .justification = "One atomic change"'
+    log "implementer: thread thread:impl, anthropic"
+    review a 1 OpenAI '- [R1a-1] blocker — app — src/new.js:1 — missing check' changes-requested
+    review b 1 DeepSeek
+    log "final assessment $assessment_id at $SHA: independent issue"
+    review a 2 OpenAI
+    review b 2 DeepSeek "$1"
+    check
+    want "$2" 2 '.outcome == "not-ready" and any(.reasons[]; .code == "blocker-open") and (.findings | length == 1 and .[0].id == "1/R1a-1" and .[0].state == "open")'
+  }
+  assessment_collision "Coverage: $assessment_id is outside this assessment's scope." "v15: prose assessment answers leave the PR blocker open"
+  assessment_collision "- [$assessment_id] withdrawn — assessment issue only" "v15: even a review-shaped assessment answer cannot close a PR blocker"
   for size in 500 501; do
     mixed "$size" Anthropic OpenAI
     only "v15: mixed outside outage at $size still needs a human" human reviewer-vendor

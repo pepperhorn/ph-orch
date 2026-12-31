@@ -89,7 +89,7 @@ A **wave** is the shards at one dependency level, including any fix or interface
   6. `git push --no-follow-tags $REMOTE <repair sha>:refs/heads/orch/NNNN-int`
   7. `git worktree remove --force <path>`
   8. `orch-ledger set <K> --log "WORKTREE_SETUP repair: .ph-orch.json from <main sha> as <repair sha>"` on the integration row.
-- **Log the result** from your main checkout, on the integration row, after each verification, and when only blocked shards are left unmerged. Use `orch-ledger set <K> --waiting "deps: wave <n>" --log "…"`, where `<n>` is the wave still to pass (`lead: delegate` after the last PASS):
+- **Log the result** from your main checkout, on the integration row, after each verification, and when only blocked shards are left unmerged. Use `orch-ledger set <K> --waiting "deps: wave <n>" --log "…"`, where `<n>` is the wave still to pass (`lead: delegate` after the last ordinary PASS, `lead: update final head` after a corrective PASS):
   - `wave <n> PASS at <tip>: <commands>`
   - `wave <n> PARTIAL at <tip>: unmerged <shards>; failed <commands>; deferred <commands not run>`
 
@@ -108,8 +108,8 @@ A **wave** is the shards at one dependency level, including any fix or interface
 
 Without that integration row it is an ordinary PR: only its own row may close (`orch-dispatch` "F. Merge" step 5). If only the last point fails, **close nothing**. Leave the rows as they are and report the item with each row that failed. Settle each one from its own PR or with the human, then apply the test again.
 
-1. When the last wave is PASS, dispatch the integration task with `orch/NNNN-int` in place of `orch/K-<slug>` in its handoff and brief, so it starts with `git fetch <REMOTE>`, then `git switch -c orch/NNNN-int <REMOTE>/orch/NNNN-int` and pushes there. It adds the end-to-end tests, runs the **full item Verify**, fixes what fails, and opens one draft PR to `$MAIN` titled `NNNN: <title>`. Only a corrective shard added for the final check can merge into this branch now. Land it through normal wave checks, then update the final head.
-2. Give each reviewer every task's return handoff path to exclude. The gate sizes this PR as the whole item, so the input's `key` is `NNNN`, and the item row needs what the gate reads: the PR (`orch-ledger set NNNN --pr <url>`), a log line with the `implementer`, and the review lines. If the item's tasks, T0 and fixes included, came from more than one vendor, follow "More than one vendor wrote it" in `orch-dispatch` E step 1. The integration row keeps the PR too. Use dispatch §E. Fix rounds, and a `conflict` with `$MAIN`, go to the integration task, which pushes to `orch/NNNN-int`.
+1. When the last wave is PASS, dispatch the integration task with `orch/NNNN-int` in place of `orch/K-<slug>` in its handoff and brief, so it starts with `git fetch <REMOTE>`, then `git switch -c orch/NNNN-int <REMOTE>/orch/NNNN-int` and pushes there. It adds the end-to-end tests, runs the **full item Verify**, fixes what fails, and opens one draft PR to `$MAIN` titled `NNNN: <title>`. Only a corrective shard added for the final check can merge into this branch now. After its PASS, ask the integration writer to include the fix in the open PR and rerun dispatch §E.
+2. Exclude every task's return handoff in the brief. The gate sizes this PR as the whole item. With `key` NNNN record the PR (`orch-ledger set NNNN --pr <url>`), writer and reviews on the item row under dispatch §E. Keep the PR on the integration row too. Count vendors from all tasks, T0 and fixes included. Fix rounds and `$MAIN` conflicts go to the integration task, which pushes to `orch/NNNN-int`.
 3. Run the gate (`orch-dispatch` "E. Review rounds (on the PR)" step 4), then merge as in "F. Merge", with one CI run:
    ```bash
    orch-merge <final PR> --sha <full reviewed sha> --base $MAIN --verify "<item Verify>"

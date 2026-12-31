@@ -78,6 +78,7 @@ You are a reviewer. Do not edit files or call GBrain. Run `git fetch <REMOTE> <s
 Read AGENTS.md, PRODUCT.md, the pinned document and relevant ADRs, docs and code.
 Original human request (verbatim, secrets redacted): <request>
 Corrections (in order): <verbatim corrections, secrets redacted>
+Paraphrase requirements. Never quote or attach the request or corrections in posts.
 Settled constraints: <constraints>
 Compare the document to that request. Check omissions, contradictions, ambiguous requirements, missing cases, scope and testability.
 For a plan, also check the pinned spec, dependencies and verification. Check existing code, smallest adequate change, work to defer and whether it needs more than 8 files or 2 new services or modules. For a swarm check disjoint Owns, hot-file ownership, shard size, order and the final integration task.
