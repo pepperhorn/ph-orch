@@ -106,8 +106,9 @@ PROJECTION='
     (if has("STACK") and (.STACK | valid_stack | not)
      then "STACK: expected distinct keys from js, web, db" else empty end),
     (["ROLE_ROWS","STACK_LINES"][] as $key | select(has($key)) | $key + ": reserved for rendering");
+  def model_name: .model // "" | split("/") | (last // "") | ascii_downcase;
   def vendor:
-    (.model // "" | ascii_downcase) |
+    model_name |
     if test("^gpt-|^latest:(sol|astra)$") then "openai"
     elif test("^claude-|^latest:(opus|sonnet|fable|haiku)$") then "anthropic"
     elif startswith("deepseek-") then "deepseek"
@@ -116,7 +117,7 @@ PROJECTION='
   def independent($writer):
     map(select(target and ((vendor) as $v | $writer != null and $v != null and $v != $writer))) | first;
   def final_opus:
-    select(.model | ascii_downcase | test("^latest:opus$|^claude-([0-9]+-)?opus(-|$)")) // null;
+    select(model_name | test("^latest:opus$|^claude-([0-9]+-)?opus(-|$)")) // null;
   def saved_roles:
     . as $config |
     (legacy_keys | with_entries(.value as $key | .value = ($config | legacy($key)))) as $saved |
@@ -135,7 +136,7 @@ PROJECTION='
     if has("ROLES") then
       .ROLES as $saved | ($saved.architect | vendor) as $author |
       $saved + ({
-        challenge: ([$saved.ui] | independent($author)),
+        challenge: ([$saved.ui, $saved.reviewAnthropic, $saved.reviewOpenAI, $saved.outside] | independent($author)),
         final: ($saved.ui | final_opus),
         highOpenAI: ([$saved.ui] | independent("openai")),
         highAnthropic: ([$saved.architect] | independent("anthropic"))
@@ -532,6 +533,9 @@ for f in $MANAGED docs/PRODUCT.md docs/wip/LEDGER.md docs/wip/LEDGER-archive.md;
   [[ $'\n'"$GOT"$'\n' == *$'\n'"./$f"$'\n'* ]] || fail "the kit has no template for $f"
 done
 settings
+ph_look jq -c "$PROJECTION"'effective_roles as $seats | [derived[] | select($seats[.] == null)]' "$PH_TMP/next" ||
+  fail "can't report unset derived roles"
+UNSET_DERIVED="$GOT"
 for f in "${FILES[@]}"; do
   mkdir -p "$PH_TMP/out/$(dirname "$f")" && render "$KIT/template/$f" "$PH_TMP/next" > "$PH_TMP/out/$f" && [ -s "$PH_TMP/out/$f" ] || fail "can't render $f"
   ph_look grep -noE '\{\{[A-Z_]+\}\}' "$PH_TMP/out/$f"
@@ -550,7 +554,7 @@ if [ -n "$RENDER_TO" ]; then
     to="$RENDER_TO/${TARGETS[$i]}"
     mkdir -p "$(dirname "$to")" && (set -C; cat -- "$PH_TMP/out/${FILES[$i]}" > "$to") || fail "can't write $to"
   done
-  ph_cli_report "done" 0 --arg d "$RENDER_TO" '{outcome:"done",rendered:$d}'
+  ph_cli_report "done" 0 --arg d "$RENDER_TO" --argjson unset "$UNSET_DERIVED" '{outcome:"done",rendered:$d,unsetDerivedRoles:$unset}'
 fi
 
 PH_STEP="reading the project's files"
@@ -594,5 +598,5 @@ publish
 lists="$(jq -nc --args '$ARGS.positional' -- ${PLANNED[@]+"${PLANNED[@]}"} &&
   jq -nc --args '$ARGS.positional' -- ${CUSTOMISED[@]+"${CUSTOMISED[@]}"})" || fail "everything is written, but the report could not be built"
 mapfile -t lists <<< "$lists"
-ph_cli_report "done" 0 --arg from "$FROM" --arg to "$TO" --arg l "$LEDGER_STATE" --arg g "$GATE" --argjson w "${lists[0]}" --argjson c "${lists[1]}" --slurpfile d "$PH_TMP/dropped.json" \
-  '{outcome:"done",from:$from,to:$to,written:$w,customised:$c,ledger:$l,gateSettings:$g,droppedRules:$d[0]}'
+ph_cli_report "done" 0 --arg from "$FROM" --arg to "$TO" --arg l "$LEDGER_STATE" --arg g "$GATE" --argjson unset "$UNSET_DERIVED" --argjson w "${lists[0]}" --argjson c "${lists[1]}" --slurpfile d "$PH_TMP/dropped.json" \
+  '{outcome:"done",from:$from,to:$to,written:$w,customised:$c,ledger:$l,gateSettings:$g,droppedRules:$d[0],unsetDerivedRoles:$unset}'

@@ -26,9 +26,9 @@ Use saved routes for hooks, schedules, relays, agent messages and completions, o
 
 If `LEAD_HARNESS` excludes this lead, offer its harness or `any` in the batch. Confirm, save and run the missed sweep before dispatch, or wait for a matching lead. This filters hooks. The human opens a new thread to change models.
 
-**Resolve and pin.** Check the saved instance in `orchestrator_capabilities`: pin or highest numeric `latest:<family>`, valid options and `canRunChildTask: true` for children. Pass and log the resolved id, including in the PR and handoff as applicable. Pin through fixes. Invalid or missing required routes block assignment.
+**Resolve and pin.** In `orchestrator_capabilities`, check the saved instance, pin or highest numeric `latest:<family>`, options and `canRunChildTask: true` for children. Pass and log the resolved id (PR and handoff as applicable). Pin through fixes. Invalid or missing required routes block assignment.
 
-**Vendors.** Match resolved ids case-insensitively. OpenAI uses `gpt-*`, Sol and Astra. Anthropic uses `claude-*`, Opus, Sonnet, Fable and Haiku. `deepseek-*` is `deepseek` and `qwen*` is `alibaba`. Unknown pins leave vendor-dependent seats unset. Never use provider or harness to infer vendor.
+**Vendors.** Match the suffix after the last `/` case-insensitively. Use the vendor name in gate input. OpenAI uses `gpt-*`, Sol and Astra. Anthropic uses `claude-*`, Opus, Sonnet, Fable and Haiku. `deepseek-*` is `deepseek` and `qwen*` is `alibaba`. Unknown pins leave vendor-dependent seats unset. Never use provider or harness to infer vendor. If UI is ineligible to challenge, use an independent configured reviewer.
 
 **Backups.** Require explicit approval per backup. Use it only for confirmed unavailability or exhaustion. A lost reply or low balance never triggers a switch. Recheck independence and log the cause, targets and vendors. An architect switch needs a human decision and a different-vendor challenger. A non-Opus final backup needs an explicit Opus waiver in its approval. With one independent vendor log `single-seat` for plans. For PR pairs see Review routing and tiers. If a required seat stays empty, wait and tell the human.
 

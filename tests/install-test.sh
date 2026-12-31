@@ -7,7 +7,7 @@
 set -u
 KIT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-PARTS="links update small off v12 v3 retry setup roles stack ledger wording"; PART="${1:-}"
+PARTS="links update small off v12 v3 retry setup roles prefixed stack rollback ledger wording"; PART="${1:-}"
 if [ -z "$PART" ]; then
   n=0; for p in $PARTS; do [ $((n += 1)) -le "$(nproc)" ] || wait -n; bash "$0" "$p" > "$T/$p.log" 2>&1 & done; wait
   for p in $PARTS; do cat "$T/$p.log"; done | grep -v '^TOTAL '
@@ -225,6 +225,100 @@ if part v3; then   # tests/fixtures/v3-config.json is the config of a real proje
   cfg ".REQUIRED_CHECKS = [] | $ANSWERS"; commit "chore: confirm the merge gate settings$SAID" allowed; human_for "v3: no CI and a confirmed command would do" allowed '["stage-shadow"]'
   cfg '.VERIFY_CMD = "true"'; commit "chore: verify" deny; human_for "v3: another VERIFY_CMD cancels that" human '["stage-shadow","settings-unconfirmed","verify-unconfirmed"]'
 fi
+if part rollback; then
+  jq '. + {kitVersion:"v14",SWARM_MAX:4,REQUIRED_CHECKS:["test"]}' "$T/values.json" > "$T/v14.json"
+  project 0fda48b "$T/v14.json"
+  base="$(git rev-parse HEAD)"
+  upgrade
+  json "rollback: upgrade v14 before taking new settings" "$O" '.outcome == "done" and .from == "v14" and .gateSettings == "same"'
+  commit "upgrade to v15"
+  upgrade_commit="$(git rev-parse HEAD)"
+  cfg '.STACK=["js","web","db"] | .ROLES={
+    lead:{providerInstanceId:"codex",model:"latest:sol",options:{}},
+    architect:{providerInstanceId:"codex",model:"latest:astra",options:{}},
+    ui:{providerInstanceId:"claudeAgent",model:"latest:opus",options:{}},
+    builder:{providerInstanceId:"codex",model:"latest:sol",options:{}},
+    reviewOpenAI:{providerInstanceId:"claudeAgent",model:"latest:sonnet",options:{}},
+    reviewAnthropic:{providerInstanceId:"codex",model:"latest:sol",options:{}},
+    simple:null, outside:null}'
+  upgrade
+  json "rollback: opt into roles and stack" "$O" '.outcome == "done" and .gateSettings == "same"'
+  commit "opt into roles and stack"
+  routing_commit="$(git rev-parse HEAD)"
+  cfg '.REQUIRED_CHECKS=["test","lint"]'
+  printf 'later project work\n' >> src/app.js
+  printf 'later ledger entry\n' >> "$L"
+  commit "keep later work and checks"
+
+  git clone -q --no-local "$KIT" "$T/forward-kit"
+  git -C "$T/forward-kit" restore --source=0fda48b --staged --worktree -- .
+  printf 'v15.1\n' > "$T/forward-kit/VERSION"
+  for f in AGENTS.md CLAUDE.md GEMINI.md docs/LEAD.md; do
+    sed -i '1s/ph-orch:begin v14/ph-orch:begin v15.1/' "$T/forward-kit/template/$f"
+  done
+  git -C "$T/forward-kit" add -A && git -C "$T/forward-kit" commit -qm "publish v14 instructions as v15.1"
+  git clone -q "$R" "$T/forward-project"
+  O="$(cd "$T/forward-project" && bash "$T/forward-kit/skills/orch-init/upgrade.sh")"
+  json "rollback: forward v15.1 restores v14 guidance and reports dropped v15 lines" "$O" '
+    .outcome == "done" and .from == "v15" and .to == "v15.1" and .gateSettings == "same" and
+    any(.droppedRules[]; .file == "AGENTS.md" and any(.lines[]; startswith("- Stack js"))) and
+    any(.droppedRules[]; .file == "docs/LEAD.md" and any(.lines[]; startswith("| architect |")))'
+  same "rollback: forward rollback does not restore generated v15 guidance" \
+    "$(grep -c '^- Stack ' "$T/forward-project/AGENTS.md")$(grep -c '^| architect |' "$T/forward-project/docs/LEAD.md")" 00
+  same "rollback: forward rollback keeps local guidance" "$(grep -xc 'keep me' "$T/forward-project/AGENTS.md")" 1
+  same "rollback: forward rollback retains later gate answers" \
+    "$(jq -c .REQUIRED_CHECKS "$T/forward-project/.ph-orch.json")" '["test","lint"]'
+
+  if ! git revert --no-edit "$routing_commit" > "$T/revert.log" 2>&1; then
+    same "rollback: only config needs conflict resolution" "$(git diff --name-only --diff-filter=U)" .ph-orch.json
+    git show "$upgrade_commit:.ph-orch.json" | jq '.REQUIRED_CHECKS=["test","lint"]' > .ph-orch.json
+    git add -- .ph-orch.json && GIT_EDITOR=true git revert --continue >> "$T/revert.log" 2>&1
+  fi
+  if ! git revert --no-edit "$upgrade_commit" >> "$T/revert.log" 2>&1; then
+    same "rollback: only config conflicts undoing the upgrade" "$(git diff --name-only --diff-filter=U)" .ph-orch.json
+    git show "$base:.ph-orch.json" | jq '.REQUIRED_CHECKS=["test","lint"]' > .ph-orch.json
+    git add -- .ph-orch.json && GIT_EDITOR=true git revert --continue >> "$T/revert.log" 2>&1
+  fi
+  git show "$base:.ph-orch.json" | jq '.REQUIRED_CHECKS=["test","lint"]' > "$T/expected"
+  same "rollback: project undo restores v14 config with later gate answers" "$(jq -S . .ph-orch.json)" "$(jq -S . "$T/expected")"
+  git diff --quiet "$base" HEAD -- AGENTS.md CLAUDE.md GEMINI.md docs/LEAD.md &&
+    ok "rollback: v14 blocks and local guidance return exactly" || bad "rollback: v14 blocks and local guidance return exactly"
+  same "rollback: later product work and ledger history survive" \
+    "$(tail -1 src/app.js), $(tail -1 "$L")" 'later project work, later ledger entry'
+  printf '%s\n' v15 >> "$(git rev-parse --git-common-dir)/ph-orch-upgrade-skip"
+  O="$(jq -n --arg cwd "$R" '{cwd:$cwd,source:"startup"}' | PH_ORCH_AUTOUPDATE=0 bash "$KIT/hooks/session-start.sh")"
+  [[ "$O" != *"run the orch-init skill to upgrade it"* ]] &&
+    ok "rollback: the skip keeps this project on v14" || bad "rollback: the skip keeps this project on v14" "$O"
+fi
+if part prefixed; then
+  jq '. + {kitVersion:"v14",SWARM_MAX:4,REQUIRED_CHECKS:["test"],
+    SPEC_MODEL:"gateway/openai/gpt-astra", UI_MODEL:"anthropic/claude-opus-4-6",
+    REVIEW_MODEL:"deepseek/deepseek-v4-pro", ALT_REVIEW_MODEL:"openai/gpt-sol",
+    ARCH_MODEL:"anthropic/claude-opus-4-6", ARCH_ALT_MODEL:"openai/gpt-astra"}' "$T/values.json" > "$T/v14.json"
+  project 0fda48b "$T/v14.json"
+  upgrade
+  json "prefixed: legacy upgrade has every derived route" "$O" '.outcome == "done" and .gateSettings == "same" and .unsetDerivedRoles == []'
+  same "prefixed: legacy challenge resolves DeepSeek" "$(grep -Fc '| challenge | codex | deepseek/deepseek-v4-pro |' docs/LEAD.md)" 1
+  same "prefixed: legacy final resolves Opus" "$(grep -Fc '| final | codex | anthropic/claude-opus-4-6 |' docs/LEAD.md)" 1
+  commit "upgrade with saved review pins"
+  cfg '.ROLES = (. as $saved |
+    {lead:"IMPL",architect:"SPEC",ui:"UI",builder:"IMPL",reviewOpenAI:"REVIEW",reviewAnthropic:"ALT_REVIEW",outside:"EXTRA_REVIEW"} |
+    with_entries(.value as $k | .value = {providerInstanceId:"opencode",model:$saved[$k+"_MODEL"],options:{}}))'
+  upgrade
+  json "prefixed: opting into the architect has every derived route" "$O" '.outcome == "done" and .droppedRules == [] and .unsetDerivedRoles == []'
+  same "prefixed: opted-in challenger resolves Opus" "$(grep -Fc '| challenge | opencode | anthropic/claude-opus-4-6 |' docs/LEAD.md)" 1
+  commit "keep pins and opt into roles"
+  cfg '.ROLES.architect.model="anthropic/claude-opus-4-6"'
+  upgrade
+  json "prefixed: Opus architect has an independent challenger and reports the high gap" "$O" '.outcome == "done" and .unsetDerivedRoles == ["highAnthropic"]'
+  same "prefixed: Opus architect gets the configured Sol reviewer" "$(grep -Fc '| challenge | opencode | openai/gpt-sol |' docs/LEAD.md)" 1
+  cfg '.ROLES.architect.model="openai/unrecognised" | .ROLES.ui.model="anthropic/claude-fable-5"'
+  O="$(bash "$KIT/skills/orch-init/upgrade.sh" --render "$T/prefixed-preview")"
+  json "prefixed: preview reports all gaps for an unknown architect and non-Opus UI" "$O" '
+    .outcome == "done" and .unsetDerivedRoles == ["challenge","final","highAnthropic"]'
+  same "prefixed: prefix alone never gives an unknown pin a vendor" \
+    "$(grep -Fc '| challenge | unset |' "$T/prefixed-preview/docs/LEAD.md")" 1
+fi
 if part stack; then
   jq '. + {kitVersion:"v14",SWARM_MAX:4,REQUIRED_CHECKS:["test"]}' "$T/values.json" > "$T/v14.json"
   project 0fda48b "$T/v14.json"
@@ -407,6 +501,10 @@ if part wording; then
   says "wording: record or recover the previous kit SHA" "$KIT/README.md" 'Before updating, record the v14 kit’s full SHA.' 'git -C "$KIT" reflog'
   says "wording: undo stack and routing in reverse order" "$KIT/README.md" 'revert every routing and stack commit, newest first, then the upgrade commit' 'Drop the v15 keys and keep the gate answers.'
   says "wording: Alibaba routes are optional" "$KIT/README.md" 'Qwen Max and DeepSeek need an Alibaba provider configured in T3 Code.' 'use the normal task owner and the remaining independent reviewers'
+  says "wording: settle derived routes before saving" "$I" '`unsetDerivedRoles`' 'Resolve required gaps with the human before saving.' 'A non-Opus UI leaves final unset.'
+  says "wording: forward rollback" "$KIT/README.md" 'higher `VERSION`' 'v15.1' 'generated v15 lines in `droppedRules`' 'Bump `VERSION` for any later fix that changes rendered text.'
+  says "wording: setup keeps shadow until closure" "$I" 'Keep it until the first planned item closes.'
+  says "wording: waived pilot and first item" "$KIT/docs/plans/kit-v15.md" 'waived the isolated pilot' 'AC7 remains unmet' 'first planned item' 'at `shadow` until it closes'
   says "stack wording: older upgrade notices" "$I" 'v14 adds `orch-gate` records, door and risk ratings and the Cleanup table.' 'Add missing `Stands alone` lines to pre-v14 plans' 'v13 moves lead rules to LEAD.md, adds ledger Autonomy (missing spec level means `gated`) and creates empty PRODUCT.md.' 'Offer a deep vision grill and write the result.'
   same "wording: the README has nothing v14 replaced" "$(grep -nE 'calibrates severity|under the `AUTO_MERGE` limits|whatever its size' "$KIT/README.md")" ""
 fi

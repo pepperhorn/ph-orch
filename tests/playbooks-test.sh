@@ -693,6 +693,11 @@ if part review-v15; then
     esac
     grep -Fq -- "$phrase" "$file" && ok "v15: $name" || bad "v15: $name" "$phrase"
   done <<'RULES'
+prefixed model vendor|lead|Match the suffix after the last `/` case-insensitively.
+gate vendor input|lead|Use the vendor name in gate input.
+request provenance|spec|Log threads holding the original request and ordered corrections, including later corrections.
+recover request for challenge|spec|Use `t3_thread_read` on those threads for review.
+recover request for final check|dispatch|Read the logged threads with `t3_thread_read`.
 vendor from resolved id|lead|Never use provider or harness to infer vendor.
 high triggers|lead|High risk, T0, interfaces and the final swarm PR
 light triggers|lead|Quick within
@@ -814,6 +819,11 @@ RULES
   for record in 'role=builder provider=codex model=gpt-6.3-sol effort=high' 'role=highOpenAI provider=claudeAgent model=opus effort=high'; do
     grep -qF "$record" "$R/$L" && ok "v15: launch logs $record" || bad "v15: launch logs $record"
   done
+  item
+  seat a 1 deepseek
+  gated; want "v15: the gate accepts the explicit review vendor" 0 '.outcome == "allowed"'
+  input '.reviews[0].vendor="deepseek/deepseek-v4-pro"'
+  gated; want "v15: a model ID does not satisfy the gate vendor field" 2 "$(code reviewer-vendor)"
   assessment="$(sed -n '/^Read-only final assessment for K/,/^ASSESS K/p' "$SK/orch-dispatch/SKILL.md")"
   grep -qF 'Paraphrase requirements. Never quote or attach the request or corrections in posts.' <<< "$assessment" &&
     ok "v15: assessment brief keeps the raw request private" || bad "v15: assessment brief keeps the raw request private"
@@ -842,7 +852,7 @@ PR-local findings|Start the new PR with a full review and fresh IDs and gate inp
 restart dispatch IDs|Use a fresh request ID, update the handoff and row branch, and give the builder the committed handoff by SHA after switching.
 restart push and PR|Use the restart branch throughout C.
 restart log|Log the old PR, writer, head, cause and rounds. Clear the old PR column.
-retry execution actor|In C brief the builder to run `git switch -c <restart branch> <task base>` in its new worktree.
+retry replaces Branch line|In C replace the Branch line with `git switch -c <restart branch> <task base>`, run in the builder's new worktree.
 route at launch|Use LEAD.md routing and capacity. Check §S before launching.
 protection reference|Check Owns, gate protection and tripwires.
 launch logs actual target|Log C with the actual target.

@@ -92,15 +92,12 @@ if [ -e "$root/.ph-orch.json" ]; then
   [ "$source" = startup ] || "$matches" || exit 0
   msg=""
   [ "$source" != startup ] || msg="$(upgrade_line)"
-  doc="$(ph_docs)/LEAD.md"
-  [ ! -f "$root/$doc" ] || msg+="${msg:+$'\n'}ph-orch lead: read \`$doc\` before acting as lead in this checkout."
-  if [ "$source" = startup ]; then
-    msg+="${msg:+$'\n'}ph-orch lead: confirm routing on the first direct human request. Until then use saved choices for unattended work and hold assignments needing a decision."
-    if ! "$matches"; then
-      msg+=" LEAD_HARNESS excludes this harness. Offer \`$(ph_harness)\` or \`any\` in that batch. Run the missed sweep after a confirmed correction."
-    fi
-  fi
   if "$matches"; then
+    doc="$(ph_docs)/LEAD.md"
+    [ ! -f "$root/$doc" ] || msg+="${msg:+$'\n'}ph-orch lead: read \`$doc\` before acting as lead in this checkout."
+    if [ "$source" = startup ]; then
+      msg+="${msg:+$'\n'}ph-orch lead: confirm routing on the first direct human request. Until then use saved choices for unattended work and hold assignments needing a decision."
+    fi
     PARTS=() ledger="$root/$(ph_ledger)"
     ph_open_prs
     [ -z "$PH_PR_WARNING" ] || msg+="${msg:+$'\n'}$PH_PR_WARNING"
@@ -118,6 +115,8 @@ if [ -e "$root/.ph-orch.json" ]; then
       sweep="$(printf '%s; ' "${PARTS[@]}")"
       msg+="${msg:+$'\n'}ph-orch lead: ${sweep%; }. Run the orch-sweep skill before other work unless the user's request says otherwise."
     fi
+  else
+    msg+="${msg:+$'\n'}ph-orch: LEAD_HARNESS excludes this harness. Offer \`$(ph_harness)\` or \`any\` in the startup batch. Run the missed sweep after a confirmed correction."
   fi
   [ -z "$msg" ] || say "$msg"
   exit 0
