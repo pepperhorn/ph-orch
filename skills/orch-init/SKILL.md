@@ -9,9 +9,9 @@ Works the same whether Claude or Codex runs it. "Ask the user" means AskUserQues
 
 **Kit root**: run `S=$(readlink -f ~/.claude/skills/orch-init/SKILL.md 2>/dev/null || readlink -f ~/.codex/skills/orch-init/SKILL.md); KIT=$(dirname "$(dirname "$(dirname "$S")")")`. That's three levels up from SKILL.md. Templates are in `$KIT/template/`.
 
-**Project config**: `.ph-orch.json` at the repo root holds every placeholder value. It's the source of truth on upgrade, so local customisation lives there and never inside the managed blocks.
+**Project config.** Keep settings in `.ph-orch.json` and local rules outside managed blocks.
 
-**Upgrades run without a question.** If `.ph-orch.json` exists and its `kitVersion` is older than `$KIT/VERSION`, don't ask whether to upgrade: check that `git status --porcelain` is empty, run `git pull --ff-only` (another machine may have done it already), do it, commit, and say so in one line. With uncommitted changes, don't start: tell the user which files, because the upgrade is committed without asking and must not pick them up. Ask only about a setting you can't work out, and for the steps marked **with the user's OK**. Batch those questions at the end, after the commit. If one is declined, skip it and carry on.
+**Upgrade from a clean checkout.** Check `git status --porcelain`. If dirty, name the files and wait. Run `git pull --ff-only`, recheck the version and record the pre-upgrade commit. If needed, upgrade and commit without a question. Batch consent after the commit (step 5).
 
 ## 1. Inspect the target (the current project root)
 
@@ -29,7 +29,7 @@ gh api 'repos/{owner}/{repo}/hooks' --jq '.[].config.url | split("/")[2] | split
 cat package.json 2>/dev/null | head -40   # or pyproject/Cargo/go.mod etc.
 ```
 
-If `.ph-orch.json` exists, load the values from it and only ask about keys that are new in the kit. The merge gate's settings have rules of their own (step 3). Otherwise work the values out below, inferring each from the repo and asking only for the ones you can't infer (batched, at most 4 questions at a time):
+Use saved values on upgrade. For setup infer these where possible and batch the questions (up to four). Gate settings follow step 3.
 
 | Key / placeholder | Default / how to infer |
 |---|---|
@@ -61,31 +61,29 @@ Ask about `MERGE_DEPLOYS`, `VERIFY_CONFIRMED`, `PROTECTED_PATHS` and an unsettle
 
 ## 2. Routing
 
-On upgrade, validate and add the missing routes. Keep saved routes unless the user asks to change them or accepts the offer in "Older projects". Call `orchestrator_capabilities` (T3 MCP) and offer only instances with `canRunChildTask: true`. The table is rendered into **LEAD.md**:
+At setup use the startup questions in `$KIT/template/docs/LEAD.md` §Routing. Show recipients and review consequences before saving confirmed changes at setup, migration or route changes. Ask once at setup or migration to allow same-vendor seats for mixed high-tier PRs. Recommend yes and save `MIXED_HIGH_SAME_VENDOR`. Only `true` permits them. Exact-head merge needs human approval.
 
-| Keys | `_PROVIDER` | `_MODEL` | `_OPTIONS` |
-|---|---|---|---|
-| `SPEC_*` | the user's Claude instance | `latest:opus` | `{"effort":"high"}` |
-| `IMPL_*` | `codex` | `latest:sol` | `{"reasoningEffort":"high"}` |
-| `ALT_*` | the user's Claude instance (the authenticated `claudeAgent*` one the user works in) | `latest:sonnet` | `{"effort":"high"}` |
-| `UI_*` | the user's Claude instance | `latest:opus` | `{"effort":"high"}` |
-| `UI_ALT_*` | `codex` | `latest:astra` | `{"reasoningEffort":"high"}` |
-| `ARCH_*` | `codex` | `latest:astra` | `{"reasoningEffort":"xhigh"}` |
-| `ARCH_ALT_*` | the user's Claude instance | `latest:opus` | `{"effort":"high"}` |
-| `PERF_*` | `codex` | `latest:astra` | `{"reasoningEffort":"high"}` |
-| `REVIEW_*` (default for OpenAI work) | the user's Claude instance | `latest:sonnet` | `{"effort":"high"}` |
-| `ALT_REVIEW_*` (default for Anthropic work) | `codex` | `latest:sol` | `{"reasoningEffort":"high"}` |
-| `EXTRA_REVIEW_*` (optional) | `""` | `""` | `{}` |
+For `ROLES`, each target has `providerInstanceId`, `model` and an `options` object. Recommend these, checking live capabilities and pins as in LEAD.md.
 
-Each row has `_PROVIDER`, `_MODEL`, and `_OPTIONS` (inline JSON). Before writing, verify each proposed non-empty row in `orchestrator_capabilities`. Check pinned IDs. For `latest:<family>`, search that instance for the family and pick its highest numeric version, e.g. `gpt-6.3-astra` over `gpt-6.2-astra`. Check that the model accepts every option value. If a required default fails to resolve, ask the user to choose a matching available route. Show the proposed table and let the user change it.
+| Role | Offer |
+|---|---|
+| `lead`, `architect`, `ui` | Sol high (lead preference), Astra xhigh, Opus high |
+| `builder` | Sol high or Sonnet high |
+| `simple` | Qwen Max, DeepSeek or off |
+| `reviewOpenAI`, `reviewAnthropic` | Sonnet high, Sol high |
+| `outside` | DeepSeek |
 
-Offer `latest:fable` for UI where it resolves. For long perf runs, offer `persistent` on `gpt-6.3-astra` if available. Keep `high` as the default. A Google instance running Neon can take `PERF_*` once subscribed. An authenticated DeepSeek instance (e.g. `claudeAgent_deepseek` with DeepSeek Flash) can take `EXTRA_REVIEW_*` once it resolves in the catalog. Skip the extra route when unavailable. It is the second plan-review seat, the cheap route for `light` reviews, and the outside opinion on a deadlock.
+Use `latest:<family>` or a pin. Codex options use `reasoningEffort`, Claude uses `effort`. Alibaba uses `qwen4-max` or `deepseek-v4-pro-0813` with `{}`. Only `simple` and `outside` may be null or unset. Ask about required gaps. Offer one approved `FALLBACKS` target per role, including `challenge`, `final`, `highOpenAI` (derived from UI) and `highAnthropic` (from architect). Follow LEAD.md's outage and waiver rules. `ROLE_ROWS` is derived.
 
-**Costly review routes.** If `REVIEW_*`, `ALT_REVIEW_*` or `EXTRA_REVIEW_*` resolves to a tier above the kit default (Opus or Fable instead of Sonnet, Astra instead of Sol), say so once: every PR pays for it in each round, and `high` tier reviews already go to `arch`. Keep the user's choice, and record it as `"REVIEW_COST_NOTED": {"<route key>": "<model>"}` so the same choice isn't raised again.
+**Costly reviews.** Flag costlier routine or outside review once. Every round pays for it and high reviews have their own routes. Keep the choice and log route and model in `REVIEW_COST_NOTED`.
+
+**Legacy upgrade.** Keep saved pins and alternate triples. Without `ROLES`, require `_PROVIDER`, `_MODEL` and `_OPTIONS` for `SPEC`, `UI`, `IMPL`, `REVIEW`, `ALT_REVIEW` and `EXTRA_REVIEW`. Accept object or JSON-string options. Empty strings and empty options disable extra review. Ask about named gaps. High seats use eligible `ARCH` and `ARCH_ALT` targets.
+
+After the upgrade commit, offer migration in the startup batch. Decline or silence keeps saved routes, including unattended. Preserve assignments and approved plans. Confirm moving from inline authorship before assigning an architect.
 
 ## 3. Write files
 
-1. **Settings.** Write or update `.ph-orch.json`: every key from step 1 and every route from step 2. On upgrade keep existing keys, `context` included, and add what's missing. Leave `kitVersion` alone, because the script below sets it to the value in `$KIT/VERSION` (v14).
+1. **Settings.** Write `.ph-orch.json` using step 1 and confirmed routes from step 2. On upgrade keep existing keys, including `context`. Leave `kitVersion` alone, because the script below sets it to the value in `$KIT/VERSION` (v14).
    - **Gate settings.** `AUTO_MERGE`, `AUTO_MERGE_MAX_LINES`, `AUTO_MERGE_STAGE`, `AUTO_MERGE_RESUMED`, `MERGE_DEPLOYS`, `VERIFY_CONFIRMED`, `PROTECTED_PATHS`, `REQUIRED_CHECKS` and `VERIFY_CMD` decide what the lead may merge without asking (`LEAD.md` §Merge policy).
      - **On an upgrade, change none of them before the upgrade commit.** Leave `AUTO_MERGE` as it is, also when it's missing, which means `off`. Of the missing ones, write only `"REQUIRED_CHECKS": null` and `"AUTO_MERGE_MAX_LINES": "50"`, which mean the same as no key.
      - **Never write `AUTO_MERGE_STAGE` or `AUTO_MERGE_RESUMED`** unless the user tells you to. Don't suggest a higher stage here.
@@ -106,7 +104,7 @@ Offer `latest:fable` for UI where it resolves. For long perf runs, offer `persis
    It writes the managed blocks (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `<DOCS>/LEAD.md`), keeping everything outside them, and creates missing files. It also updates files that still match an earlier kit version, adds the `Autonomy` column (`gated` for its Active rows) and the `Cleanup` table to an existing ledger, with nothing else changed, sets `kitVersion`, and lowers `SWARM_MAX` from the old default of 8 to 4. It asks nothing and prints one JSON object:
    - `refused`: nothing was written. Fix each entry in `needs` and run it again. It refuses uncommitted changes to any file but `.ph-orch.json`, untracked or ignored files where it would write, linked files, and paths outside the repo. Those may be the user's work, so ask before you commit, move or replace them, or change an ignore rule. For a `LEDGER` outside `DOCS`, agree the new place with the user and move it in this order. `lead-guard` allows the old path only while `LEDGER` still names it, so **push the move before you change `LEDGER`**: create the new folder, `git mv` the ledger and any `LEDGER-archive.md` beside it, commit only that, push, then update `LEDGER` and `LEDGER_REL` and run the script again.
    - `error`, or no report at all: files may have been written. Fix the cause and **redo the upgrade** (below).
-   - `done`: `written` is what to commit. The script stages nothing, so step 5 does that. Handle `customised` in step 3. For each `droppedRules` entry, put its lines back word for word in the same file outside the ph-orch markers and include them in the upgrade commit. Tell the human which rules you moved. If an entry has `lines: null`, tell the human that the old block could not be compared and name the file. `gateSettings` compares the gate settings with the last commit: `looser` means this commit needs the user's words. On an upgrade it has to be `same`. If it isn't, redo the upgrade without your change to the gate settings.
+   - `done`. Stage `written` in step 5. Handle `customised` below. Confirm which lines are local when history is incomplete. Restore local `droppedRules` lines verbatim outside their blocks in the upgrade commit and say what moved. For `lines: null`, name the file and say the block could not be compared. `gateSettings` compares to HEAD. `looser` needs the human's words. Upgrades require `same`. If it differs, redo without the gate edit.
 
    **Redo the upgrade** from the committed files, never from half-written ones: a retry on top leaves what the first run wrote, `.ph-orch.json` included, out of `written` and so out of the commit.
    1. If the tree had changes before you started, or you don't know, stop and ask the user.
@@ -155,8 +153,8 @@ grep -c '^<!-- ph-orch:begin' AGENTS.md CLAUDE.md GEMINI.md "$DOCS"/LEAD.md   # 
 
 The script commits nothing, so check before you do:
 1. Run `git status --short`.
-2. Stage exactly the paths in `written`, new files included, by path.
-3. Read `git diff --cached` in full. That is what gets committed, and it shows new files too, which a plain `git diff` doesn't. Stop and ask the user if anything is staged that isn't in `written`, or if there is an edit in it that you can't explain.
+2. Stage paths in `written` by name, plus confirmed config edits even if absent from `written`.
+3. Read `git diff --cached` in full. That is what gets committed, and it shows new files too, which a plain `git diff` doesn't. Stop and ask if there is another path staged or an edit you can't explain.
 4. Commit on the main branch and push.
 
 Anything else you changed yourself (a `.gitignore` line, the files from step 4) goes in a second commit, checked the same way. AGENTS.md §4 allows this project setup commit straight to main.
@@ -167,7 +165,8 @@ Anything else you changed yourself (a `.gitignore` line, the files from step 4) 
 
   Human: "<their exact words>"
   ```
-- **Answers to the batch**: write them to `.ph-orch.json` and commit that file alone (`chore: confirm the merge gate settings`), with the user's words in the same form. Several answers can share one quote. Push in a separate command, because `lead-guard` refuses a command that commits and pushes together while the settings have changes.
+- **Routing answers.** Render, review and commit config and generated files together. Repeat and expect no writes.
+- **Gate answers.** Commit `.ph-orch.json` alone (`chore: confirm the merge gate settings`), with the user's words in the same form. Several answers can share one quote. Push in a separate command, because `lead-guard` refuses a command that commits and pushes together while the settings have changes.
 
 Worktrees are created from commits, so implementers won't see any of this until it's committed.
 
@@ -175,18 +174,10 @@ If GBrain is available, create or update the project page (`GBRAIN_PROJECT`) wit
 
 ## 6. Tell the user
 
-After an upgrade: one line on what changed, then, in plain words, that **every merge now waits for the user, small PRs included, until they move `AUTO_MERGE_STAGE` up**, what `orch-runners` found, and the questions you batched. AskUserQuestion takes 4 at a time, so the gate's come first and the rest (customised files, archive, context, vision) in a second round. After a new setup:
+After an upgrade report the change, runner findings and questions. Say that **every merge now waits for the user, small PRs included, until they move `AUTO_MERGE_STAGE` up**. Ask gate questions first, then routing and other offers. On setup show recipients, the lead harness and doc paths.
 
-- That every merge waits for them, small PRs included. In the `shadow` stage the gate only records what it would have decided. Only they move `AUTO_MERGE_STAGE` up. `first` allows low-risk PRs up to 250 lines, only with `MERGE_DEPLOYS: no`. `full` allows everything `AUTO_MERGE` does, in a repo that deploys on merge too, there for low-risk PRs up to 250 lines (`LEAD.md` §Merge policy)
-
-- Where the docs, ADRs, and ledger are
-- That "hand over" or "handoff to" now produces a handoff doc
-- The routing table
-- The lead harness (`LEAD_HARNESS`)
-- The plan review gate for high-risk or swarm plans, followed by PR review and merge. Only the lead reads and writes GBrain; a spec author may search it
-- How to start: describe a feature → it is grilled and specced with you (`orch-grill`, `orch-spec`, inline or in a spec session on the `spec` route) → the lead plans it → `orch-dispatch NNNN`. `orch-grill` alone pressure-tests an idea
-- `orch-swarm NNNN` for large plans with parallel tasks: at most 4 running implementers, shards merge into an integration branch, and one final PR goes to main. Only with the user's OK, unless they set the item's autonomy to `e2e`
-- The lead keeps a Suggestions table (next steps, improvements, efficiencies, stack) with evidence, runs a health scan every `SCAN_DAYS`, and ends reports with up to 3 next steps. Suggestions wait for your OK unless they're quick-lane fixes
-- Small fixes go through the quick lane, and `orch-sweep` picks up outstanding ledger rows, untracked PRs, and small issues
-- The hooks: run `$KIT/install.sh` once per machine (it's idempotent) to get the scripts (`orch-ledger`, `orch-gate`, `orch-merge`, `orch-cleanup`, `orch-runners`), `lead-guard`, `lead-post`, `lead-stop`, and the SessionStart summary in Claude and Codex. Gemini gets the skills and no hooks. Codex asks you to trust new hooks. Opt out per repo with `.git/ph-orch-noguard`, or per session with `PH_ORCH_GUARD=0`
+- `shadow` records gate decisions. Only they raise the stage. `first` permits low-risk PRs up to 250 lines with `MERGE_DEPLOYS: no`. `full` uses `AUTO_MERGE` and permits low-risk deploy merges up to 250 lines.
+- Describe a feature to start the grill and spec, then plan review where required, dispatch and PR review. `orch-grill` alone tests an idea. Small fixes use the quick lane. For swarms, use `orch-swarm NNNN` with human OK or `e2e`. Up to four implementers land shards into the integration branch before the final PR.
+- The lead keeps the ledger, suggestions, GBrain and health scan (`SCAN_DAYS`). A spec author may search GBrain. Suggestions wait for approval outside the quick lane. `orch-sweep` picks up waiting work, untracked PRs and small issues. "Handoff to" writes a handoff.
+- Run `$KIT/install.sh` once per machine for hooks and commands including `orch-cleanup`. It is idempotent. Claude and Codex get SessionStart, guard, post and Stop hooks. Codex asks for trust. Gemini gets skills only. Disable hooks for a repo via `.git/ph-orch-noguard` or a session with `PH_ORCH_GUARD=0`.
 - The autonomy levels (`gated`, `item`, `e2e`), set per item when approving its spec, the tripwires that stop the lead at any level, and the merge policy, which caps every level

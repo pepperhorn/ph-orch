@@ -35,6 +35,7 @@ refuse() { local e="$1"; shift; ph_cli_report refused 2 --arg e "$e" --args '{ou
 cli_cleanup() { [ "${#TEMPS[@]}" -eq 0 ] || rm -f -- "${TEMPS[@]}"; }
 
 PLANNED=() TEMPS=() CUSTOMISED=() DROPPED_RULES=() LEDGER_STATE="" RENDER_TO=""
+PROJECT_HEAD="" HISTORY_LOADED="" HISTORY_INCOMPLETE=""
 BEGIN='<!-- ph-orch:begin ' END='<!-- ph-orch:end -->'
 MANAGED="AGENTS.md CLAUDE.md GEMINI.md docs/LEAD.md"
 VERSION_RE='^v[0-9]+(\.[0-9]+)*$'
@@ -52,9 +53,114 @@ older() {
 # same <file> <file>: equal? A comparison that fails is an error, not a difference
 same() { cmp -s -- "$1" "$2"; case $? in 0) return 0 ;; 1) return 1 ;; *) fail "can't compare $2" ;; esac; }
 
-# render <template file> <config> <out>: every {{KEY}} replaced by its value in the config
+# Projection is ephemeral. Old templates still get the saved triples exactly as written.
+PROJECTION='
+  def roles: ["lead","architect","ui","builder","simple","reviewOpenAI","reviewAnthropic","outside"];
+  def derived: ["challenge","final","highOpenAI","highAnthropic"];
+  def optional: IN("simple","outside");
+  def text: type == "string" and length > 0;
+  def target:
+    type == "object" and (.providerInstanceId | text) and (.model | text) and (.options | type == "object");
+  def options:
+    if type == "string" then try fromjson catch null else . end;
+  def legacy($key): {
+    providerInstanceId: .[$key + "_PROVIDER"],
+    model: .[$key + "_MODEL"],
+    options: (.[$key + "_OPTIONS"] | options)
+  };
+  def legacy_keys: {
+    architect:"SPEC", ui:"UI", builder:"IMPL", reviewOpenAI:"REVIEW", reviewAnthropic:"ALT_REVIEW", outside:"EXTRA_REVIEW"
+  };
+  def backup_errors:
+    if (has("FALLBACKS") | not) then empty
+    elif (.FALLBACKS | type) != "object" then "FALLBACKS: expected an object"
+    else .FALLBACKS | to_entries[] |
+      select((.key as $key | (roles + derived | index($key))) == null or (.value | target | not)) |
+      "FALLBACKS.\(.key): expected a known role and one target"
+    end;
+  def role_errors:
+    if has("ROLES") then
+      if (.ROLES | type) != "object" then "ROLES: expected an object"
+      else
+        (.ROLES | keys - roles | .[] | "ROLES.\(.): unknown role"),
+        (roles[] as $key | select(
+          (.ROLES[$key] | target) or (($key | optional) and .ROLES[$key] == null) | not
+        ) | "ROLES.\($key): expected a target" + (if $key | optional then " or null" else "" end))
+      end
+    else
+      . as $config | legacy_keys[] as $key | legacy($key) as $row |
+      ($key == "EXTRA_REVIEW" and $row.providerInstanceId == "" and $row.model == "") as $off |
+      (if $off or ($row.providerInstanceId | text) then empty else $key + "_PROVIDER" end),
+      (if $off or ($row.model | text) then empty else $key + "_MODEL" end),
+      (if ($row.options | type == "object") and ($off | not or $row.options == {}) then empty else $key + "_OPTIONS" end) |
+      . as $setting | if $config | has($setting) then $setting + ": invalid route value" else $setting + ": missing" end
+    end;
+  def route_errors:
+    role_errors, backup_errors,
+    (if has("MIXED_HIGH_SAME_VENDOR") and (.MIXED_HIGH_SAME_VENDOR | type) != "boolean"
+     then "MIXED_HIGH_SAME_VENDOR: expected a boolean" else empty end),
+    (if has("ROLE_ROWS") then "ROLE_ROWS: reserved for rendering" else empty end);
+  def vendor:
+    (.model // "" | ascii_downcase) |
+    if test("^gpt-|^latest:(sol|astra)$") then "openai"
+    elif test("^claude-|^latest:(opus|sonnet|fable|haiku)$") then "anthropic"
+    elif startswith("deepseek-") then "deepseek"
+    elif startswith("qwen") then "alibaba"
+    else null end;
+  def independent($writer):
+    map(select(target and ((vendor) as $v | $writer != null and $v != null and $v != $writer))) | first;
+  def final_opus:
+    select(.model | ascii_downcase | test("^latest:opus$|^claude-([0-9]+-)?opus(-|$)")) // null;
+  def saved_roles:
+    . as $config |
+    (legacy_keys | with_entries(.value as $key | .value = ($config | legacy($key)))) as $saved |
+    ($saved.architect | vendor) as $author |
+    ([$config | legacy("ARCH"), legacy("ARCH_ALT")]) as $high |
+    $saved + {
+      outside: (if $saved.outside.model == "" then null else $saved.outside end),
+      challenge: (if $author == "openai" then [$saved.reviewOpenAI]
+        elif $author == "anthropic" then [$saved.reviewAnthropic]
+        else [$saved.reviewOpenAI, $saved.reviewAnthropic] end | independent($author)),
+      final: ($saved.ui | final_opus),
+      highOpenAI: ($high | independent("openai")),
+      highAnthropic: ($high | independent("anthropic"))
+    } | with_entries(select(.value != null or .key == "outside"));
+  def effective_roles:
+    if has("ROLES") then
+      .ROLES as $saved | ($saved.architect | vendor) as $author |
+      $saved + ({
+        challenge: ([$saved.ui] | independent($author)),
+        final: ($saved.ui | final_opus),
+        highOpenAI: ([$saved.ui] | independent("openai")),
+        highAnthropic: ([$saved.architect] | independent("anthropic"))
+      } | with_entries(select(.value != null)))
+    else saved_roles end;
+  def cell: gsub("[|]"; "\\|") | gsub("\r"; "&#13;") | gsub("\n"; "&#10;");
+  def compact: walk(if type == "object" then to_entries | sort_by(.key) | from_entries else . end) | tojson;
+  def role_rows:
+    .FALLBACKS as $backups | effective_roles as $routes |
+    [ (roles + derived)[] as $key | $routes[$key] as $row |
+      [$key, ($row.providerInstanceId // (if $routes | has($key) then "disabled" else "unset" end)),
+       ($row.model // "-"), ($row.options | if . == null then "-" else compact end),
+       ($backups[$key] | if . == null then "disabled" else compact end)] |
+      map(cell) | "| " + join(" | ") + " |"
+    ] | join("\n");
+  def project($table):
+    del(.ROLE_ROWS) |
+    if $table and ([route_errors] | length == 0) then .ROLE_ROWS = role_rows else . end;
+  def rendered($template):
+    project($template | contains("{{ROLE_ROWS}}")) as $config | $template |
+    reduce ($config | to_entries[]) as $entry (.; split("{{" + $entry.key + "}}") | join($entry.value | tostring));
+'
+# render <template> <config stream> [<file to match>]: render each config, or emit a single matching candidate.
 render() {
-  jq -Rjs --slurpfile v "$2" 'reduce ($v[0] | to_entries[]) as $e (.; split("{{" + $e.key + "}}") | join($e.value | tostring))' "$1" > "$3"
+  local args=()
+  if [ "$#" = 3 ]; then args=(--rawfile expected "$3" -e); fi
+  jq -Rjs "${args[@]}" --slurpfile configs "$2" "$PROJECTION"'
+    . as $template |
+    if $ARGS.named | has("expected") then
+      first($configs[] | rendered($template) | select(. == $ARGS.named.expected)) // false
+    else $configs[] | rendered($template) end' "$1"
 }
 
 # target <path under template/> → its path in the project
@@ -78,25 +184,58 @@ plan() {
 # read_lines <file> → LINES, each with its newline; what was read must add up to the file
 read_lines() { mapfile LINES < "$1" && printf '%s' ${LINES[@]+"${LINES[@]}"} | cmp -s - "$1" || fail "can't read ${1#"$PH_TMP"/*/} as text"; }
 
-# kit_blobs <template path> → blobs, newest first (a kit without history has none).
-kit_blobs() {
+# history_blobs <repo> <ref> <path>: unique committed versions of a file, newest first.
+history_blobs() {
   local blob
-  ph_look git -C "$KIT" log --format= --raw --no-abbrev --no-renames -- "template/$1" || return 1
+  local -A seen=()
+  ph_look_quiet git -C "$1" log --root --full-history -m --format= --raw --no-abbrev --no-renames "$2" -- "$3" || return 1
   while read -r _ _ _ blob _; do
-    ph_is_oid "$blob" && [[ "$blob" == *[1-9a-f]* ]] && blobs+=("$blob")
+    ph_is_oid "$blob" && [[ "$blob" == *[1-9a-f]* ]] && [ -z "${seen[$blob]:-}" ] || continue
+    seen[$blob]=1; blobs+=("$blob")
   done <<< "$GOT"
   return 0
 }
 
-# old_block_rules <template path> <version>: collect the rendered lines from kit templates with that marker.
+# Read the config history once. A settings commit and its render may land in either order.
+settings_history() {
+  local blob blobs=() out="$PH_TMP/history"
+  local object='try (fromjson | select(type == "object")) catch empty'
+  [ -z "$HISTORY_LOADED" ] || return 0
+  : > "$out" || fail "can't prepare the settings history"
+  if [ -f "$PH_TMP/committed" ]; then
+    jq -Rcs "$object" "$PH_TMP/committed" > "$out" || fail "can't read the settings from HEAD"
+  fi
+  if [ -n "$PROJECT_HEAD" ]; then
+    if ! ph_look_quiet git rev-parse --is-shallow-repository || [ "$GOT" != false ]; then
+      HISTORY_INCOMPLETE=1
+    fi
+    history_blobs "$PH_ROOT" "$PROJECT_HEAD" .ph-orch.json || HISTORY_INCOMPLETE=1
+    for blob in "${blobs[@]}"; do
+      if ! ph_look_blob "$blob" "$PH_TMP/historical" || ! ph_look_quiet jq -Rcs "$object" "$PH_TMP/historical"; then
+        HISTORY_INCOMPLETE=1
+        continue
+      fi
+      [ -z "$GOT" ] || printf '%s\n' "$GOT" >> "$out" || fail "can't write the settings history"
+    done
+  fi
+  HISTORY_LOADED=1
+}
+
+# old_block_rules <template path> <version>: exact generated lines from templates with that marker.
 old_block_rules() {
-  local blob header found="" blobs=()
-  [ -e "$KIT/.git" ] && kit_blobs "$1" && : > "$PH_TMP/old.rules" || return 1
-  for blob in "${blobs[@]}"; do
-    (cd "$KIT" && ph_look_blob "$blob" "$PH_TMP/old") && IFS= read -r header < "$PH_TMP/old" || return 1
+  local blob template header found="" blobs=()
+  settings_history
+  [ -e "$KIT/.git" ] && [ -s "$PH_TMP/history" ] &&
+    history_blobs "$KIT" HEAD "template/$1" && : > "$PH_TMP/old.rules" || return 1
+  for blob in current "${blobs[@]}"; do
+    template="$KIT/template/$1"
+    if [ "$blob" != current ]; then
+      (cd "$KIT" && ph_look_blob "$blob" "$PH_TMP/old") || return 1
+      template="$PH_TMP/old"
+    fi
+    IFS= read -r header < "$template" || return 1
     [[ "$header" == "$BEGIN$2 "* ]] || continue
-    render "$PH_TMP/old" "$PH_TMP/committed" "$PH_TMP/old.out" &&
-      cat "$PH_TMP/old.out" >> "$PH_TMP/old.rules" || return 1
+    render "$template" "$PH_TMP/history" >> "$PH_TMP/old.rules" || return 1
     found=1
   done
   [ -n "$found" ]
@@ -104,17 +243,26 @@ old_block_rules() {
 
 # report_block <template path> <project path> <old version>: report lines absent from the old rendered template.
 report_block() {
-  local report
-  if [[ "$3" =~ $VERSION_RE ]] && [ -s "$PH_TMP/committed" ] && old_block_rules "$1" "$3"; then
-    LC_ALL=C grep -Fvx -f "$PH_TMP/old.rules" "$PH_TMP/block" > "$PH_TMP/dropped"
+  local report lines="$PH_TMP/dropped" reason=""
+  if [[ "$3" =~ $VERSION_RE ]] && old_block_rules "$1" "$3"; then
+    LC_ALL=C grep -Fvx -f "$PH_TMP/old.rules" "$PH_TMP/block" > "$lines"
     case $? in
-      0) report="$(jq -nc --arg f "$2" --rawfile lines "$PH_TMP/dropped" '{file:$f,lines:($lines | split("\n")[:-1])}')" ;;
+      0) ;;
       1) return 0 ;;
       *) fail "can't compare the old block in $2" ;;
     esac
+  elif [ -n "$HISTORY_INCOMPLETE" ]; then
+    lines="$PH_TMP/block"
   else
-    report="$(jq -nc --arg f "$2" --arg v "$3" '{file:$f,lines:null,reason:"could not compare the old block with the kit template for " + $v}')"
+    lines=/dev/null
+    reason="could not compare the old block with the kit template for $3"
   fi
+  if [ -n "$HISTORY_INCOMPLETE" ]; then
+    reason="Settings history is incomplete. Some lines may come from an earlier render."
+  fi
+  report="$(jq -nc --arg f "$2" --rawfile lines "$lines" --arg reason "$reason" --arg source "$lines" '
+    {file:$f,lines:(if $source == "/dev/null" then null else ($lines | split("\n")[:-1]) end)} +
+    (if $reason == "" then {} else {reason:$reason} end)')"
   [ -n "$report" ] || fail "can't report the old block in $2"
   DROPPED_RULES+=("$report")
 }
@@ -153,12 +301,20 @@ block() {
 
 # from_kit <template path> <file>: does the file match an earlier version of its template? A kit without history has none
 from_kit() {
-  local line blobs=()
+  local blob configs blobs=()
   [ -e "$KIT/.git" ] || return 1
-  kit_blobs "$1" || fail "can't read the kit's history of $1"
-  for line in ${blobs[@]+"${blobs[@]}"}; do
-    (cd "$KIT" && ph_look_blob "$line" "$PH_TMP/old") && render "$PH_TMP/old" "$PH_TMP/config" "$PH_TMP/old.out" || fail "can't read an earlier version of $1"
-    if same "$PH_TMP/old.out" "$2"; then return 0; fi
+  history_blobs "$KIT" HEAD "template/$1" || fail "can't read the kit's history of $1"
+  configs="$PH_TMP/empty-config"
+  settings_history
+  if [ -s "$PH_TMP/history" ]; then configs="$PH_TMP/history"; fi
+  for blob in "${blobs[@]}"; do
+    (cd "$KIT" && ph_look_blob "$blob" "$PH_TMP/old") || fail "can't read an earlier version of $1"
+    render "$PH_TMP/old" "$configs" "$2" > "$PH_TMP/old.out"
+    case $? in
+      0) if same "$PH_TMP/old.out" "$2"; then return 0; fi ;;  # jq can normalise invalid UTF-8
+      1) ;;
+      *) fail "can't render an earlier version of $1" ;;
+    esac
   done
   return 1
 }
@@ -244,8 +400,13 @@ settings() {
     (if .SWARM_MAX | (type == "number" and . >= 0 and . == floor) or (type == "string" and test("^[0-9]+$")) then empty
      else "SWARM_MAX: a whole number" end),
     (if .WORKTREE_SETUP | type == "string" or . == null then empty else "WORKTREE_SETUP: a string" end)'
-  ph_look jq -Rrs --slurpfile v "$PH_TMP/next" '[scan("\\{\\{([A-Z_]+)\\}\\}") | .[0]] | unique[] | select($v[0][.] == null) | . + ": missing"' "${FILES[@]/#/$KIT/template/}" || fail "can't read the templates"
+  ph_look jq -r "$PROJECTION"'route_errors' "$PH_TMP/next" || fail "can't check the route settings"
   [ -z "$GOT" ] || mapfile -t needs <<< "$GOT"
+  jq -e "$PROJECTION"'project(true)' "$PH_TMP/next" > "$PH_TMP/projected" || fail "can't project .ph-orch.json"
+  ph_look jq -Rrs --slurpfile v "$PH_TMP/projected" '[scan("\\{\\{([A-Z_]+)\\}\\}") | .[0]] | unique[] | select($v[0][.] == null) | . + ": missing"' "${FILES[@]/#/$KIT/template/}" || fail "can't read the templates"
+  while IFS= read -r line; do
+    [ -z "$line" ] || [ "$line" = "ROLE_ROWS: missing" ] || needs+=("$line")
+  done <<< "$GOT"
   ph_look jq -r "$why" "$PH_TMP/next" || fail "can't check .ph-orch.json"
   while IFS= read -r line; do [ -z "$line" ] || needs+=("$line"); done <<< "$GOT"
   jq -r '.WORKTREE_SETUP // "" | tostring' "$PH_TMP/next" > "$PH_TMP/setup" || fail "can't read WORKTREE_SETUP"
@@ -356,7 +517,7 @@ for f in $MANAGED docs/PRODUCT.md docs/wip/LEDGER.md docs/wip/LEDGER-archive.md;
 done
 settings
 for f in "${FILES[@]}"; do
-  mkdir -p "$PH_TMP/out/$(dirname "$f")" && render "$KIT/template/$f" "$PH_TMP/next" "$PH_TMP/out/$f" && [ -s "$PH_TMP/out/$f" ] || fail "can't render $f"
+  mkdir -p "$PH_TMP/out/$(dirname "$f")" && render "$KIT/template/$f" "$PH_TMP/next" > "$PH_TMP/out/$f" && [ -s "$PH_TMP/out/$f" ] || fail "can't render $f"
   ph_look grep -noE '\{\{[A-Z_]+\}\}' "$PH_TMP/out/$f"
   case $? in 1) ;; 0) refuse "$f still has a placeholder after rendering" "$GOT" ;; *) fail "can't check $f" ;; esac
 done
@@ -373,10 +534,11 @@ if [ -n "$RENDER_TO" ]; then
     to="$RENDER_TO/${TARGETS[$i]}"
     mkdir -p "$(dirname "$to")" && (set -C; cat -- "$PH_TMP/out/${FILES[$i]}" > "$to") || fail "can't write $to"
   done
-  ph_cli_report done 0 --arg d "$RENDER_TO" '{outcome:"done",rendered:$d}'
+  ph_cli_report "done" 0 --arg d "$RENDER_TO" '{outcome:"done",rendered:$d}'
 fi
 
 PH_STEP="reading the project's files"
+printf '{}\n' > "$PH_TMP/empty-config" || fail "can't prepare the historical comparison"
 targets "$PH_ROOT"
 # the rule orch-ledger applies on every call: a ledger outside it could never be updated again
 [[ "$LEDGER" == "$DOCS"/?* && ! "/$LEDGER/" =~ //|/\.\.?/ ]] ||
@@ -387,8 +549,12 @@ for f in "${TARGETS[@]}"; do
   [ -e "$f" ] || continue
   mkdir -p "$PH_TMP/cur/$(dirname "$f")" && cat -- "$f" > "$PH_TMP/cur/$f" || fail "can't read $f"
 done
-# The old rendering and the gate comparison both use the settings from the last commit.
-if ph_look_quiet git rev-parse -q --verify HEAD; then _ph_settings_at HEAD "$PH_TMP/committed"; else [ $? = 1 ] && [ ! -s "$PH_TMP/err" ]; fi &&
+# Gate settings always compare against HEAD, independently of the rendering history.
+if ph_look_quiet git rev-parse -q --verify HEAD; then
+  PROJECT_HEAD="$GOT"; _ph_settings_at "$PROJECT_HEAD" "$PH_TMP/committed"
+else
+  [ $? = 1 ] && [ ! -s "$PH_TMP/err" ]
+fi &&
   GATE="$(ph_settings_change "$PH_TMP/committed" "$PH_TMP/next")" || fail "can't compare the gate settings with the last commit"
 for f in "${FILES[@]}"; do
   to="$(target "$f")"
@@ -406,10 +572,11 @@ ph_look jq -n --slurpfile a "$PH_TMP/config" --slurpfile b "$PH_TMP/next" '$a ==
 [ "$GOT" = true ] || plan "$PH_TMP/next" .ph-orch.json
 
 printf '%s\n' "${DROPPED_RULES[@]}" | jq -cs . > "$PH_TMP/dropped.json" || fail "can't build the dropped rules report"
+# shellcheck disable=SC2034 # used by lib.sh
 PH_STEP="writing the files"
 publish
 lists="$(jq -nc --args '$ARGS.positional' -- ${PLANNED[@]+"${PLANNED[@]}"} &&
   jq -nc --args '$ARGS.positional' -- ${CUSTOMISED[@]+"${CUSTOMISED[@]}"})" || fail "everything is written, but the report could not be built"
 mapfile -t lists <<< "$lists"
-ph_cli_report done 0 --arg from "$FROM" --arg to "$TO" --arg l "$LEDGER_STATE" --arg g "$GATE" --argjson w "${lists[0]}" --argjson c "${lists[1]}" --slurpfile d "$PH_TMP/dropped.json" \
+ph_cli_report "done" 0 --arg from "$FROM" --arg to "$TO" --arg l "$LEDGER_STATE" --arg g "$GATE" --argjson w "${lists[0]}" --argjson c "${lists[1]}" --slurpfile d "$PH_TMP/dropped.json" \
   '{outcome:"done",from:$from,to:$to,written:$w,customised:$c,ledger:$l,gateSettings:$g,droppedRules:$d[0]}'

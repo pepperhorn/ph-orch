@@ -16,23 +16,27 @@ Everything else is a task, however small: a one-line fix, a refactor, a dependen
 
 ### Routes (customise in `.ph-orch.json`; T3 `delegate_task` targets)
 
-| Role | providerInstanceId | model | options |
-|---|---|---|---|
-| spec | {{SPEC_PROVIDER}} | {{SPEC_MODEL}} | {{SPEC_OPTIONS}} |
-| implement (default) | {{IMPL_PROVIDER}} | {{IMPL_MODEL}} | {{IMPL_OPTIONS}} |
-| implement (alt) | {{ALT_PROVIDER}} | {{ALT_MODEL}} | {{ALT_OPTIONS}} |
-| ui | {{UI_PROVIDER}} | {{UI_MODEL}} | {{UI_OPTIONS}} |
-| ui (alt) | {{UI_ALT_PROVIDER}} | {{UI_ALT_MODEL}} | {{UI_ALT_OPTIONS}} |
-| arch | {{ARCH_PROVIDER}} | {{ARCH_MODEL}} | {{ARCH_OPTIONS}} |
-| arch (alt) | {{ARCH_ALT_PROVIDER}} | {{ARCH_ALT_MODEL}} | {{ARCH_ALT_OPTIONS}} |
-| perf | {{PERF_PROVIDER}} | {{PERF_MODEL}} | {{PERF_OPTIONS}} |
-| review (default for OpenAI work) | {{REVIEW_PROVIDER}} | {{REVIEW_MODEL}} | {{REVIEW_OPTIONS}} |
-| review (default for Anthropic work) | {{ALT_REVIEW_PROVIDER}} | {{ALT_REVIEW_MODEL}} | {{ALT_REVIEW_OPTIONS}} |
-| extra review (optional) | {{EXTRA_REVIEW_PROVIDER}} | {{EXTRA_REVIEW_MODEL}} | {{EXTRA_REVIEW_OPTIONS}} |
+| Role | providerInstanceId | model | options | fallback |
+|---|---|---|---|---|
+{{ROLE_ROWS}}
 
-Use the task's `Kind` to pick the row. `impl` uses `implement (default)` and a missing `Kind` means `impl`. An explicit `Route` overrides `Kind`, including the existing `implement (default)` and `implement (alt)` names.
+**New lead thread.** Prefer Sol high. At the first direct human request (setup too), confirm saved routing before dispatch. Count explicit answers.
 
-**`latest:<family>`** (e.g. `latest:sol`, `latest:sonnet`, `latest:opus`) tracks the newest model in that family. A pinned id selects one model. Resolve each selected row once per round from `orchestrator_capabilities`. Search the row's `providerInstanceId` for the family and pick its highest numeric version, e.g. `gpt-6.3-astra` over `gpt-6.2-astra`. Only use instances with `canRunChildTask: true`. Check that the chosen model accepts every option value in the row. Pass the resolved id as `model` and record it in the ledger log, PR, and handoff where relevant. If the route can't run or the model doesn't accept an option value, stop and tell the human.
+> Keep this lead (show model and effort)? Build with Sol high or Sonnet high? Prefer Sol for independent final Opus review. With Sonnet, add an outside review since Opus shares its vendor. Sol plus Opus authorship needs human merge approval.
+
+Use saved choices for hooks, schedules, relays, agent messages and completions or unclear origins. With a required choice pending or missing, continue assignments and lookups. Hold new work at `human: routing`. Unset legacy `lead` and `simple` allow work. Immediate reverts still go out. Ask once across resume, clear and fixes unless a route fails or the human asks.
+
+If `LEAD_HARNESS` excludes this lead, offer its harness or `any` in the batch. Confirm and save it, then run the missed sweep before dispatch, or wait for a matching lead. This filters hooks. The human opens a new thread to change lead models.
+
+**Resolve and pin.** On the saved instance, check `orchestrator_capabilities` for the pin or highest numeric `latest:<family>`, valid options and `canRunChildTask: true` for children. Pass the resolved id. Log it and put it in the PR and handoff as applicable. Pin through fixes. Invalid or missing required routes block assignment.
+
+**Vendors.** Match resolved ids case-insensitively. OpenAI uses `gpt-*`, Sol and Astra. Anthropic uses `claude-*`, Opus, Sonnet, Fable and Haiku. `deepseek-*` is `deepseek` and `qwen*` is `alibaba`. Unknown pins leave vendor-dependent seats unset. Never use provider or harness to infer vendor.
+
+**Backups.** Require explicit approval per backup. Use it only for confirmed unavailability or exhaustion. A lost reply or low balance never triggers a switch. Recheck independence and log the cause, targets and vendors. An architect switch needs a human decision and a different-vendor challenger. A non-Opus final backup needs an explicit Opus waiver in its approval. With one outside vendor log `single-seat` for plans. For a two-seat PR use two fresh sessions and require human merge approval. If a required seat stays empty, wait and tell the human.
+
+**Legacy projects.** Until opt-in, challenge with `REVIEW` for an OpenAI author, `ALT_REVIEW` for Anthropic, or the first independent one for other known authors. Check the actual author, including inline. High seats use the first independent vendor in `ARCH`, `ARCH_ALT`. Use the saved UI route for final if it resolves to Opus. Otherwise keep v14 review and log the skipped final check.
+
+**Plan routes.** New opted-in plans use `builder` for `impl` and `ui` for `ui`. Keep existing pins, assignments and `Route` overrides. Resolve old kinds and names from saved triples. `spec` uses `SPEC`, `impl` (default Kind) and `implement (default)` use `IMPL`. `implement (alt)`, `ui (alt)`, `arch (alt)` and `perf` use `ALT`, `UI_ALT`, `ARCH_ALT` and `PERF`. `ui` and `arch` use `UI` and `ARCH`. OpenAI, Anthropic and extra review aliases use `REVIEW`, `ALT_REVIEW` and `EXTRA_REVIEW`. Report unresolved aliases.
 
 **Specs are worked out with the human.** Grill the idea first (`orch-grill`), then write and self-review the spec (`orch-spec`). Run `orch-spec` inline without asking. When the human asks for a spec session, or a standing authorisation for one is recorded, open it on the `spec` route instead (`orch-spec` §A) and the human works with it directly. The spec author doesn't read the ledger, so put what it needs from the row in its handoff. Never write a spec with a one-shot `delegate_task`. To pressure-test an idea before deciding whether it's worth a spec, use `orch-grill` on its own.
 

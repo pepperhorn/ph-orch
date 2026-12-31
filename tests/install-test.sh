@@ -7,7 +7,7 @@
 set -u
 KIT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-PARTS="links update small off v12 v3 retry setup ledger wording"; PART="${1:-}"
+PARTS="links update small off v12 v3 retry setup roles ledger wording"; PART="${1:-}"
 if [ -z "$PART" ]; then
   n=0; for p in $PARTS; do [ $((n += 1)) -le "$(nproc)" ] || wait -n; bash "$0" "$p" > "$T/$p.log" 2>&1 & done; wait
   for p in $PARTS; do cat "$T/$p.log"; done | grep -v '^TOTAL '
@@ -215,7 +215,7 @@ if part retry; then   # an upgrade that stopped halfway, redone with the command
 fi
 if part v3; then   # tests/fixtures/v3-config.json is the config of a real project: pinned models, few routes, prose in WORKTREE_SETUP, no CI
   project "$V3" "$KIT/tests/fixtures/v3-config.json"; upgrade
-  json "v3: refuses, naming each thing the config lacks" "$O" '.outcome == "refused" and ([.needs[] | split(":")[0]] | contains(["LEAD_HARNESS","SPEC_MODEL","UI_MODEL","ARCH_ALT_OPTIONS","PERF_PROVIDER","EXTRA_REVIEW_MODEL","REQUIRED_CHECKS","WORKTREE_SETUP"]))'
+  json "v3: refuses, naming each thing the config lacks" "$O" '.outcome == "refused" and ([.needs[] | split(":")[0]] | contains(["LEAD_HARNESS","SPEC_MODEL","UI_MODEL","EXTRA_REVIEW_MODEL","REQUIRED_CHECKS","WORKTREE_SETUP"]) and (index("ARCH_ALT_OPTIONS") == null and index("PERF_PROVIDER") == null))'
   same "v3: having written nothing" "$(git -C "$R" status --porcelain -uall)" ""
   # what orch-init does about it: the missing keys, and the note in WORKTREE_SETUP behind a #
   jq --slurpfile new "$T/values.json" '($new[0] | del(.AUTO_MERGE)) + . + {REQUIRED_CHECKS:null} | .WORKTREE_SETUP |= sub(" \\((?<n>the .*)\\)$"; "  # \(.n)")' "$R/.ph-orch.json" > "$T/c" && cat "$T/c" > "$R/.ph-orch.json"
@@ -224,6 +224,44 @@ if part v3; then   # tests/fixtures/v3-config.json is the config of a real proje
   first_pr ""; human_for "v3: without CI, nothing is unconfirmed by the upgrade" human '["stage-shadow","deploys-unknown","no-ci","checks-pending"]'
   cfg ".REQUIRED_CHECKS = [] | $ANSWERS"; commit "chore: confirm the merge gate settings$SAID" allowed; human_for "v3: no CI and a confirmed command would do" allowed '["stage-shadow"]'
   cfg '.VERIFY_CMD = "true"'; commit "chore: verify" deny; human_for "v3: another VERIFY_CMD cancels that" human '["stage-shadow","settings-unconfirmed","verify-unconfirmed"]'
+fi
+if part roles; then
+  jq '. + {kitVersion:"v14",SWARM_MAX:4,REQUIRED_CHECKS:["test"],SPEC_MODEL:"claude-opus-4-6",
+    IMPL_MODEL:"gpt-6.2-sol",UI_MODEL:"claude-opus-4-6",ARCH_MODEL:"latest:astra",
+    ARCH_ALT_MODEL:"latest:opus",EXTRA_REVIEW_PROVIDER:"",EXTRA_REVIEW_MODEL:""}' "$T/values.json" > "$T/v14.json"
+  project 0fda48b "$T/v14.json"
+  upgrade; json "roles: released v14 upgrades with no false dropped rules" "$O" '.outcome == "done" and .droppedRules == [] and .gateSettings == "same"'
+  same "roles: config and pins stay byte-for-byte" "$(cat .ph-orch.json)" "$(cat "$T/v14.json")"
+  for expectation in '| challenge | codex | latest:sol |' '| highOpenAI | codex | latest:opus |' \
+    '| highAnthropic | codex | latest:astra |' '| final | codex | claude-opus-4-6 |'; do
+    same "roles: legacy projection $expectation" "$(grep -Fc "$expectation" docs/LEAD.md)" 1
+  done
+  commit 'render legacy routes' allowed
+  cfg '.ARCH_MODEL="latest:opus" | .ARCH_ALT_MODEL="latest:astra" | .SPEC_MODEL="gpt-6.3-astra" | .REVIEW_MODEL="latest:sonnet"'
+  commit 'swap saved routes and change the spec author' allowed
+  upgrade; json "roles: route swaps after a settings commit preserve local text" "$O" '.outcome == "done" and .droppedRules == []'
+  for expectation in '| challenge | codex | latest:sonnet |' '| highOpenAI | codex | latest:opus |' '| highAnthropic | codex | latest:astra |'; do
+    same "roles: swapped projection $expectation" "$(grep -Fc "$expectation" docs/LEAD.md)" 1
+  done
+  commit 'render swapped routes' allowed
+  cfg '.SPEC_MODEL="unknown-pin" | .UI_MODEL="unknown-ui"'; commit 'save pins' allowed
+  upgrade; json "roles: unknown pins render without discarding a rule" "$O" '.outcome == "done" and .droppedRules == []'
+  for key in challenge final; do same "roles: unknown pins leave $key unset" "$(grep -Fc "| $key | unset |" docs/LEAD.md)" 1; done
+  commit 'render saved pins' allowed
+  cfg 'del(.SPEC_MODEL, .EXTRA_REVIEW_OPTIONS)'; commit 'missing settings fixture' allowed
+  upgrade; json "roles: missing required triples are named before writes" "$O" '.outcome == "refused" and (.needs | sort) == ["EXTRA_REVIEW_OPTIONS: missing","SPEC_MODEL: missing"]'
+  same "roles: refusal makes no changes" "$(git status --porcelain -uall)" ""
+  cfg '.SPEC_MODEL="unknown-pin" | .EXTRA_REVIEW_OPTIONS={} |
+    .ROLES=(["lead","architect","ui","builder","reviewOpenAI","reviewAnthropic"] |
+      map({key:.,value:{providerInstanceId:"codex",model:"latest:sol",options:{reasoningEffort:"high"}}}) | from_entries) |
+    .ROLES.ui={providerInstanceId:"claudeAgent",model:"latest:opus",options:{effort:"high"}} |
+    .MIXED_HIGH_SAME_VENDOR=false'
+  cp .ph-orch.json "$T/consent"
+  upgrade; json "roles: consent changes the table and leaves the gate alone" "$O" '.outcome == "done" and .droppedRules == [] and .gateSettings == "same" and .written == ["docs/LEAD.md"]'
+  same "roles: opted-in challenge uses UI" "$(grep -Fc '| challenge | claudeAgent | latest:opus |' docs/LEAD.md)" 1
+  same "roles: consent keeps legacy pins and alias settings" "$(cat .ph-orch.json)" "$(cat "$T/consent")"
+  commit 'save consent and render' allowed
+  upgrade; json "roles: consent and render commit is idempotent" "$O" '.outcome == "done" and .written == [] and .droppedRules == []'
 fi
 if part setup; then   # a new project
   for m in off small; do
@@ -265,7 +303,7 @@ if part ledger; then   # ledgers that have, lack or misplace something
   with "sed -i 's/^## Cleanup ideas/## Ideas/; s/^## Our notes/## Cleaning/' $L"; added "ledger: once it has another name"
 fi
 if part wording; then
-  I="$KIT/skills/orch-init/SKILL.md"; says() { grep -qF -- "$3" "$2" && ok "$1" || bad "$1" "missing: $3"; }
+  I="$KIT/skills/orch-init/SKILL.md"; says() { local part; for part in "${@:3}"; do grep -qF -- "$part" "$2" || { bad "$1" "missing: $part"; return; }; done; ok "$1"; }
   same "wording: one version everywhere" "$(grep -ohE 'ph-orch:begin v[0-9.]+' -r "$KIT/template" | sort | uniq -c | xargs) $(grep -oE 'VERSION. \(v[0-9.]+\)|upgrade ph-orch to v[0-9.]+' "$I" | grep -oE 'v[0-9.]+' | sort -u) $(grep -oE '^\*\*Kit v[0-9.]+\*\*$' "$KIT/README.md" | head -1)" "4 ph-orch:begin $NEW $NEW **Kit $NEW**"
   rule() { # <key> <phrase>…: the one line of orch-init on that key has all of them
     local l p out=""; l="$(grep -E "^ +- (\*\*)?\`$1\`(\*\*)?: " "$I")"; [ "$(grep -c . <<< "$l")" = 1 ] || out="not one line; "
@@ -288,6 +326,19 @@ if part wording; then
   says "wording: orch-init says that every merge waits" "$I" '**every merge now waits for the user, small PRs included, until they move `AUTO_MERGE_STAGE` up**'
   says "wording: orch-init runs the runner check" "$I" '"$KIT/scripts/orch-runners"'; says "wording: and doesn't change CI" "$I" "and don't change CI yourself"
   o=""; for s in $COMMANDS; do grep -q "^| \`$s" "$KIT/README.md" && grep -qF "\`$s\`" "$I" || o+="$s "; done; same "wording: the README and orch-init know every command" "$o" ""
+  lead="$KIT/template/docs/LEAD.md"
+  says "wording: only the first direct request prompts routing" "$lead" "first direct human request" "explicit answers"
+  says "wording: unattended work keeps saved routes" "$lead" "hooks, schedules, relays, agent messages and completions" "human: routing" "Immediate reverts"
+  says "wording: routing holds require a missing or pending required choice" "$lead" "required choice" 'Unset legacy `lead` and `simple` allow work.'
+  says "wording: opted-in plans use the builder and UI roles" "$lead" 'New opted-in plans use `builder` for `impl` and `ui` for `ui`.'
+  says "wording: setup points to the kit template before rendering" "$I" '$KIT/template/docs/LEAD.md'
+  says "wording: incomplete history needs review before restoring lines" "$I" 'Confirm which lines are local when history is incomplete.'
+  says "wording: a missed sweep follows confirmed harness correction" "$lead" "missed sweep" "LEAD_HARNESS"
+  says "wording: challenge checks the actual author even when inline" "$lead" "Check the actual author, including inline."
+  says "wording: backups need approval and a confirmed outage" "$lead" "explicit approval" "confirmed unavailability or exhaustion" "lost reply or low balance"
+  says "wording: independence is rechecked and exceptions are logged" "$lead" "Recheck independence" "single-seat" "human merge approval"
+  says "wording: migration follows the upgrade and needs consent" "$I" "After the upgrade commit" "Decline or silence keeps saved routes"
+  says "wording: routing edits are committed with their render" "$I" "config and generated files together" "gate settings"
   same "wording: the README has nothing v14 replaced" "$(grep -nE 'calibrates severity|under the `AUTO_MERGE` limits|whatever its size' "$KIT/README.md")" ""
 fi
 echo "TOTAL $pass $fail"
