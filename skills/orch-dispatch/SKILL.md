@@ -32,7 +32,7 @@ Required at every autonomy level for swarms and for plans touching schema or mig
 
 **Final check.** Reject missing or invalid Final check before dispatch: require one header naming the last task into main (the integration task for a swarm). List header lines with `sed -n '/^- \*\*Final check:\*\*/p' <plan path>`. If absent, proceed only if the ledger or archive proves approval before the project upgraded to v15. Keep that plan's review rules.
 
-Before B verify `git rev-parse HEAD:<plan path>` matches the approved blob and `git diff HEAD -- <plan path>` is empty. A spec edit that changes criteria, scope or contracts requires a fresh plan review. Log other spec edits. Send plan corrections to the same architect and repeat the applicable reviews and sign-off.
+Before B verify `git rev-parse HEAD:<plan path>` matches the approved blob and `git diff HEAD -- <plan path>` is empty. A spec edit that changes criteria, scope or contracts requires a fresh plan review. Log other spec edits.
 
 ## B. Write dispatch handoffs, commit, and push
 For every ready task (all its dependencies merged), write a handoff from the template: type `dispatch`, branch, PR base, port, base commit, your own thread id (**Lead thread**) and the bulletin path. Under **Verify with**, map checks to the acceptance criteria. For a bug fix, put the regression test path in **Files you own**, or name the check that already fails. Copy each integrated check to its owner, with when it is due and whether that task's merge needs it.
@@ -223,7 +223,7 @@ Use it for one small concern that needs no spec: a bug fix, a small follow-up, o
 3. Harvest suggestions: copy `note` findings and handoffs' Follow-ups worth keeping into the ledger's Suggestions table, except existing and declined ones, and push it. Close with up to 3 next steps.
 
 ## Safe removal
-For a review or spec worktree, or a leftover (`orch-sweep` §5). Identify it by the path and branch in the log, or its own `orch/` or `spec/` branch, never by SHA. One call per worktree:
+For an advice, review or spec worktree, or a leftover (`orch-sweep` §5). Identify it by the path and branch in the log, or its own `orch/` or `spec/` branch, never by SHA. One call per worktree:
 ```bash
 orch-cleanup --safe <sha>|$REMOTE/$MAIN [--worktree <path>] [--branch <name>]… [--remote-branch <name>]…
 ```

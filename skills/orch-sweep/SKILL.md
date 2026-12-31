@@ -113,9 +113,9 @@ When it returns, add its findings to the Suggestions table (`Source: scan YYYY-M
 |---|---|
 | `orch/K-<slug>`, any `-rN`, or a `t3/…` branch, whose PR is merged or closed and whose row, if it has one, is in Done | the PR's `headRefOid`, after `git fetch -q $REMOTE refs/pull/<n>/head` |
 | Logged architect worktree and branches for an item in Done or a logged quick exit | `$REMOTE/$MAIN` |
-| a worktree and the `t3/…` branch it started on, both in the ledger log, of a PR review with a verdict, a challenge whose reconciliation is complete, or a finished health scan | the reviewed SHA, or `$REMOTE/$MAIN` for a scan |
+| a worktree and the `t3/…` branch it started on, both in the ledger log, of a PR review with a verdict, a challenge whose reconciliation is complete, or a finished scan or adviser | the reviewed SHA, or `$REMOTE/$MAIN` for scans and advice |
 
-Leave everything else alone, above all a `t3/…` branch you can't tie to a PR or a logged review or scan: it may be another thread's work.
+Leave everything else alone, above all a `t3/…` branch you can't tie to a PR or a logged review, adviser or scan: it may be another thread's work.
 
 For a **merged** `orch/` PR into the main branch, run `orch-merge <n> --sha <headRefOid>` again. It skips the merge, verifies `$MAIN` and cleans up under its own rules. For the rest, run `orch-cleanup` once per leftover (`orch-dispatch` "Safe removal"). It removes a tip that `--safe` or the live `$REMOTE/$MAIN` contains. If `--safe` isn't in `$REMOTE/$MAIN`, a non-symbolic local branch, tag or remote-tracking ref that the call doesn't delete must still reach it. Pass `--remote-branch` only with `--safe $REMOTE/$MAIN`, never for unmerged work. List for the human to delete, each with its PR: the remote branch of every closed, unmerged PR, any left from a squash or rebase merge, and any leftover that is only on the remote. If there are any, recommend turning on GitHub's "Automatically delete head branches". Report what was removed, the space it freed (`du -sh` before removing), and each kept path with the reason.
 

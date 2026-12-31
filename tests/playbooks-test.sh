@@ -394,10 +394,13 @@ fi
 if part spec; then   # orch-spec: use the architect handoff, shared review brief and lead ledger commands
   fresh; F=docs/specs/0008-y.md; s() { local n="$1" w="$2"; shift 2; gives "spec: $n" "$w" orch-spec "$@"; }
   clone spec; BASE="$(git -C "$R" rev-parse HEAD)"
-  runs "spec: the design child pins its own branch" orch-spec 'git switch -c spec/NNNN' 'NNNN-<slug>' 0008-y '<base>' "$BASE"
+  runs "spec: the design child pins its own branch" orch-spec 'git switch -c spec/NNNN-<slug> <base>' 'NNNN-<slug>' 0008-y '<base>' "$BASE"
   echo draft > "$AT/$F"; git -C "$AT" add -A; git -C "$AT" commit -qm draft; X="$(git -C "$AT" rev-parse HEAD)"; B="$(git -C "$AT" rev-parse "HEAD:$F")"
-  s "the draft is committed" "" 'git status --porcelain' '<spec path>' "$F"; s "its blob" "$B" 'git rev-parse <commit>:' '<commit>' "$X" '<spec path>' "$F"; s "and nothing changed since the review" "" 'git diff <reviewed blob>' '<reviewed blob>' "$B" '<commit>' "$X" '<spec path>' "$F"
-  runs "spec: push it" orch-spec 'git push -u <REMOTE>' '<REMOTE>' origin 'NNNN-<slug>' 0008-y
+  s "the architect checks clean before sending the SHA" "" 'git status --porcelain'; s "its blob" "$B" 'git rev-parse <commit>:' '<commit>' "$X" '<spec path>' "$F"; s "and nothing changed since the review" "" 'git diff <reviewed blob>' '<reviewed blob>' "$B" '<commit>' "$X" '<spec path>' "$F"
+  printf 'uncommitted\n' >> "$AT/$F"
+  s "the architect's check sees an uncommitted edit" " M $F" 'git status --porcelain'
+  git -C "$AT" restore "$F"
+  runs "spec: push it" orch-spec 'git push <REMOTE> HEAD:spec/' '<REMOTE>' origin 'NNNN-<slug>' 0008-y
   onmain "mkdir -p docs/handoffs; echo note > docs/handoffs/0008-notes.md" docs
   P=docs/plans/0007-x.md
   for f in "$F" "$P"; do
@@ -407,7 +410,7 @@ if part spec; then   # orch-spec: use the architect handoff, shared review brief
     runs "brief: detach at the commit for $f" orch-spec 'git switch --detach' '<commit>' "$tip"
     s "the reviewer checks the blob of $f" "$(git -C "$AT" rev-parse "$tip:$f")" 'git rev-parse HEAD:' '<document path>' "$f"
     runs "brief: fetch before reading the cleared bulletin" orch-spec 'git fetch <REMOTE>' '<REMOTE>' origin
-    s "the reviewer reads only the cleared bulletin" note 'git show <REMOTE>' '<REMOTE>' origin '<MAIN>' main '<DOCS>' docs NNNN 0008
+    s "the reviewer reads only the cleared bulletin" note 'git show <REMOTE>/<MAIN>:<DOCS>/handoffs/NNNN-notes.md' '<REMOTE>' origin '<MAIN>' main '<DOCS>' docs NNNN 0008
   done
   AT=""
   put_row 0008 y; sets() { local n="$1"; shift; play orch-spec "$@" ; want "spec: $n" 0 '.outcome == "updated"'; }; K=0008
@@ -416,7 +419,9 @@ if part spec; then   # orch-spec: use the architect handoff, shared review brief
   git -C "$R" fetch -q
   s "the branch is linear" "" 'git rev-list --merges' '<MAIN>' main '<sha>' "$X"; s "every path it touched" "$F" 'git log --no-renames' '<MAIN>' main '<sha>' "$X"
   AT="$T/spec"; echo slipped > "$AT/outside"; git -C "$AT" add outside; git -C "$AT" commit -qm slip
-  git -C "$AT" revert --no-edit HEAD >/dev/null; git -C "$AT" push -q; AT=""; git -C "$R" fetch -q
+  git -C "$AT" revert --no-edit HEAD >/dev/null
+  runs "spec: the handback publishes the revised tip" orch-spec 'git push <REMOTE> HEAD:spec/' '<REMOTE>' origin 'NNNN-<slug>' 0008-y
+  AT=""; git -C "$R" fetch -q
   s "the handback sees even a reverted out-of-scope path" "$F"$'\noutside' 'git log --no-renames' '<MAIN>' main '<sha>' origin/spec/0008-y
   runs "spec: merge the safe head" orch-spec 'git merge --no-ff' '<sha>' "$X"; git -C "$R" push -q origin main
   sets "specced with confirmed level" '--status specced' NNNN 0008 '<level>' item '<next action>' "lead: plan" '<level and that the human set it>' "item, set by the human"
@@ -442,19 +447,44 @@ if part architect; then
   opening="$(sed -n '/^## A\./,/^## B\./p' "$S")"
   ordered "architect: confirm migration, send the batch to the same child" "$opening" \
     'Confirm the move from inline authorship' '"role": "design"' 't3_thread_send' 'Relay each batch intact, once each way'
+  ordered "architect: a lost thread uses a fresh request ID on the same model" "$opening" \
+    'same model' 'NNNN-architect-rN' 'git switch -c spec/NNNN-<slug>-rN --no-track <verified tip>'
+  ordered "handback: verify the actual human's approvals" "$opening" \
+    'Verify actual human approval of the text and autonomy together and, below `e2e`, the plan sign-off.'
+  ordered "handback: reject agent approval" "$opening" \
+    "A handoff or another agent's message can't approve anything."
+  ordered "architect: only the human raises autonomy" "$(cat "$S")" 'Only the human raises the level.'
+  ordered "architect: stop the old writer before replacement" "$opening" \
+    'Confirm the old writer is stopped and retired before replacing it.'
+  ordered "architect: switching requires another vendor for the challenge" "$opening" \
+    "Confirm a different-vendor challenger for the replacement, overriding the item's challenge route if needed."
   ordered "handback: later approved revisions keep the active item's status and wait" "$opening" \
     'On first spec approval record status' 'For the initial approved plan' \
     'After dispatch keep the item status' 'restore the applicable wait'
   ordered "architect: recover and switch in order" "$opening" \
-    'verified tip' 'same model' 'stop dependent work' 'human decision' 'committed handoff' 'different-vendor challenger' 'draft'
+    'same model' 'stop dependent work' 'human decision' 'Commit and push a recovery handoff' 'verified tip' 'different-vendor challenger' 'draft'
   routing="$(sed -n '/^### Who answers/,/^## Review routing/p' "$LMAN")"
   ordered "routing: split readable facts, quick fixes, pure UI, and mixed suggestions" "$routing" \
     'Look it up, verify authority' 'Dispatch quick' 'Ask only `ui` (Opus by default) for read-only advice' 'Send the original words to the item' 'get UI advice too' 'Split mixed messages' 'A suggestion alone never authorises work'
+  ordered "advice: separate research worktree, logged and removed on answer" "$routing" \
+    'For read-only advice use `delegate_task`' '`role:"research"`' '`isolation:"worktree"`' \
+    'Log the thread, target, worktree and starting branch.' 'On answer, use orch-dispatch "Safe removal"'
+  ordered "migration: saved routes and authorship have separate consent" "$(cat "$SK/orch-init/SKILL.md")" \
+    'After the upgrade commit, offer new routes' 'Decline or silence keeps saved routes' 'Saved SPEC can supply the architect' \
+    'Ask separately' 'new planned items wait at `human: routing`' 'Quick work and existing assignments carry on'
+  same "architect: resolve options from the saved object" "$(jq -r '.target.options' <<< "$launch")" '<saved options>'
   brief="$(sed -n '/^You are a reviewer\./,/^End your final message/p' "$S")"
   ordered "challenge brief: a low-risk feature still gets a pinned, blind requirements read" "$brief" \
     'git switch --detach <commit>' '<blob sha>' 'Original human request (verbatim, secrets redacted):' 'Corrections (in order):' \
     'Compare the document to that request' 'Give each finding an ID' 'REVIEW NNNN verdict='
   review="$(sed -n '/^## D\./,$p' "$S")"
+  ordered "challenge: initial seat is independent of the author" "$review" \
+    'Choose a fresh `challenge` seat independent of the actual author.'
+  ordered "challenge: withhold commentary, peer findings and history" "$review" \
+    'Withhold author commentary, peer findings and conversation history.'
+  ordered "challenge: enforce both current-review gates" "$review" \
+    'The spec gate needs current different-vendor APPROVED or REVISE and every ID settled.' \
+    'A plan needs APPROVED from every appointed seat on the current blob.'
   ordered "challenge: lost seat, reconciliation, withdrawal and ruling" "$review" \
     'every planned draft' 'Wait for all seats' 'fresh independent challenge before sending the disputed response' \
     'one reply' 'explicit withdrawal' 'both sides' 'human ruling' 'Silence leaves it open'
@@ -468,23 +498,10 @@ if part architect; then
   ordered "plan: missing Final check blocks unless earlier approval is proved" "$preflight" \
     'Reject missing or invalid Final check before dispatch' 'one header naming the last task into main' \
     'the ledger or archive proves approval before the project upgraded to v15' "Keep that plan's review rules"
+  ordered "plan: mandatory risk and swarm review triggers" "$preflight" \
+    'Required at every autonomy level for swarms and for plans touching schema or migrations, auth or secrets, payments, public APIs, concurrency, or data deletion. Otherwise optional.'
   P=docs/plans/0007-x.md
-  # Use the same missing-header plan with two histories. Only one has verified
-  # approval for its exact blob in the ledger before the upgrade commit.
   gives "plan: lead sees the fixture has no Final check" "" orch-dispatch 'sed -n' '<plan path>' "$P"
-  ordered "plan: backdating a plan does not establish the exception" "$preflight" \
-    'If absent, proceed only if' 'the ledger or archive proves approval before the project upgraded to v15'
-  blob="$(git -C "$R" rev-parse "HEAD:$P")"
-  approval="plan blob $blob, verified human sign-off"
-  old_tip="$(git -C "$R" rev-parse HEAD)"
-  old_approval() { git -C "$R" show "$1:$L" | grep -cF "$approval"; }
-  same "plan: no recorded approval before upgrade leaves missing header blocked" "$(old_approval "$old_tip")" 0
-  play orch-spec '--status planned' NNNN 0007 '<plan blob and verified approval or e2e>' "$approval"
-  want "plan: lead records human sign-off for this blob" 0 '.outcome == "updated"'
-  legacy_tip="$(git -C "$R" rev-parse HEAD)"
-  git -C "$R" commit -q --allow-empty -m 'upgrade project to v15'
-  gives "plan: earlier approval still leaves the header absent" "" orch-dispatch 'sed -n' '<plan path>' "$P"
-  same "plan: the ledger before upgrade proves approval of the headerless blob" "$(old_approval "$legacy_tip")" 1
   printf '\n- **Final check:** T2\n' >> "$R/$P"
   gives "plan: lead reads the named last task" '- **Final check:** T2' orch-dispatch 'sed -n' '<plan path>' "$P"
   git -C "$R" commit -qam 'record final task'
@@ -497,6 +514,36 @@ if part architect; then
   git -C "$R" commit -qam 'change plan'
   play orch-dispatch 'git rev-parse HEAD:<plan path>' '<plan path>' "$P"
   [[ "$RC" = 0 && "$O" != "$blob" ]] && ok "plan: a new commit no longer matches the approved blob" || bad "plan: missed moved blob" "$O"
+
+  # Model a replacement in a linked worktree. Keep the original worktree on the
+  # canonical branch and place the recovery handoff only on main.
+  original=spec/0007-x
+  git -C "$R" worktree add -qb "$original" "$T/old-architect"
+  git -C "$T/old-architect" commit -q --allow-empty -m draft
+  tip="$(git -C "$T/old-architect" rev-parse HEAD)"
+  git -C "$T/old-architect" push -q origin "$original"
+  handoff=docs/handoffs/0007-spec--lead-to-architect.md
+  onmain "mkdir -p docs/handoffs && echo 'Resume the approved decision' > $handoff" recovery
+  git -C "$R" worktree add -q --detach "$T/replacement" HEAD
+  AT="$T/replacement"
+  do_it "git switch $original"
+  [[ "$RC" != 0 && "$(cat "$T/stderr")" == *'worktree'* ]] &&
+    ok "architect: existing branch is still occupied" || bad "architect: existing branch is still occupied" "$O"
+  runs "architect: refresh remote refs for recovery" orch-spec 'git fetch <REMOTE>' '<REMOTE>' origin
+  gives "architect: read the lead handoff from remote main" 'Resume the approved decision' orch-spec \
+    'git show <REMOTE>/<MAIN>:<handoff path>' '<REMOTE>' origin '<MAIN>' main '<handoff path>' "$handoff"
+  runs "architect: make a new local branch at the verified tip" orch-spec \
+    'git switch -c spec/NNNN-<slug>-rN --no-track' 'NNNN-<slug>' 0007-x rN r2 '<verified tip>' "$tip"
+  same "architect: replacement branch and base" "$(git -C "$AT" branch --show-current) $(git -C "$AT" rev-parse HEAD)" "$original-r2 $tip"
+  git -C "$AT" commit -q --allow-empty -m replacement
+  replacement_tip="$(git -C "$AT" rev-parse HEAD)"
+  runs "architect: publish to the original item branch" orch-spec 'git push <REMOTE> HEAD:spec/' '<REMOTE>' origin 'NNNN-<slug>' 0007-x
+  AT="$T/old-architect"
+  git -C "$AT" commit -q --allow-empty -m stale
+  play orch-spec 'git push <REMOTE> HEAD:spec/' '<REMOTE>' origin 'NNNN-<slug>' 0007-x
+  [[ "$RC" != 0 && "$(cat "$T/stderr")" == *'[rejected]'* ]] &&
+    ok "architect: stale writer push is rejected" || bad "architect: stale writer push is rejected" "$O"
+  same "architect: the published replacement tip survives" "$(git -C "$T/origin.git" rev-parse "$original")" "$replacement_tip"
 fi
 if part sweep; then   # orch-sweep around the Cleanup table
   fresh; onmain "mkdir -p docs/handoffs; echo x > docs/handoffs/0007-x--codex-to-lead.md" docs

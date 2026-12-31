@@ -28,7 +28,7 @@ It is a poor fit for coupled logic, uncertain design, refactors through shared f
 Add whether all, some (name them) or none of the shard PRs would run CI. If any would, offer to go ahead anyway. Log the answer on the item row with `orch-ledger set NNNN --log "swarm accepted, shard merges included: <where>"`. **Without that logged acceptance, don't merge T0 or any shard.** The one exception is autonomy `e2e`, which also lets you start unasked. It counts only if the human set it for this item and you confirmed that (`LEAD.md` §Autonomy); a spec header alone doesn't. Then put the CI finding in your report.
 
 ## Plan shape
-Have the same architect make every plan edit. Recheck sign-off (orch-spec §B) and review (orch-dispatch §A) before dispatch from the edit. Every swarm needs plan review.
+Have the same architect make every plan edit. Recheck sign-off (orch-spec §B) and review (orch-dispatch §A) before dispatch from the edit.
 
 - **T0, interfaces.** Runs alone, and merges before any shard starts. It owns contracts, types, schema, fixtures and the hot files: package manifests, lockfiles, barrel and index exports, shared config, route registries. Only T0 or a later interfaces task may own a hot file.
   - It installs **every dependency** the shards need. A runtime dependency the spec doesn't name is a tripwire (`LEAD.md` §Tripwires), so get them into the spec before approval.

@@ -79,7 +79,9 @@ Use `latest:<family>` or a pin. Codex options use `reasoningEffort`, Claude uses
 
 **Legacy upgrade.** Keep saved pins and alternate triples. Without `ROLES`, require `_PROVIDER`, `_MODEL` and `_OPTIONS` for `SPEC`, `UI`, `IMPL`, `REVIEW`, `ALT_REVIEW` and `EXTRA_REVIEW`. Accept object or JSON-string options. Empty strings and empty options disable extra review. Ask about named gaps. High seats use eligible `ARCH` and `ARCH_ALT` targets.
 
-After the upgrade commit, offer migration in the startup batch. Decline or silence keeps saved routes, including unattended. Preserve assignments and approved plans. Confirm moving from inline authorship before assigning an architect.
+After the upgrade commit, offer new routes in the startup batch. Decline or silence keeps saved routes, including unattended. Saved SPEC can supply the architect. Preserve assignments and approved plans.
+
+Ask separately: “Move new specs and plans from inline authorship to an architect? Until you agree, new planned items wait at `human: routing`. Quick work and existing assignments carry on.” Log that answer. Revisit a decline only if the human reopens it.
 
 ## 3. Write files
 

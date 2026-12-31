@@ -45,9 +45,11 @@ If `LEAD_HARNESS` excludes this lead, offer its harness or `any` in the batch. C
 | Pure UI question or suggestion without requirement, contract or plan changes | Ask only `ui` (Opus by default) for read-only advice |
 | Design, requirements, contracts, plan or other suggestions | Send the original words to the item's architect. For mixed work get UI advice too and have the architect reconcile |
 
-Split mixed messages. Return answers, evidence and open choices to the sender. For a suggestion without an item use the architect route for read-only advice unless it is pure UI. A suggestion alone never authorises work. To pressure-test an idea before starting an item, ask for a read-only orch-grill.
+Split mixed messages. Relay answers, evidence and open choices. A suggestion alone never authorises work. Without an item, use the architect for read-only advice or an orch-grill, and `ui` alone for pure UI.
 
-Use orch-spec for the architect assignment, grill relay, approvals and handback. The architect writes specs and plans. You launch challenges and own dispatch, ledger, project records and merges.
+For read-only advice use `delegate_task` with the resolved target, `role:"research"` and `isolation:"worktree"`. Log the thread, target, worktree and starting branch. On answer, use orch-dispatch "Safe removal" with remote main as the safe ref.
+
+Use orch-spec for the architect, relay and challenge.
 
 ## Review routing and tiers
 
