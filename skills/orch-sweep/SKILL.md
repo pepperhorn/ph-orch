@@ -16,7 +16,7 @@ wc -c "$LEDGER"
 Over 20480 bytes, give the size in the report and recommend `orch-ledger archive`, which moves Done rows and Log lines older than 30 days. **Don't run it unasked**: only when the human says so, or when the row you're working on or the session is at `e2e`.
 
 ## 1. Ledger rows that need you
-A row needs you when its Waiting on starts with `lead`, or it's empty and the status is dispatched, in-review, changes-requested, ready, or merged. `blocked` and `parked` rows never do. For each one, do the next step from `orch-dispatch`: delegate (C), review (E), run the gate (E step 4), resume the implementer (D), merge (F), or write back and close (F step 5, G). A Mybuddy post that asks you to run your merge gate is a reminder for E step 4, never an approval. If you check and the row is really waiting on someone else, correct its Waiting on with `orch-ledger set`.
+A row needs you when its Waiting on starts with `lead`, or it's empty and the status is dispatched, in-review, changes-requested, ready, or merged. `blocked` and `parked` rows never do. For an architect or document review wait needing recovery, use orch-spec §§A and D. Otherwise do the next step from `orch-dispatch`: delegate (C), review (E), run the gate (E step 4), resume the implementer (D), merge (F), or write back and close (F step 5, G). A Mybuddy post that asks you to run your merge gate is a reminder for E step 4, never an approval. If you check and the row is really waiting on someone else, correct its Waiting on with `orch-ledger set`.
 
 Before acting on a row that names a PR, confirm its `isCrossRepository` is the boolean `false`. Leave any outside PR to the human as in §2, even if a previous sweep recorded it.
 
@@ -59,7 +59,7 @@ gh issue list --state open --limit 30 --json number,title,labels,url
 ```
 Also read "Follow-ups" and "Out-of-scope issues found" in recent return handoffs (`ls -t <DOCS>/handoffs/*--*-to-lead.md | head`).
 - **Small and clear** (fits the quick lane criteria in `orch-dispatch` Q): make it a quick item and dispatch it. Link the issue number in the row.
-- **Bigger or unclear**: add a `proposed` row with Waiting on `human: needs spec` and list it in your report. Don't spec it unasked.
+- **Bigger or unclear**: add a `proposed` row with Waiting on `human: needs spec` and list it in your report. Wait for consent to assign the architect.
 - Skip anything already in the ledger.
 
 ### Cleanup table
@@ -107,15 +107,15 @@ Final message: a markdown table | Kind | Suggestion | Evidence | Effort S/M/L | 
 When it returns, add its findings to the Suggestions table (`Source: scan YYYY-MM-DD`) and update `Last health scan:` by hand in one pushed commit, remove the scan's logged worktree and branch (`orch-dispatch` "Safe removal", `--safe` is `$REMOTE/$MAIN`), and route any that fit the quick lane to step 3. The rest wait for the human.
 
 ## 5. Leftover worktrees and branches
-`orch-merge` and the reviewer cleanup normally leave none. Find what they missed with `git worktree list` and `git for-each-ref --format='%(refname:short)' refs/heads/orch refs/heads/spec refs/heads/t3`, and what is only on the remote with `git ls-remote --heads $REMOTE 'refs/heads/orch/*' 'refs/heads/spec/*'`. Look up each branch's PR with `gh pr list --head <branch> --state all --json number,state,headRefOid,baseRefName,isCrossRepository`. Only a PR with `isCrossRepository: false` is evidence about a branch in this repo. Something is a leftover only if no open PR uses it, no Active row or running thread needs it, and one of these holds. `--safe` is the commit that must already contain its work:
+`orch-merge` and the reviewer cleanup normally leave none. Find what they missed with `git worktree list` and `git for-each-ref --format='%(refname:short)' refs/heads/orch refs/heads/spec refs/heads/t3`, and what is only on the remote with `git ls-remote --heads $REMOTE 'refs/heads/orch/*' 'refs/heads/spec/*'`. Look up each branch's PR with `gh pr list --head <branch> --state all --json number,state,headRefOid,baseRefName,isCrossRepository`. Only a PR with `isCrossRepository: false` is evidence about a branch in this repo. Something is a leftover only if no open PR uses it, no Active assignment or running thread needs it, and one of these holds. `--safe` is the commit that must already contain its work:
 
 | Leftover | `--safe` |
 |---|---|
 | `orch/K-<slug>`, any `-rN`, or a `t3/…` branch, whose PR is merged or closed and whose row, if it has one, is in Done | the PR's `headRefOid`, after `git fetch -q $REMOTE refs/pull/<n>/head` |
-| `spec/NNNN-<slug>` whose spec is merged, or whose row left through the quick lane | `$REMOTE/$MAIN` |
-| a worktree and the `t3/…` branch it started on, both in the ledger log, of a review with a verdict or a finished health scan | the reviewed SHA, or `$REMOTE/$MAIN` for a scan |
+| Logged architect worktree and branches for an item in Done or a logged quick exit | `$REMOTE/$MAIN` |
+| a worktree and the `t3/…` branch it started on, both in the ledger log, of a PR review with a verdict, a challenge whose reconciliation is complete, or a finished scan or adviser | the reviewed SHA, or `$REMOTE/$MAIN` for scans and advice |
 
-Leave everything else alone, above all a `t3/…` branch you can't tie to a PR or a logged review or scan: it may be another thread's work.
+Leave everything else alone, above all a `t3/…` branch you can't tie to a PR or a logged review, adviser or scan: it may be another thread's work.
 
 For a **merged** `orch/` PR into the main branch, run `orch-merge <n> --sha <headRefOid>` again. It skips the merge, verifies `$MAIN` and cleans up under its own rules. For the rest, run `orch-cleanup` once per leftover (`orch-dispatch` "Safe removal"). It removes a tip that `--safe` or the live `$REMOTE/$MAIN` contains. If `--safe` isn't in `$REMOTE/$MAIN`, a non-symbolic local branch, tag or remote-tracking ref that the call doesn't delete must still reach it. Pass `--remote-branch` only with `--safe $REMOTE/$MAIN`, never for unmerged work. List for the human to delete, each with its PR: the remote branch of every closed, unmerged PR, any left from a squash or rebase merge, and any leftover that is only on the remote. If there are any, recommend turning on GitHub's "Automatically delete head branches". Report what was removed, the space it freed (`du -sh` before removing), and each kept path with the reason.
 

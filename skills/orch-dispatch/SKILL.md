@@ -19,34 +19,20 @@ Shell variables: `MAIN=$(jq -r .MAIN_BRANCH .ph-orch.json); REMOTE=$(jq -r .REMO
 
 ## A. Pre-flight
 1. **Autonomy**: if the item row and the spec header differ, first follow "Levels that differ" in `LEAD.md` §Autonomy.
-2. The spec is `approved` with no open questions. Each plan task declares **Owns**, **Acceptance**, **Verify**, **Depends on** and **Stands alone**. Below autonomy `e2e`, the human has approved the plan.
-3. Parallel tasks' **Owns** globs don't overlap. If they do, run them in turn or fix the plan.
+2. The spec is `approved` with no open questions. Each plan task declares **Owns**, **Acceptance**, **Verify**, **Depends on** and **Stands alone**. Below autonomy `e2e`, verify the human approved this revision under orch-spec §§A–B.
+3. Parallel tasks' **Owns** globs don't overlap. If they do, run them in turn or ask the architect to revise.
 4. `git status` is clean except for docs you're about to commit. Run `git pull --ff-only $REMOTE $MAIN`. `git rev-parse HEAD` is then the "Base commit".
 5. **GBrain**: search it once (`LEAD.md` §GBrain) and put what matters, with page names, under "Known gotchas" in each handoff.
-6. If an unresolved assumption could invalidate the plan, test the smallest in-scope slice that could disprove it before dispatching dependent work. Record the result and adjust the plan. If the test needs code, make it a scoped first task.
+6. If an unresolved assumption could invalidate the plan, test the smallest in-scope slice that could disprove it before dispatching dependent work. Send the architect the result for any plan edit. If the test needs code, ask for a scoped first task.
 7. For an important boundary between tasks, name one owner for an integrated check (best the task that depends on the other side), when it can run, and the failure or recovery it covers. For stateful behavior, name the transitions, end state and invariants.
 8. If 6 or more tasks can run in parallel, check the criteria in `orch-swarm`. If they hold and the human hasn't chosen, start or suggest it as `LEAD.md` §Autonomy allows. A suggestion sets the item row to `human: swarm choice`.
 
 ### Plan review
-Required at every autonomy level for swarms and for plans touching schema or migrations, auth or secrets, payments, public APIs, concurrency, or data deletion. Otherwise optional.
-1. Commit and push the approved spec and plan. Record `git rev-parse HEAD` and the plan's blob SHA (`git rev-parse HEAD:<plan path>`).
-2. **Seats.** Resolve two reviewers from two vendors, neither the plan author's (`LEAD.md` §Review routing and tiers). The extra review route is the second seat. Start both in one turn. One is enough if only one resolves: log `single-seat`. If none does, tell the human.
-3. Each seat is a fresh `delegate_task` with `role:"review"`, `isolation:"worktree"`, and `clientRequestId: "NNNN-planreview-rN-a"` or `-b`. Seats don't see each other's findings in the same round. Brief:
-   ```
-   You are a reviewer. Do not edit files or call GBrain. Run `git switch --detach <commit>` and check that `git rev-parse HEAD:<plan path>` is <blob sha>.
-   Review the plan at <plan path> against the spec at <spec path>: scope, dependencies, acceptance, and verification.
-   Challenge scope too: what existing code already solves, the smallest change that meets the acceptance criteria, work that could wait, and whether more than 8 files or 2 new services or modules are needed.
-   <swarms only: check disjoint Owns, hot-file ownership, shard size, dependency order, and the final integration task.>
-   Earlier rounds: <findings and dispositions, or none>. Don't raise again anything already resolved.
-   Bulletin: `git fetch <REMOTE>`, then `git show <REMOTE>/<MAIN>:<bulletin path>`. Missing means no notes.
-   Lead thread: <lead thread id>. Don't wait for answers: settle what is unclear yourself and note it under Limitations.
-   Give each finding a severity, evidence and a fix. Add Coverage and Limitations as in the `orch-review` skill §5, and the blob SHA you reviewed.
-   `BLOCKED` (with `url=none`) is only for a review you couldn't do at all, such as a commit that won't check out. Give the reason above the line.
-   End your final message with exactly this line: REVIEW NNNN verdict=<APPROVED|REVISE|BLOCKED> sha=<commit> url=none
-   ```
-4. Set the item row's Waiting on to `review <clientRequestId>`, naming both seats, and log each seat's launch (C). As they return, log each verdict with both vendors, the plan commit and blob SHA, and what you did about each finding. Then remove its worktree and branch ("Safe removal"; `--safe` is the plan commit).
-5. **Approval**: every seat returned `APPROVED` for the current plan blob. `BLOCKED` and failed runs never count. After a plan edit, every seat reviews the new blob. If you only dispute a seat's findings, only that seat needs a fresh round, with your evidence. After 3 rounds without approval, take the open findings to the human.
-6. Before B, check that `HEAD:<plan path>` is the approved blob and `git diff HEAD -- <plan path>` is empty. A spec edit since then that changes acceptance criteria, scope, or a contract also needs a fresh plan review. Log any other.
+Required at every autonomy level for swarms and for plans touching schema or migrations, auth or secrets, payments, public APIs, concurrency, or data deletion. Otherwise optional. The lead runs orch-spec §D on the architect's pushed plan.
+
+**Final check.** Reject missing or invalid Final check before dispatch: require one header naming the last task into main (the integration task for a swarm). List header lines with `sed -n '/^- \*\*Final check:\*\*/p' <plan path>`. If absent, proceed only if the ledger or archive proves approval before the project upgraded to v15. Keep that plan's review rules.
+
+Before B verify `git rev-parse HEAD:<plan path>` matches the approved blob and `git diff HEAD -- <plan path>` is empty. A spec edit that changes criteria, scope or contracts requires a fresh plan review. Log other spec edits.
 
 ## B. Write dispatch handoffs, commit, and push
 For every ready task (all its dependencies merged), write a handoff from the template: type `dispatch`, branch, PR base, port, base commit, your own thread id (**Lead thread**) and the bulletin path. Under **Verify with**, map checks to the acceptance criteria. For a bug fix, put the regression test path in **Files you own**, or name the check that already fails. Copy each integrated check to its owner, with when it is due and whether that task's merge needs it.
@@ -211,7 +197,7 @@ Merge in the plan's order, one `orch-merge` at a time. Into `$MAIN` you need the
    ```bash
    orch-ledger set <K> --status closed --gbrain "<slugs>|none|pending" --log "<PR url> merged; candidate: <commands>; <MAIN>: <last evidence.verified entry>; still pending: <rollout checks, or none>; kept: <paths, or none>"
    ```
-   After the last task, close `NNNN` the same way, with the item's slugs. If you can't this turn, set `--status merged --waiting "lead: close"`.
+   After the last task, close `NNNN` the same way, with the item's slugs. On item closure clean up its architect (orch-spec §A). If you can't this turn, set `--status merged --waiting "lead: close"`.
 6. Dispatch every task that's now unblocked, in this turn (B).
 
 ## G. GBrain write-back (lead only)
@@ -221,10 +207,10 @@ Write what `LEAD.md` §GBrain lists, then close the row with the page slugs. Bef
 Use it for one small concern that needs no spec: a bug fix, a small follow-up, or an accepted cleanup run. Anything in `LEAD.md` §Tripwires, a schema or dependency change, a design choice or more than one concern takes the normal lane (a `proposed` row for the human).
 
 1. **Row.**
-   - **The item already has one** (its spec session sent `quick NNNN: …`): keep its row and key, and mark its title `[quick]` by hand.
+   - **The item already has one** (its architect sent `quick NNNN: …`): keep its row and key, and mark its title `[quick]` by hand.
    - **No row**: add one with the next `NNNN`, title `[quick] <title>`, status `dispatched` and Waiting on `lead: delegate`.
 2. Write a handoff of type `quick`: only Goal, Files you own, Acceptance criteria, **Verify with** (as in B) and the header fields C's brief needs. Commit and push it with the row edit.
-3. For a reused row, run `orch-ledger set NNNN --status dispatched --waiting "lead: delegate" --log "<why it went quick>"`. Add `--autonomy gated` if the row had a higher level. Then remove any spec session's worktree and its `spec/NNNN-<slug>` branch, local and remote ("Safe removal"; `--safe` is `$REMOTE/$MAIN`).
+3. For a reused row, run `orch-ledger set NNNN --status dispatched --waiting "lead: delegate" --log "<why it went quick>"`. Add `--autonomy gated` if the row had a higher level. Log the quick exit. Then remove the architect's worktree and its `spec/NNNN-<slug>` branch, local and remote ("Safe removal"; `--safe` is `$REMOTE/$MAIN`).
 4. Delegate it as in C, with any other ready work. Then D → E (`light` when `LEAD.md` allows it) → F → G.
 
 **Revert PR.** When a merge makes `$MAIN` fail verify, dispatch the revert in that turn, before the human answers. It takes this lane whatever it touches, titled `[quick] revert <title>`. The handoff says to revert `<mergeCommit>` and nothing else, with `Reverts: #<n>` on a line of its own in the PR body. It goes through E and F like any PR, except that **the human approves every revert**. Run the gate first, then ask, even if it says `allowed` or only waits for checks, and merge only the exact head they approved.
@@ -237,7 +223,7 @@ Use it for one small concern that needs no spec: a bug fix, a small follow-up, o
 3. Harvest suggestions: copy `note` findings and handoffs' Follow-ups worth keeping into the ledger's Suggestions table, except existing and declined ones, and push it. Close with up to 3 next steps.
 
 ## Safe removal
-For a review or spec worktree, or a leftover (`orch-sweep` §5). Identify it by the path and branch in the log, or its own `orch/` or `spec/` branch, never by SHA. One call per worktree:
+For an advice, review or spec worktree, or a leftover (`orch-sweep` §5). Identify it by the path and branch in the log, or its own `orch/` or `spec/` branch, never by SHA. One call per worktree:
 ```bash
 orch-cleanup --safe <sha>|$REMOTE/$MAIN [--worktree <path>] [--branch <name>]… [--remote-branch <name>]…
 ```

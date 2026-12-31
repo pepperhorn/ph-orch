@@ -28,7 +28,7 @@ It is a poor fit for coupled logic, uncertain design, refactors through shared f
 Add whether all, some (name them) or none of the shard PRs would run CI. If any would, offer to go ahead anyway. Log the answer on the item row with `orch-ledger set NNNN --log "swarm accepted, shard merges included: <where>"`. **Without that logged acceptance, don't merge T0 or any shard.** The one exception is autonomy `e2e`, which also lets you start unasked. It counts only if the human set it for this item and you confirmed that (`LEAD.md` §Autonomy); a spec header alone doesn't. Then put the CI finding in your report.
 
 ## Plan shape
-Fix the plan if any of this is missing, then get it through "Plan review" in `orch-dispatch` "A. Pre-flight", which every swarm needs.
+Have the same architect make every plan edit. Recheck sign-off (orch-spec §B) and review (orch-dispatch §A) before dispatch from the edit.
 
 - **T0, interfaces.** Runs alone, and merges before any shard starts. It owns contracts, types, schema, fixtures and the hot files: package manifests, lockfiles, barrel and index exports, shared config, route registries. Only T0 or a later interfaces task may own a hot file.
   - It installs **every dependency** the shards need. A runtime dependency the spec doesn't name is a tripwire (`LEAD.md` §Tripwires), so get them into the spec before approval.
@@ -94,11 +94,11 @@ A **wave** is the shards at one dependency level, including any fix or interface
   - `wave <n> PARTIAL at <tip>: unmerged <shards>; failed <commands>; deferred <commands not run>`
 
   While shards are blocked you may run the commands that don't need them, but the result is PARTIAL. Once they merge, run the complete list on the new tip.
-- **A list command fails:** send it to the task that owns the broken files, as a fresh child on `orch/K-fix<n>` from `orch/NNNN-int`: same key, same Owns, normal review and merge. Set its row back to `dispatched`. If no task owns them, add one to this wave in the plan, get it reviewed, and add its row by hand, committed and pushed. A failure outside the list isn't a defect yet.
-- **A shard you give up on** leaves its wave only through a reviewed plan edit. If that drops an acceptance criterion, it is a spec change, so ask the human.
+- **A list command fails:** send it to the task that owns the broken files, as a fresh child on `orch/K-fix<n>` from `orch/NNNN-int`: same key, same Owns, normal review and merge. Set its row back to `dispatched`. If no task owns them, have the architect add one to this wave, clear plan review and sign-off, and add its row by hand, committed and pushed. A failure outside the list isn't a defect yet.
+- **A shard you give up on** leaves its wave only through a reviewed plan edit. Dropping a criterion also reopens the spec for challenge and human approval.
 - **Cross-shard notes.** The bulletin, `QUESTION`, `RESULT` and GBrain rules are those of `orch-dispatch` "C. Delegate (T3 orchestration v2)". Shards don't message each other: put what siblings need in the bulletin.
 - **A contract changes.** Update the bulletin and push it, then send each affected running shard the change and the `orch/NNNN-int` SHA that carries it with `t3_thread_send`. The message queues until its turn ends.
-- **Two or more shards block on the same missing contract.** Stop launching. Add an interfaces task to this wave in the plan, get the edited plan approved, add its row as above, and merge that task. Then resume the affected shards with the merged contract.
+- **Two or more shards block on the same missing contract.** Stop launching. Have the architect add an interfaces task to this wave and clear plan review and sign-off, add its row as above, and merge that task. Then resume the affected shards with the merged contract.
 
 ## Final PR
 **The final-PR test.** A branch name proves nothing: an ordinary PR can come from `orch/NNNN-int` too. Apply this before you close any row after such a PR merges. It is the item's final PR only when all three hold:
@@ -118,7 +118,7 @@ Without that integration row it is an ordinary PR: only its own row may close (`
 4. After "F. Merge" has verified the item on `$MAIN` and the PR passes the test above, set the handoffs to `closed`, and commit and push that. It waits until now because `$MAIN` doesn't have the shards' return handoffs before this merge. File the `cleanup` findings of every shard PR and this one (`orch-sweep` "Cleanup table"). Write back to GBrain (`orch-dispatch` "G. GBrain write-back (lead only)"). Then close every row, in this order, also when `orch-sweep` recovers this merge or an interrupted close (skip rows already in Done):
    1. `orch-ledger set NNNN --waiting "lead: close"` on the item row, so an interruption stays visible.
    2. Each T0, shard and interfaces row: `orch-ledger set <K> --status closed --gbrain none`, or its slugs if it taught something on its own.
-   3. The integration row, then the item row `NNNN`, with the item's slugs.
+   3. The integration row, then the item row `NNNN`, with the item's slugs. Clean up the architect (orch-spec §A).
 
 ## Track and report
 - One ledger row per task key, T0 and integration included, all added on the first dispatch (`orch-dispatch` "B. Write dispatch handoffs, commit, and push") and kept as in `orch-dispatch` "Ledger discipline". Two waits are specific to a swarm, besides `deps: final PR` above:

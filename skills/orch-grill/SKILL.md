@@ -5,14 +5,13 @@ description: Pressure-test an idea, plan or decision with the human before anyon
 
 # orch-grill
 
-You interview the human until you both understand the same thing and nothing is silently assumed. Write no files during the grill. In Claude, ask a round with AskUserQuestion when it has 4 questions or fewer and each has discrete options. Otherwise use the numbered format below.
+Confirm a shared understanding before writing files. The architect yields after each batch for the lead to relay (orch-spec §A). For direct conversation in Claude, use AskUserQuestion for up to 4 discrete questions. Otherwise use the numbered format.
 
 ## 1. Read first
 Read `<DOCS>/PRODUCT.md` before anything else. It holds the users, the problem, what success means, anti-goals, taste and constraints. What it answers is settled, so don't ask it again. Ask about the product only where it is silent or where the idea would change it, and collect those changes as edits to propose at the end. If the file is missing or still an unfilled template, it is silent on everything.
 
 Then read any linked handoff, related specs and ADRs, the code the idea touches, and GBrain for related decisions and gotchas. **Facts are your job, never the human's.** If a question needs a fact from the code, the docs, a package or the environment, look it up. Ask the human only for decisions.
-- **You are the lead** (main checkout, including `orch-spec` inline): also read the ledger row. You may hand broad lookups to a read-only research subagent with a fresh context.
-- **You are not** (a spec session or any other): don't read the ledger, and do your own read-only lookups. The row's context and confirmed decisions are in the lead's handoff, or come from the human if there is none.
+Use the lead's handoff for row context. Do your own read-only lookups. Only the lead reads the ledger.
 
 **Pick a depth** and say which and why in one line:
 
@@ -89,7 +88,7 @@ The grill ends when the frontier is empty: every branch visited, every fact look
 ❓ **Autonomy**: how far may the lead run this item without asking you?
 - `gated` (default): merges a PR only when this repo's merge policy allows it, and asks you about every other merge
 - `item`: also merges low-risk PRs over 1,000 lines, where the policy allows it, and dispatches quick fixes that come out of the item's reviews
-- `e2e`: all of `item`, and also writes the plan and dispatches it without your sign-off, and starts a swarm when the item fits one
+- `e2e`: all of `item`, and also has the architect write the plan and dispatches it without your sign-off, and starts a swarm when the item fits one
 At every level a script applies the merge policy, and high-risk or one-way changes come to you. In this repo it now <what `AUTO_MERGE` and `AUTO_MERGE_STAGE` allow, e.g. "is in `shadow`, so you decide every merge">.
 The lead also stops at a tripwire (`LEAD.md` §Tripwires) the approved spec doesn't name. Naming one approves the work, but you still decide its merge.
 This item is expected to hit: <tripwires, or none>
@@ -108,12 +107,11 @@ Then summarise:
 
 Leave out what a `quick` grill didn't cover. Ask the human to confirm this is a shared understanding. Don't spec, plan or build until they do.
 
-After confirmation, only the lead writes `PRODUCT.md`: it commits and pushes the agreed edits and updates the short summary on the GBrain project page. Anyone else passes the edits to the lead: a spec author in its return handoff, or with the summary below.
+Give the confirmed summary to the lead via its thread, or ask the human to relay it. Only the lead commits agreed PRODUCT.md edits and updates GBrain.
 
-Then take the one exit that fits:
-- **`quick`**: the item goes to the lead's quick lane (`orch-dispatch` §Q), even if the grill started inside `orch-spec`. No spec is written. An item that already has a ledger row keeps its key and its row, so the lead moves that row into the quick lane and doesn't allocate a new number. A non-lead sends the confirmed summary to the lead's thread with `t3_thread_send`, or gives it to the human to pass on. If the item has a key, the message starts: `quick NNNN: move row NNNN into the quick lane and clear its spec-session wait. Don't allocate a new number.`
-- **Needs a spec**: inside `orch-spec`, continue to its writing phase. Otherwise offer to start `orch-spec`.
-- **Nothing to build yet**: a lead may record the outcome as a ledger Suggestion or a `proposed` row (by hand, committed and pushed before the next `orch-ledger` call), and keeps the confirmed summary in the ledger log or the next handoff so `orch-spec` can reuse it. A non-lead gives the summary to the human to pass on.
+- **`quick`**: write no spec. Send `quick NNNN: <confirmed summary>` if numbered. The lead uses orch-dispatch §Q on the same row and clears its architect wait.
+- **Needs a spec**: continue orch-spec §B, or offer it if this was read-only advice.
+- **Nothing to build yet**: the lead may record a Suggestion or commit and push a `proposed` row. Keep the summary in the log or handoff for reuse.
 
 ---
 Draws on `grilling` from [mattpocock/skills](https://github.com/mattpocock/skills) (c) 2026 Matt Pocock, MIT, and on `office-hours`, `plan-ceo-review` and `plan-eng-review` from [gstack](https://github.com/garrytan/gstack) (c) 2026 Garry Tan, MIT. See `licenses/` in the kit.
